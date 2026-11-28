@@ -2,17 +2,14 @@ import { mkdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { buildIndexMap } from "./index-map.js";
 import { isCli, MemoryStore, rootFromArgs, type TopicRecord, todayIso } from "./store.js";
-
 export const ATTACH_THRESHOLD = 1.1;
 export const DUPLICATE_THRESHOLD = 0.7;
 export const OVERSIZED_CHARS = 6000;
-
 const STOP_WORDS = new Set(
   "the a an and or of to in on for with that this it is are was were be been by as at from not no do does did but if then than so we you i my your our their its there these those".split(
     " ",
   ),
 );
-
 export function dreamTokens(text: string): string[] {
   return text
     .toLowerCase()
@@ -21,7 +18,6 @@ export function dreamTokens(text: string): string[] {
     .map((word) => word.replace(/^[-./:]+|[-./:]+$/g, ""))
     .filter((word) => word.length > 1 && !STOP_WORDS.has(word));
 }
-
 export interface JournalBlock {
   readonly file: string;
   readonly heading: string;
@@ -29,19 +25,16 @@ export interface JournalBlock {
   readonly lines: string[];
   readonly tokens: ReadonlyMap<string, number>;
 }
-
 export interface DuplicatePair {
   readonly rel: string;
   readonly score: number;
   readonly left: JournalBlock;
   readonly right: JournalBlock;
 }
-
 export interface Attachment {
   readonly topic: TopicRecord;
   readonly blocks: JournalBlock[];
 }
-
 export interface DreamReport {
   readonly today: string;
   readonly pendingFiles: string[];
@@ -54,18 +47,15 @@ export interface DreamReport {
   readonly openItems: string[];
   readonly topics: TopicRecord[];
 }
-
 interface ScoredTopic {
   readonly topic: TopicRecord;
   readonly tokens: ReadonlyMap<string, number>;
 }
-
 function frequencies(text: string): Map<string, number> {
   const map = new Map<string, number>();
   for (const word of dreamTokens(text)) map.set(word, (map.get(word) ?? 0) + 1);
   return map;
 }
-
 function parseBlocks(file: string, text: string): JournalBlock[] {
   const blocks: JournalBlock[] = [];
   for (const part of text.split(/^(?=<!-- )/m)) {
@@ -73,8 +63,6 @@ function parseBlocks(file: string, text: string): JournalBlock[] {
     if (body.length === 0) continue;
     const heading =
       (body.match(/^#{1,4} (.+)$/m) ?? [])[1] ?? body.split(/\r?\n/)[0]?.slice(0, 70) ?? file;
-    // Keep every non-empty line. A short entry is still a whole block and must
-    // reach classification and the emitted merge item, never be dropped.
     const lines = body
       .split(/\r?\n/)
       .map((line) => line.trim())
@@ -89,13 +77,11 @@ function parseBlocks(file: string, text: string): JournalBlock[] {
   }
   return blocks;
 }
-
 function jaccard(left: ReadonlySet<string>, right: ReadonlySet<string>): number {
   let intersection = 0;
   for (const item of left) if (right.has(item)) intersection += 1;
   return intersection / (left.size + right.size - intersection || 1);
 }
-
 function shingles(block: JournalBlock): Set<string> {
   const words = dreamTokens(block.text);
   const set = new Set<string>();
@@ -105,7 +91,6 @@ function shingles(block: JournalBlock): Set<string> {
   if (set.size === 0) set.add(words.join(" ") || block.heading);
   return set;
 }
-
 export async function prepareDream(store: MemoryStore): Promise<DreamReport> {
   const today = todayIso();
   const state = await store.readDreamState();
@@ -136,16 +121,19 @@ export async function prepareDream(store: MemoryStore): Promise<DreamReport> {
     }
     return score / Math.sqrt(words.length || 1);
   };
-
   const blocks: JournalBlock[] = [];
   for (const file of pendingFiles) {
     blocks.push(...parseBlocks(file, await readFile(join(store.dailyDir, file), "utf8")));
   }
-
   const attached = new Map<string, Attachment>();
   const unattached: JournalBlock[] = [];
   for (const block of blocks) {
-    let best: { topic: TopicRecord; score: number } | undefined;
+    let best:
+      | {
+          topic: TopicRecord;
+          score: number;
+        }
+      | undefined;
     for (const topic of scored) {
       const score = scoreTopic(block, topic);
       if (best === undefined || score > best.score) best = { topic: topic.topic, score };
@@ -161,7 +149,6 @@ export async function prepareDream(store: MemoryStore): Promise<DreamReport> {
       unattached.push(block);
     }
   }
-
   const duplicates: DuplicatePair[] = [];
   for (const [rel, group] of attached) {
     const prints = group.blocks.map((block) => shingles(block));
@@ -180,13 +167,11 @@ export async function prepareDream(store: MemoryStore): Promise<DreamReport> {
     }
   }
   duplicates.sort((left, right) => right.score - left.score);
-
   const drift: TopicRecord[] = [];
   for (const topic of topics) {
     const index = await store.scopeIndex(topic.scope);
     if (!index.some((line) => line.includes(`](${topic.file})`))) drift.push(topic);
   }
-
   return {
     today,
     pendingFiles,
@@ -200,7 +185,6 @@ export async function prepareDream(store: MemoryStore): Promise<DreamReport> {
     topics,
   };
 }
-
 const MERGE_RULES = [
   "Rewrite the body so it states the current truth once; delete what it already says.",
   "Keep decisions, their rationale, file paths, and exact values (versions, ids, thresholds).",
@@ -210,19 +194,16 @@ const MERGE_RULES = [
   "Do not grow past ~6000 chars: split on headings into a new topic + INDEX line instead.",
   "Output `##` sections. Write back through the one topic write path (memory_write).",
 ];
-
 export interface DreamOptions {
   readonly emitDir?: string;
   readonly commit?: boolean;
 }
-
 export interface DreamOutcome {
   readonly report: DreamReport;
   readonly emitted: string[];
   readonly archived: string[];
   readonly stateFile: string;
 }
-
 export async function dreamMemory(
   store: MemoryStore,
   options: DreamOptions = {},
@@ -250,8 +231,6 @@ export async function dreamMemory(
         "",
       ];
       for (const block of group.blocks) {
-        // Emit the full block text (heading and body). Sampled lines would lose
-        // short lines and make the merge item incomplete.
         item.push(`<!-- from ${block.file} -->`, block.text, "");
       }
       const file = join(options.emitDir, `${rel.replace(/\//g, "--")}`);
@@ -259,7 +238,6 @@ export async function dreamMemory(
       emitted.push(file);
     }
   }
-
   const archived: string[] = [];
   if (options.commit === true) {
     const month = report.today.slice(0, 7);
@@ -282,10 +260,8 @@ export async function dreamMemory(
     });
     await buildIndexMap(store);
   }
-
   return { report, emitted, archived, stateFile: store.stateFile };
 }
-
 export function summarizeDream(report: DreamReport): string {
   const attachedBlocks = [...report.attached.values()].reduce(
     (sum, group) => sum + group.blocks.length,
@@ -313,10 +289,7 @@ export function summarizeDream(report: DreamReport): string {
     lines.push("", "near-duplicates:");
     for (const duplicate of report.duplicates.slice(0, 10)) {
       lines.push(
-        `  ${duplicate.score.toFixed(2)} topics/${duplicate.rel}: "${duplicate.left.heading.slice(
-          0,
-          70,
-        )}" ↔ "${duplicate.right.heading.slice(0, 70)}"`,
+        `  ${duplicate.score.toFixed(2)} topics/${duplicate.rel}: "${duplicate.left.heading.slice(0, 70)}" ↔ "${duplicate.right.heading.slice(0, 70)}"`,
       );
     }
   }
@@ -328,7 +301,6 @@ export function summarizeDream(report: DreamReport): string {
   }
   return lines.join("\n");
 }
-
 if (isCli(import.meta.url)) {
   const args = process.argv.slice(2);
   const emitIndex = args.indexOf("--emit");

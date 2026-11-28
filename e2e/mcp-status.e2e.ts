@@ -7,28 +7,41 @@ import { fileURLToPath } from "node:url";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { MCP_STATUS_HEAD } from "../src/shared/notices.ts";
-
 const root = fileURLToPath(new URL("..", import.meta.url));
 const backendEntry = fileURLToPath(new URL("./backend.mjs", import.meta.url));
 const fixtureEntry = fileURLToPath(new URL("./session-drop-mcp.mjs", import.meta.url));
-
-type Page = { evaluate: <T, A = undefined>(fn: (arg: A) => T | Promise<T>, arg?: A) => Promise<T> };
-
+type Page = {
+  evaluate: <T, A = undefined>(fn: (arg: A) => T | Promise<T>, arg?: A) => Promise<T>;
+};
 interface State {
   run?: string;
-  messages?: Array<{ role?: string; text?: string }>;
+  messages?: Array<{
+    role?: string;
+    text?: string;
+  }>;
   mcpEvents?: {
-    subscriptions: Array<{ id: string; name: string; status: string; cursor: string | null }>;
+    subscriptions: Array<{
+      id: string;
+      name: string;
+      status: string;
+      cursor: string | null;
+    }>;
   };
   mcp?: {
     subscriptionConfig?: {
       present: boolean;
-      entries: Array<{ server: string; name: string; state: string }>;
+      entries: Array<{
+        server: string;
+        name: string;
+        state: string;
+      }>;
     };
   };
-  activity?: Array<{ name?: string; output?: string }>;
+  activity?: Array<{
+    name?: string;
+    output?: string;
+  }>;
 }
-
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const probe = createServer();
@@ -45,7 +58,6 @@ function freePort(): Promise<number> {
     });
   });
 }
-
 function lines(path: string): string[] {
   try {
     return readFileSync(path, "utf8").split("\n").filter(Boolean);
@@ -53,7 +65,6 @@ function lines(path: string): string[] {
     return [];
   }
 }
-
 async function waitForHealth(
   url: string,
   child: ChildProcess,
@@ -70,14 +81,17 @@ async function waitForHealth(
           return "starting";
         }
       },
-      { timeout: 120_000 },
+      { timeout: 120000 },
     )
     .toBe("ok");
 }
-
 async function startEventDropApp(
   mode: "event-drop" | "event-cut" = "event-drop",
-  declarations: Array<{ server: string; name: string; arguments?: Record<string, unknown> }> = [],
+  declarations: Array<{
+    server: string;
+    name: string;
+    arguments?: Record<string, unknown>;
+  }> = [],
 ) {
   const dir = mkdtempSync(join(tmpdir(), "pi-ui-status-e2e-"));
   const statePath = join(dir, "fixture.log");
@@ -98,23 +112,22 @@ async function startEventDropApp(
   });
   let fixtureLog = "";
   const appendFixture = (chunk: Buffer) => {
-    fixtureLog = `${fixtureLog}${chunk.toString()}`.slice(-20_000);
+    fixtureLog = `${fixtureLog}${chunk.toString()}`.slice(-20000);
   };
   fixture.stdout?.on("data", appendFixture);
   fixture.stderr?.on("data", appendFixture);
   await expect
     .poll(() => lines(statePath).includes("listening"), {
-      timeout: 20_000,
+      timeout: 20000,
       message: `event-drop fixture did not listen\n${fixtureLog}`,
     })
     .toBe(true);
-
   writeFileSync(
     join(agentDir, "mcp.json"),
     JSON.stringify(
       {
         mcpServers: {
-          tracer: { url: `http://127.0.0.1:${fixturePort}/mcp`, requestTimeoutMs: 5_000 },
+          tracer: { url: `http://127.0.0.1:${fixturePort}/mcp`, requestTimeoutMs: 5000 },
           web: { command: process.execPath, disabled: true },
         },
       },
@@ -147,7 +160,7 @@ async function startEventDropApp(
   });
   let backendLog = "";
   const appendBackend = (chunk: Buffer) => {
-    backendLog = `${backendLog}${chunk.toString()}`.slice(-50_000);
+    backendLog = `${backendLog}${chunk.toString()}`.slice(-50000);
   };
   backend.stdout?.on("data", appendBackend);
   backend.stderr?.on("data", appendBackend);
@@ -168,20 +181,18 @@ async function startEventDropApp(
         if (child.exitCode !== null) continue;
         const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
         child.kill("SIGTERM");
-        await Promise.race([exited, new Promise<void>((resolve) => setTimeout(resolve, 5_000))]);
+        await Promise.race([exited, new Promise<void>((resolve) => setTimeout(resolve, 5000))]);
         if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
       }
       rmSync(dir, { recursive: true, force: true });
     },
   };
 }
-
 async function readState(baseUrl: string): Promise<State> {
   const response = await fetch(new URL("/api/state", baseUrl), { cache: "no-store" });
   expect(response.ok).toBe(true);
   return (await response.json()) as State;
 }
-
 async function send(baseUrl: string, text: string): Promise<void> {
   const response = await fetch(new URL("/api/message", baseUrl), {
     method: "POST",
@@ -190,7 +201,6 @@ async function send(baseUrl: string, text: string): Promise<void> {
   });
   expect(response.ok).toBe(true);
 }
-
 const toolIdle = (browser: Page) =>
   browser.evaluate(async () => {
     const response = await fetch("/api/state");
@@ -202,9 +212,8 @@ const toolIdle = (browser: Page) =>
       ),
     };
   });
-
 test("a cut stream resumes at its last cursor with one status chip", {
-  timeout: 240_000,
+  timeout: 240000,
 }, async ({ app, browser }) => {
   const spawned = await startEventDropApp("event-cut");
   try {
@@ -214,9 +223,8 @@ test("a cut stream resumes at its last cursor with one status chip", {
       `TOOLCALLS ${JSON.stringify([{ name: "tool_search", arguments: { query: "mcp_events" } }])}`,
     );
     await expect
-      .poll(() => toolIdle(browser), { timeout: 60_000 })
+      .poll(() => toolIdle(browser), { timeout: 60000 })
       .toEqual({ idle: true, loaded: true });
-
     await send(
       spawned.url,
       `TOOLCALLS ${JSON.stringify([
@@ -226,28 +234,21 @@ test("a cut stream resumes at its last cursor with one status chip", {
         },
       ])}`,
     );
-
-    // The first request stream ends after one delivered event. The replacement
-    // stream must continue from that event's cursor, not the original position.
     await expect
       .poll(
         () => lines(spawned.statePath).filter((line) => line.startsWith("stream:drop-stream:")),
-        { timeout: 60_000 },
+        { timeout: 60000 },
       )
       .toEqual(["stream:drop-stream:null", "stream:drop-stream:drop:2"]);
-
-    // The next event proves the replacement stream is delivering, so the row is
-    // healthy again and no generation death belonged in the chat.
     await expect
       .poll(
         async () =>
           (await readState(spawned.url)).mcpEvents?.subscriptions.find(
             (item) => item.name === "drop-stream",
           ),
-        { timeout: 60_000 },
+        { timeout: 60000 },
       )
       .toEqual(expect.objectContaining({ status: "active", cursor: "drop:3" }));
-
     const state = await readState(spawned.url);
     const statuses = (state.messages ?? [])
       .map((message) => message.text ?? "")
@@ -264,9 +265,8 @@ test("a cut stream resumes at its last cursor with one status chip", {
     await spawned.stop();
   }
 });
-
 test("the events page names declarations that are waiting or missing their server", {
-  timeout: 240_000,
+  timeout: 240000,
 }, async ({ app, browser }) => {
   const spawned = await startEventDropApp("event-drop", [{ server: "ghost", name: "hub" }]);
   try {
@@ -277,7 +277,7 @@ test("the events page names declarations that are waiting or missing their serve
           const state = await readState(spawned.url);
           return state.mcp?.subscriptionConfig;
         },
-        { timeout: 60_000 },
+        { timeout: 60000 },
       )
       .toEqual(
         expect.objectContaining({
@@ -293,12 +293,9 @@ test("the events page names declarations that are waiting or missing their serve
       );
     const bodyText = () => browser.evaluate(() => document.body.textContent);
     await expect
-      .poll(bodyText, { timeout: 30_000 })
+      .poll(bodyText, { timeout: 30000 })
       .toContain("Declared in subscriptions.json: 1 (0 live, 1 waiting)");
-    await expect.poll(bodyText, { timeout: 30_000 }).toContain("server not configured");
-
-    // A declaration-only row has no cache row and no feed row, but deleting
-    // its line is still a successful delete, not a 404.
+    await expect.poll(bodyText, { timeout: 30000 }).toContain("server not configured");
     const deleted = await fetch(
       new URL(`/api/mcp/subscriptions/${encodeURIComponent("ghost/hub")}`, spawned.url),
       { method: "DELETE" },
@@ -307,7 +304,7 @@ test("the events page names declarations that are waiting or missing their serve
     expect(await deleted.json()).toMatchObject({ ok: true, declaredAfter: false });
     await expect
       .poll(async () => (await readState(spawned.url)).mcp?.subscriptionConfig?.entries ?? [], {
-        timeout: 30_000,
+        timeout: 30000,
       })
       .toEqual([]);
   } finally {

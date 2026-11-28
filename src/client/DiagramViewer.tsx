@@ -18,28 +18,23 @@ import {
   zoomAt,
 } from "./diagram-viewer";
 import { CloseIcon, MinusIcon } from "./icons";
-
 const TOOLBAR_BUTTON =
   "theme-radius min-h-8 border border-foreground/15 bg-background px-xl py-sm font-mono text-[11px] leading-4 text-foreground hover:bg-foreground/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground/40 disabled:opacity-40";
-
 interface Point {
   x: number;
   y: number;
 }
-
 interface Drag {
   pointerId: number;
   start: Point;
   view: DiagramView;
   moved: boolean;
 }
-
 interface Pinch {
   distance: number;
   midpoint: Point;
   view: DiagramView;
 }
-
 interface DiagramViewerProps {
   id: string;
   revision: number;
@@ -47,9 +42,10 @@ interface DiagramViewerProps {
   svg: string;
   onClose: () => void;
 }
-
-/** Pele writes width and height attributes; the viewBox keeps them exact for the transform. */
-function svgSize(svg: string): { width: number; height: number } {
+function svgSize(svg: string): {
+  width: number;
+  height: number;
+} {
   try {
     const document = new DOMParser().parseFromString(svg, "image/svg+xml");
     const root = document.documentElement;
@@ -73,31 +69,18 @@ function svgSize(svg: string): { width: number; height: number } {
     if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
       return { width, height };
     }
-  } catch {
-    // A malformed SVG still gets a viewer; the drawing itself explains the parse failure.
-  }
+  } catch {}
   return { width: 1, height: 1 };
 }
-
 function distance(a: Point, b: Point): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
-
 function midpoint(a: Point, b: Point): Point {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
 }
-
 function SvgMarkup({ svg }: { svg: string }) {
-  return (
-    // biome-ignore lint/security/noDangerouslySetInnerHtml: pele escapes diagram text and filters links and styles.
-    <div className="diagram-svg h-full w-full" dangerouslySetInnerHTML={{ __html: svg }} />
-  );
+  return <div className="diagram-svg h-full w-full" dangerouslySetInnerHTML={{ __html: svg }} />;
 }
-
-/**
- * The full-screen drawing. It keeps the SVG (not a bitmap) so text stays crisp, and turns
- * pointer, wheel and double-tap input into a transform without touching the transcript.
- */
 export function DiagramViewer({ id, revision, source, svg, onClose }: DiagramViewerProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -111,30 +94,28 @@ export function DiagramViewer({ id, revision, source, svg, onClose }: DiagramVie
   const pointersRef = useRef(new Map<number, Point>());
   const dragRef = useRef<Drag | null>(null);
   const pinchRef = useRef<Pinch | null>(null);
-  const lastTapRef = useRef<{ time: number; point: Point } | null>(null);
+  const lastTapRef = useRef<{
+    time: number;
+    point: Point;
+  } | null>(null);
   const copyTimerRef = useRef<number | null>(null);
-
   const fitted = fitScale(viewport.width, viewport.height, contentSize.width, contentSize.height);
-
   const reset = useCallback(() => {
     const next = fitView(viewport.width, viewport.height, contentSize.width, contentSize.height);
     setView({ zoom: next.zoom, x: next.x, y: next.y });
   }, [contentSize.height, contentSize.width, viewport.height, viewport.width]);
-
   const localPoint = useCallback((event: { clientX: number; clientY: number }): Point => {
     const stage = stageRef.current;
     if (stage === null) return { x: event.clientX, y: event.clientY };
     const box = stage.getBoundingClientRect();
     return { x: event.clientX - box.left, y: event.clientY - box.top };
   }, []);
-
   const zoomFromToolbar = (factor: number) => {
     const stage = stageRef.current;
     const anchorX = (stage?.clientWidth ?? viewport.width) / 2;
     const anchorY = (stage?.clientHeight ?? viewport.height) / 2;
     setView((current) => zoomAt(current, current.zoom * factor, anchorX, anchorY));
   };
-
   const copySource = async () => {
     try {
       await navigator.clipboard.writeText(source);
@@ -148,7 +129,6 @@ export function DiagramViewer({ id, revision, source, svg, onClose }: DiagramVie
       setCopied(false);
     }
   };
-
   const downloadSvg = () => {
     const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -160,12 +140,10 @@ export function DiagramViewer({ id, revision, source, svg, onClose }: DiagramVie
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
   };
-
   useEffect(() => {
     const dialog = dialogRef.current;
     const bodyOverflow = document.body.style.overflow;
     const htmlOverflow = document.documentElement.style.overflow;
-    // The transcript behind the viewer must not move while it is open.
     document.body.style.overflow = "hidden";
     document.documentElement.style.overflow = "hidden";
     if (dialog !== null && !dialog.open) dialog.showModal();
@@ -176,7 +154,6 @@ export function DiagramViewer({ id, revision, source, svg, onClose }: DiagramVie
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     };
   }, []);
-
   useEffect(() => {
     const stage = stageRef.current;
     if (stage === null) return;
@@ -188,14 +165,10 @@ export function DiagramViewer({ id, revision, source, svg, onClose }: DiagramVie
     observer.observe(stage);
     return () => observer.disconnect();
   }, []);
-
-  // Open on a fit; a rotation or a resized window also starts from a usable fit.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset only when the stage or drawing changes
   useEffect(() => {
     if (viewport.width === 0 || viewport.height === 0) return;
     reset();
   }, [contentSize.height, contentSize.width, viewport.height, viewport.width, reset]);
-
   useEffect(() => {
     const stage = stageRef.current;
     if (stage === null) return;
@@ -208,16 +181,13 @@ export function DiagramViewer({ id, revision, source, svg, onClose }: DiagramVie
     stage.addEventListener("wheel", onWheel, { passive: false });
     return () => stage.removeEventListener("wheel", onWheel);
   }, [localPoint]);
-
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
     const point = localPoint(event);
     pointersRef.current.set(event.pointerId, point);
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // Synthetic pointer input (and some embedded browsers) cannot be captured.
-    }
+    } catch {}
     if (pointersRef.current.size === 1) {
       dragRef.current = {
         pointerId: event.pointerId,
@@ -238,12 +208,10 @@ export function DiagramViewer({ id, revision, source, svg, onClose }: DiagramVie
       dragRef.current = null;
     }
   };
-
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!pointersRef.current.has(event.pointerId)) return;
     const point = localPoint(event);
     pointersRef.current.set(event.pointerId, point);
-
     const pinch = pinchRef.current;
     if (pinch !== null && pointersRef.current.size >= 2) {
       const [a, b] = [...pointersRef.current.values()];
@@ -258,7 +226,6 @@ export function DiagramViewer({ id, revision, source, svg, onClose }: DiagramVie
       });
       return;
     }
-
     const drag = dragRef.current;
     if (drag === null || drag.pointerId !== event.pointerId) return;
     const dx = point.x - drag.start.x;
@@ -266,7 +233,6 @@ export function DiagramViewer({ id, revision, source, svg, onClose }: DiagramVie
     if (Math.abs(dx) > 3 || Math.abs(dy) > 3) drag.moved = true;
     setView({ ...drag.view, x: drag.view.x + dx, y: drag.view.y + dy });
   };
-
   const endPointer = (event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
     const point = localPoint(event);
     pointersRef.current.delete(event.pointerId);
@@ -274,10 +240,7 @@ export function DiagramViewer({ id, revision, source, svg, onClose }: DiagramVie
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
-    } catch {
-      // The pointer may already have been released by the browser.
-    }
-
+    } catch {}
     if (pinchRef.current !== null) {
       pinchRef.current = null;
       const remaining = [...pointersRef.current.entries()][0];
@@ -292,12 +255,10 @@ export function DiagramViewer({ id, revision, source, svg, onClose }: DiagramVie
       }
       return;
     }
-
     const drag = dragRef.current;
     if (drag === null || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
     if (cancelled || event.pointerType !== "touch" || drag.moved) return;
-
     const now = Date.now();
     const last = lastTapRef.current;
     if (last !== null && now - last.time <= 300 && distance(point, last.point) <= 30) {
@@ -307,9 +268,7 @@ export function DiagramViewer({ id, revision, source, svg, onClose }: DiagramVie
       lastTapRef.current = { time: now, point };
     }
   };
-
   return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: Esc is handled by the dialog's cancel event.
     <dialog
       ref={dialogRef}
       data-testid="diagram-viewer"

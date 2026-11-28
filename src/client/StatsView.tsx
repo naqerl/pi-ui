@@ -67,16 +67,13 @@ import { haptic } from "./haptics";
 import { CloseIcon, DotIcon, GripIcon, MoreIcon, TrendDownIcon, TrendUpIcon } from "./icons";
 import { Markdown } from "./markdown";
 import { SECTION_BAR_ICON_BUTTON, SECTION_BAR_LABEL, SectionBar } from "./SectionBar";
-
 export interface ChatStats {
   usage: UsageSummary | null;
   context: ContextUsage | null;
   mcp: McpStatus;
   mcpEvents: McpEventsState;
 }
-
-const HEARTBEAT_MS = 20_000;
-
+const HEARTBEAT_MS = 20000;
 const LAYOUT_DEBOUNCE_MS = 600;
 const GRID_MARGIN = 12;
 const GRID_ROW_HEIGHT = 44;
@@ -84,12 +81,9 @@ const DRAG_HOLD_MS = 350;
 const DRAG_HOLD_SLOP_PX = 6;
 const DRAG_BLOCKERS = 'button, a, input, textarea, select, [role="button"], [data-no-drag]';
 const DRAG_HANDLE = ".dashboard-drag-handle";
-// The grip is a button, so it has to opt out of the generic cancel selector.
 const DRAGGABLE_CANCEL =
   "button:not(.dashboard-drag-handle), input, textarea, a, [data-no-press]:not(.dashboard-drag-handle)";
-
 type GridResizeHandle = "s" | "w" | "e" | "n" | "sw" | "nw" | "se" | "ne";
-
 interface GridGesture {
   kind: "drag" | "resize";
   pointerId: number;
@@ -102,15 +96,20 @@ interface GridGesture {
   base: DashboardLayout;
   moved: boolean;
 }
-
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
-
 function cardAtPoint(
-  point: { x: number; y: number },
+  point: {
+    x: number;
+    y: number;
+  },
   excludeId: string,
-): { id: string; sectionIndex: number; element: HTMLElement } | null {
+): {
+  id: string;
+  sectionIndex: number;
+  element: HTMLElement;
+} | null {
   for (const target of document.elementsFromPoint(point.x, point.y)) {
     const card = target.closest<HTMLElement>("[data-widget-id]");
     const id = card?.dataset.widgetId;
@@ -121,7 +120,6 @@ function cardAtPoint(
   }
   return null;
 }
-
 function reorderInSection(
   layout: DashboardLayout,
   sectionIndex: number,
@@ -145,7 +143,6 @@ function reorderInSection(
   section.widgets = packSection(section.widgets, true);
   return next;
 }
-
 function useDesktopGrid(): boolean {
   const query = "(min-width: 768px)";
   const [desktop, setDesktop] = useState(
@@ -160,7 +157,6 @@ function useDesktopGrid(): boolean {
   }, []);
   return desktop;
 }
-
 function useGridWidth(enabled: boolean): {
   ref: RefObject<HTMLDivElement | null>;
   width: number;
@@ -189,20 +185,15 @@ function useGridWidth(enabled: boolean): {
   }, [enabled]);
   return { ref, width };
 }
-
 function slotWidth(slot: LayoutSlot): number {
   return Math.max(1, Math.min(GRID_COLUMNS, slot.w ?? widthForSpan(slot.span)));
 }
-
 function slotHeight(slot: LayoutSlot): number {
   return Math.max(1, Math.min(100, slot.h ?? DEFAULT_WIDGET_ROWS));
 }
-
-/** Packs a section top-left. `reset` ignores stored coordinates, for structural moves. */
 function packSection(slots: LayoutSlot[], reset = false): LayoutSlot[] {
   return packLayoutSlots(slots, reset);
 }
-
 function normalizeLayout(layout: DashboardLayout): DashboardLayout {
   return {
     sections: layout.sections.map((section) => ({
@@ -211,7 +202,6 @@ function normalizeLayout(layout: DashboardLayout): DashboardLayout {
     })),
   };
 }
-
 function gridLayout(section: LayoutSection): Layout[] {
   return section.widgets.map((slot) => ({
     i: slot.id,
@@ -224,31 +214,20 @@ function gridLayout(section: LayoutSection): Layout[] {
     maxH: 24,
   }));
 }
-
-/** The page exposes three resize widths; snap the final RGL width to one of them. */
 function snapResizeWidth(width: number): number {
   return [4, 6, 12].reduce((best, candidate) =>
     Math.abs(candidate - width) < Math.abs(best - width) ? candidate : best,
   );
 }
-
 interface GridCell {
   x: number;
   y: number;
   w: number;
   h: number;
 }
-
 function cellsOverlap(a: GridCell, b: GridCell): boolean {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
-
-/**
- * Merge RGL's gesture layout back into one section. RGL owns positions during
- * the gesture; this only commits the moved cell, turns a resize into the stored
- * span, and pushes any widget the moved cell overlaps down exactly far enough
- * to keep the saved grid free of two widgets in one cell.
- */
 function applyGridLayout(
   layout: DashboardLayout,
   sectionIndex: number,
@@ -280,10 +259,6 @@ function applyGridLayout(
     placed.push(placedCell);
     return placedCell;
   };
-
-  // The moved widget wins its requested cell. Everything else keeps the stored
-  // cell unless the moved rectangle overlaps it, in which case it is pushed
-  // below the already-placed widgets in stored order.
   if (movedId !== undefined && movedItem !== undefined) {
     let w = Math.max(2, Math.min(GRID_COLUMNS, Math.round(movedItem.w)));
     if (kind === "resize") w = snapResizeWidth(w);
@@ -294,7 +269,6 @@ function applyGridLayout(
       h: Math.max(2, Math.min(24, Math.round(movedItem.h))),
     });
   }
-
   for (const slot of section.widgets) {
     if (slot.id === movedId) continue;
     const item = movedId === undefined ? byId.get(slot.id) : undefined;
@@ -310,7 +284,6 @@ function applyGridLayout(
     const y = Math.max(0, Math.round(item === undefined ? (slot.y ?? 0) : item.y));
     place(slot.id, { x, y, w, h });
   }
-
   section.widgets = section.widgets.map((slot) => {
     const cell = cells.get(slot.id);
     if (cell === undefined) return slot;
@@ -325,19 +298,15 @@ function applyGridLayout(
   });
   return next;
 }
-
 interface SectionBand {
   index: number;
   element: HTMLElement;
   heading: DOMRect;
   grid: DOMRect;
 }
-
 interface GridDropPoint {
   y: number;
 }
-
-/** The grid band wins; a heading belongs to the section it titles. */
 function sectionAtY(bands: readonly SectionBand[], y: number): SectionBand | undefined {
   for (const band of bands) {
     if (y >= band.grid.top && y <= band.grid.bottom) return band;
@@ -347,8 +316,6 @@ function sectionAtY(bands: readonly SectionBand[], y: number): SectionBand | und
   }
   return undefined;
 }
-
-/** Move one slot as-is into another section, below everything already there. */
 function moveSlotToSection(
   layout: DashboardLayout,
   fromIndex: number,
@@ -375,7 +342,6 @@ function moveSlotToSection(
   to.widgets.push({ ...stored, x, y, w, h, span: spanForWidth(w) });
   return next;
 }
-
 function pointerY(event: MouseEvent | TouchEvent | undefined): number | undefined {
   if (event === undefined) return undefined;
   if ("changedTouches" in event) {
@@ -384,15 +350,11 @@ function pointerY(event: MouseEvent | TouchEvent | undefined): number | undefine
   }
   return Number.isFinite(event.clientY) ? event.clientY : undefined;
 }
-
 function dropPointFromEvent(
   event: MouseEvent | TouchEvent | undefined,
   grid: HTMLDivElement | null,
-  // RGL 1.5.4 passes null here; the DOM placeholder is the reliable fallback.
   placeholder: Layout | null,
 ): GridDropPoint | undefined {
-  // RGL can hand a synthetic stop event with zeroed coordinates; that is not
-  // a drop at the top of the page, so use the rendered placeholder instead.
   const y = pointerY(event);
   if (y !== undefined && y !== 0) return { y };
   const rect = grid?.querySelector<HTMLElement>(".react-grid-placeholder")?.getBoundingClientRect();
@@ -402,7 +364,6 @@ function dropPointFromEvent(
   const pitch = GRID_ROW_HEIGHT + GRID_MARGIN;
   return { y: gridRect.top + placeholder.y * pitch + (placeholder.h * pitch) / 2 };
 }
-
 function viewerId(): string {
   const key = "pi-dashboard-viewer";
   try {
@@ -415,8 +376,6 @@ function viewerId(): string {
     return `v-${Math.random().toString(36).slice(2)}`;
   }
 }
-
-/** Tells the server whether this tab shows the dashboard; poll widgets run only while one does. */
 function useViewerReport(active: boolean): void {
   const viewer = useMemo(viewerId, []);
   useEffect(() => {
@@ -453,13 +412,11 @@ function useViewerReport(active: boolean): void {
     };
   }, [active, viewer]);
 }
-
 const DOT: Record<StatusState, string> = {
   ok: "bg-status-ok",
   warn: "bg-status-warn",
   error: "bg-status-bad",
 };
-
 function Value({ text }: { text: string }) {
   if (text.startsWith("unavailable ·")) {
     return (
@@ -470,7 +427,6 @@ function Value({ text }: { text: string }) {
   }
   return <>{text}</>;
 }
-
 const CHART_COLORS = [
   "var(--chart-1)",
   "var(--chart-2)",
@@ -479,11 +435,13 @@ const CHART_COLORS = [
   "var(--chart-5)",
   "var(--chart-6)",
 ];
-
-type SparklineView = Extract<WidgetView, { kind: "sparkline" }>;
-
+type SparklineView = Extract<
+  WidgetView,
+  {
+    kind: "sparkline";
+  }
+>;
 interface DrawnSeries {
-  /** A CSS-safe key, never the user-supplied series key. */
   id: string;
   label: string;
   color: string;
@@ -493,7 +451,6 @@ interface DrawnSeries {
   stack?: string;
   points: (number | null)[];
 }
-
 function formatChartValue(
   value: unknown,
   format: ChartFormat | undefined,
@@ -524,7 +481,6 @@ function formatChartValue(
       return number.toLocaleString();
   }
 }
-
 function resolveSeries(view: SparklineView, chart: SparklineChart | undefined): DrawnSeries[] {
   const dataSeries: SparklineSeries[] =
     view.series !== undefined && view.series.length > 0
@@ -558,7 +514,6 @@ function resolveSeries(view: SparklineView, chart: SparklineChart | undefined): 
     })
     .filter((series) => series.points.length >= 2);
 }
-
 function WidgetSparkline({
   id,
   view,
@@ -570,7 +525,10 @@ function WidgetSparkline({
 }) {
   const chartId = useId().replace(/:/g, "");
   const chartRef = useRef<HTMLDivElement | null>(null);
-  const pressRef = useRef<{ x: number; y: number } | null>(null);
+  const pressRef = useRef<{
+    x: number;
+    y: number;
+  } | null>(null);
   const [pinned, setPinned] = useState<number | null>(null);
   const series = resolveSeries(view, chart);
   const longest = series.length === 0 ? 0 : Math.max(...series.map((item) => item.points.length));
@@ -586,13 +544,9 @@ function WidgetSparkline({
           for (const item of series) row[item.id] = item.points[index] ?? null;
           return row;
         });
-
-  // Polling swaps the view object every tick; the component's own state keeps
-  // the pin while only clearing it if the new data no longer has that row.
   useEffect(() => {
     if (pinned !== null && pinned >= data.length) setPinned(null);
   }, [pinned, data.length]);
-
   useEffect(() => {
     if (pinned === null) return;
     const clear = (event: Event) => {
@@ -611,7 +565,6 @@ function WidgetSparkline({
       document.removeEventListener("keydown", clear);
     };
   }, [pinned]);
-
   if (series.length === 0) {
     return <div className="h-10 text-muted-foreground">collecting…</div>;
   }
@@ -830,8 +783,6 @@ function WidgetSparkline({
     const index = pinIndexAt(clientX);
     setPinned((current) => (current === index ? null : index));
   };
-  // The dashboard's drag capture listener stops pointerdown at the page root,
-  // so the capture phase is the only place a chart press is visible to us.
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
     pressRef.current = { x: event.clientX, y: event.clientY };
@@ -937,7 +888,6 @@ function WidgetSparkline({
     </>
   );
 }
-
 function Empty({ id, text }: { id: string; text: string | undefined }) {
   return (
     <p className="py-lg text-muted-foreground" data-testid={`stat-${id}-empty`}>
@@ -945,11 +895,9 @@ function Empty({ id, text }: { id: string; text: string | undefined }) {
     </p>
   );
 }
-
 function rowClass(): string {
   return "flex min-w-0 flex-wrap items-baseline justify-between gap-x-2xl gap-y-xs py-lg";
 }
-
 function ViewBody({ id, view, chart }: { id: string; view: WidgetView; chart?: SparklineChart }) {
   switch (view.kind) {
     case "stat":
@@ -1070,10 +1018,8 @@ function ViewBody({ id, view, chart }: { id: string; view: WidgetView; chart?: S
             </thead>
             <tbody className="divide-y divide-border/50">
               {view.rows.map((row, rowIndex) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: rows have no identity
                 <tr key={rowIndex}>
                   {row.map((cell, cellIndex) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: cells follow the columns
                     <td key={cellIndex} className="py-md pr-xl align-top [overflow-wrap:anywhere]">
                       {cell}
                     </td>
@@ -1102,7 +1048,6 @@ function ViewBody({ id, view, chart }: { id: string; view: WidgetView; chart?: S
       );
   }
 }
-
 function WidgetCard({
   widget,
   view,
@@ -1115,10 +1060,13 @@ function WidgetCard({
   onRemove: (id: string) => void;
 }) {
   const [menu, setMenu] = useState(false);
-  const press = useRef<{ timer: number; x: number; y: number } | null>(null);
+  const press = useRef<{
+    timer: number;
+    x: number;
+    y: number;
+  } | null>(null);
   const cardRef = useRef<HTMLElement | null>(null);
   const error = value?.error;
-
   useEffect(() => {
     if (!menu) return;
     const close = (event: Event) => {
@@ -1133,12 +1081,10 @@ function WidgetCard({
       document.removeEventListener("keydown", close);
     };
   }, [menu]);
-
   const cancelPress = () => {
     if (press.current !== null) window.clearTimeout(press.current.timer);
     press.current = null;
   };
-
   return (
     <section
       ref={cardRef}
@@ -1151,8 +1097,6 @@ function WidgetCard({
         cancelPress();
         const timer = window.setTimeout(() => {
           press.current = null;
-          // A hold long enough to start a grid drag owns the press. The menu
-          // timer runs later, so suppress it while that drag is still active.
           if (cardRef.current?.closest("[data-pager-lock]") !== null) return;
           setMenu(true);
           haptic(10);
@@ -1174,7 +1118,6 @@ function WidgetCard({
     >
       <div className="flex items-start justify-between gap-lg pb-sm">
         <div className="flex min-w-0 items-start gap-sm">
-          {/* The grip owns the drag gesture, so a press scale would fight it. */}
           <button
             type="button"
             className="dashboard-drag-handle theme-radius -my-xs shrink-0 cursor-grab touch-none px-sm text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
@@ -1250,11 +1193,9 @@ function WidgetCard({
     </section>
   );
 }
-
 function sectionKey(index: number): string {
   return `section-${index}`;
 }
-
 function SectionTitle({
   title,
   onRename,
@@ -1312,7 +1253,6 @@ function SectionTitle({
     </SectionBar>
   );
 }
-
 function SectionGrid({
   index,
   section,
@@ -1329,7 +1269,13 @@ function SectionGrid({
   section: LayoutSection;
   byId: Map<string, Widget>;
   values: DashboardState["values"];
-  builtinValues: Record<string, { view?: WidgetView; error?: string }>;
+  builtinValues: Record<
+    string,
+    {
+      view?: WidgetView;
+      error?: string;
+    }
+  >;
   desktop: boolean;
   onRemove: (id: string) => void;
   onGestureStart: (kind: "drag" | "resize") => void;
@@ -1343,8 +1289,6 @@ function SectionGrid({
   ) => void;
 }) {
   const { ref: gridRef, width } = useGridWidth(desktop);
-  // `byId` can be a fresh Map on every poll frame; the id set is what decides
-  // which stored slots are visible, so key the memo on that set instead.
   const idSet = useMemo(() => new Set(byId.keys()), [byId]);
   const idKey = useMemo(() => [...idSet].sort().join("\u0000"), [idSet]);
   const visible = useMemo(() => {
@@ -1356,8 +1300,10 @@ function SectionGrid({
   itemsRef.current = items;
   const [gestureLayout, setGestureLayout] = useState<Layout[] | null>(null);
   const [frozenHeight, setFrozenHeight] = useState<number | null>(null);
-  const gesture = useRef<{ layout: Layout[]; frame: number | null } | null>(null);
-
+  const gesture = useRef<{
+    layout: Layout[];
+    frame: number | null;
+  } | null>(null);
   const scheduleGestureLayout = useCallback((next: Layout[]) => {
     const active = gesture.current;
     if (active === null) return;
@@ -1370,13 +1316,10 @@ function SectionGrid({
       setGestureLayout(current.layout);
     });
   }, []);
-
   const beginGesture = useCallback(
     (kind: "drag" | "resize") => {
       const current = itemsRef.current;
       if (kind === "drag") {
-        // RGL grows the source container with the dragged row. Freeze it for
-        // the gesture so sections below keep the rects snapshotted at start.
         const height = gridRef.current?.getBoundingClientRect().height ?? 0;
         setFrozenHeight(height > 0 ? height : null);
       } else {
@@ -1388,7 +1331,6 @@ function SectionGrid({
     },
     [gridRef, onGestureStart],
   );
-
   const endGesture = useCallback(
     (next: Layout[], kind: "drag" | "resize", movedId?: string, drop?: GridDropPoint) => {
       const active = gesture.current;
@@ -1402,7 +1344,6 @@ function SectionGrid({
     },
     [index, onGestureStop],
   );
-
   useEffect(
     () => () => {
       if (gesture.current?.frame !== null && gesture.current?.frame !== undefined) {
@@ -1411,7 +1352,6 @@ function SectionGrid({
     },
     [],
   );
-
   const cards = visible.map((slot) => {
     const widget = byId.get(slot.id) as Widget;
     const stored = values[widget.id];
@@ -1434,9 +1374,6 @@ function SectionGrid({
       </div>
     );
   });
-
-  // RGL owns the resize DraggableCore, so its handle has to be the real corner.
-  // The per-widget test id and label are filled in once the grid item exists.
   const resizeHandle = (axis: GridResizeHandle, ref: Ref<HTMLElement>) => (
     <button
       ref={ref as Ref<HTMLButtonElement>}
@@ -1446,8 +1383,6 @@ function SectionGrid({
       data-no-press
     />
   );
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: relabel RGL handles after every layout render; the grid node itself is stable
   useEffect(() => {
     if (!desktop) return;
     const grid = gridRef.current;
@@ -1459,7 +1394,6 @@ function SectionGrid({
       handle.setAttribute("aria-label", `Resize ${byId.get(id)?.title ?? id}`);
     }
   }, [desktop, byId, visible]);
-
   if (!desktop) {
     return (
       <div className="grid grid-cols-1 gap-2xl" data-testid={`dashboard-stack-${index}`}>
@@ -1467,7 +1401,6 @@ function SectionGrid({
       </div>
     );
   }
-
   return (
     <div ref={gridRef} className="dashboard-grid min-w-0" data-testid={`dashboard-grid-${index}`}>
       <GridLayout
@@ -1511,8 +1444,6 @@ function SectionGrid({
     </div>
   );
 }
-
-/** The dashboard page: widgets the agent arranged, rendered from builtin stats, polls or pushed data. */
 export function StatsView({
   stats,
   ready,
@@ -1521,7 +1452,6 @@ export function StatsView({
 }: {
   stats: ChatStats;
   ready: boolean;
-  /** True while the dashboard is the current page. */
   active: boolean;
   footerClearance: number;
 }) {
@@ -1555,10 +1485,14 @@ export function StatsView({
     ],
   );
   const [builtinValues, setBuiltinValues] = useState<
-    Record<string, { view?: WidgetView; error?: string }>
+    Record<
+      string,
+      {
+        view?: WidgetView;
+        error?: string;
+      }
+    >
   >({});
-  // Builtin sources are registry readers like any other source. They are async,
-  // so render their mapped views just after the live inputs change.
   useEffect(() => {
     let cancelled = false;
     const widgets = (dashboard?.widgets ?? []).filter((widget) => widget.source.type === "builtin");
@@ -1599,14 +1533,12 @@ export function StatsView({
   const saving = useRef(false);
   const mounted = useRef(true);
   const gridGesture = useRef(false);
-
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
     };
   }, []);
-
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
@@ -1620,7 +1552,6 @@ export function StatsView({
       cancelled = true;
     };
   }, [active]);
-
   useEffect(() => {
     if (dashboard === null || gridGesture.current) return;
     const incoming = normalizeLayout(dashboard.layout);
@@ -1631,7 +1562,6 @@ export function StatsView({
       setLayout(incoming);
     }
   }, [dashboard]);
-
   const flushPatch = useCallback(async (keepalive = false) => {
     if (saveTimer.current !== undefined) {
       window.clearTimeout(saveTimer.current);
@@ -1669,13 +1599,9 @@ export function StatsView({
       }
     } finally {
       saving.current = false;
-      // A newer layout was committed while this request was in flight. Send it
-      // only after the previous one settles, so the server cannot apply the
-      // writes out of order and leave an older section title or span behind.
       if (pending.current !== null && mounted.current) void flushPatch(keepalive);
     }
   }, []);
-
   const commitLayout = useCallback(
     (next: DashboardLayout) => {
       const normalized = normalizeLayout(next);
@@ -1691,7 +1617,6 @@ export function StatsView({
     },
     [flushPatch],
   );
-
   useEffect(() => {
     const flush = () => {
       if (pending.current !== null) void flushPatch(true);
@@ -1699,12 +1624,10 @@ export function StatsView({
     window.addEventListener("pagehide", flush);
     return () => window.removeEventListener("pagehide", flush);
   }, [flushPatch]);
-
   const layoutRef = useRef<DashboardLayout | null>(null);
   layoutRef.current = layout;
   const dragBands = useRef<SectionBand[] | null>(null);
   const highlightedSection = useRef<number | null>(null);
-
   const clearDropTarget = useCallback(() => {
     const root = pageRef.current;
     if (root !== null) {
@@ -1716,7 +1639,6 @@ export function StatsView({
     }
     highlightedSection.current = null;
   }, []);
-
   const beginGridGesture = useCallback(
     (kind: "drag" | "resize") => {
       gridGesture.current = true;
@@ -1746,7 +1668,6 @@ export function StatsView({
     },
     [clearDropTarget],
   );
-
   const moveGridGesture = useCallback((sourceIndex: number, event: MouseEvent) => {
     const bands = dragBands.current;
     if (bands === null || !Number.isFinite(event.clientY)) return;
@@ -1766,7 +1687,6 @@ export function StatsView({
     }
     highlightedSection.current = next;
   }, []);
-
   const finishGridGesture = useCallback(
     (
       sectionIndex: number,
@@ -1785,7 +1705,6 @@ export function StatsView({
       let next: DashboardLayout;
       if (kind === "drag" && movedId !== undefined && drop !== undefined && bands !== null) {
         const target = sectionAtY(bands, drop.y);
-        // Outside every heading and grid the drop is cancelled, not committed.
         if (target === undefined) return;
         next =
           target.index === sectionIndex
@@ -1799,9 +1718,6 @@ export function StatsView({
     },
     [clearDropTarget, commitLayout],
   );
-
-  // The stacked mobile layout has no RGL grid, so it keeps the older pointer
-  // reorder shim. The desktop grid below is driven entirely by RGL.
   useEffect(() => {
     if (desktop) return;
     const root = pageRef.current;
@@ -1818,18 +1734,15 @@ export function StatsView({
       event: PointerEvent;
     } | null = null;
     let removeHoldListeners: (() => void) | null = null;
-
     const detachHold = () => {
       if (hold !== null) window.clearTimeout(hold.timer);
       hold = null;
       removeHoldListeners?.();
       removeHoldListeners = null;
     };
-
     const cancelHold = () => {
       detachHold();
     };
-
     const endGesture = (event: PointerEvent) => {
       const active = gesture;
       if (active === null || event.pointerId !== active.pointerId) return;
@@ -1855,7 +1768,6 @@ export function StatsView({
       }
       commitLayout(next);
     };
-
     const moveGesture = (event: PointerEvent) => {
       const active = gesture;
       if (active === null || event.pointerId !== active.pointerId) return;
@@ -1882,8 +1794,6 @@ export function StatsView({
         slot.y = y;
       } else {
         const rawWidth = clamp(originW + dx, 2, GRID_COLUMNS - originX);
-        // The page exposes three widths; snap a resize to the nearest one so
-        // the stored w and span never disagree.
         const snapped = rawWidth >= 10 ? 12 : rawWidth >= 5 ? 6 : 4;
         const w = Math.min(snapped, GRID_COLUMNS - originX);
         const h = clamp(originH + dy, 2, 24);
@@ -1896,7 +1806,6 @@ export function StatsView({
       layoutRef.current = next;
       setLayout(next);
     };
-
     const beginGesture = (
       event: PointerEvent,
       kind: GridGesture["kind"],
@@ -1931,8 +1840,6 @@ export function StatsView({
         base: structuredClone(current),
         moved: false,
       };
-      // An explicit lock is more reliable than racing the pager's own
-      // direction decision, especially for a hold that starts before a move.
       root.setAttribute("data-pager-lock", kind);
       window.addEventListener("pointermove", moveGesture, true);
       window.addEventListener("pointerup", endGesture, true);
@@ -1945,12 +1852,9 @@ export function StatsView({
       };
       try {
         captureTarget.setPointerCapture(event.pointerId);
-      } catch {
-        // Synthetic pointer events do not own a capturable pointer.
-      }
+      } catch {}
       return true;
     };
-
     const onPointerDown = (event: PointerEvent) => {
       if (event.pointerType === "mouse" && event.button !== 0) return;
       const target = event.target instanceof Element ? event.target : null;
@@ -1973,8 +1877,6 @@ export function StatsView({
       if (target.closest(DRAG_BLOCKERS) !== null) return;
       if (gesture !== null) return;
       cancelHold();
-      // Let the pager see the same pointerdown: a plain swipe over the card
-      // body must still page. The hold only takes over once it is armed.
       const armed = {
         timer: 0,
         pointerId: event.pointerId,
@@ -2014,7 +1916,6 @@ export function StatsView({
         beginGesture(armed.event, "drag", armed.card, armed.section, armed.card);
       }, DRAG_HOLD_MS);
     };
-
     root.addEventListener("pointerdown", onPointerDown, true);
     return () => {
       root.removeEventListener("pointerdown", onPointerDown, true);
@@ -2023,12 +1924,6 @@ export function StatsView({
       root.removeAttribute("data-pager-lock");
     };
   }, [commitLayout, desktop]);
-
-  // RGL's drag and resize listeners use mouse/touch events, while the browser
-  // suite (and a pointer-native page) speaks PointerEvents. For synthetic
-  // pointers bridge the gesture to RGL; real mouse/touch already emits the
-  // native events RGL listens for. The body hold remains: it starts a grip drag
-  // so a short tap or swipe still belongs to the card and the pager.
   useEffect(() => {
     if (!desktop) return;
     const root = pageRef.current;
@@ -2042,22 +1937,22 @@ export function StatsView({
       event: PointerEvent;
     } | null = null;
     let removeHoldListeners: (() => void) | null = null;
-    let bridge: { pointerId: number; forward: boolean } | null = null;
+    let bridge: {
+      pointerId: number;
+      forward: boolean;
+    } | null = null;
     let removeBridgeListeners: (() => void) | null = null;
-
     const detachHold = () => {
       if (hold !== null) window.clearTimeout(hold.timer);
       hold = null;
       removeHoldListeners?.();
       removeHoldListeners = null;
     };
-
     const detachBridge = () => {
       bridge = null;
       removeBridgeListeners?.();
       removeBridgeListeners = null;
     };
-
     const fireMouse = (
       type: "mousedown" | "mousemove" | "mouseup",
       target: EventTarget,
@@ -2076,19 +1971,16 @@ export function StatsView({
         }),
       );
     };
-
     const onBridgeMove = (event: PointerEvent) => {
       if (bridge === null || event.pointerId !== bridge.pointerId) return;
       if (!bridge.forward) return;
       fireMouse("mousemove", document, event);
     };
-
     const onBridgeEnd = (event: PointerEvent) => {
       if (bridge === null || event.pointerId !== bridge.pointerId) return;
       if (bridge.forward) fireMouse("mouseup", document, event);
       detachBridge();
     };
-
     const startBridge = (event: PointerEvent, target: HTMLElement, forward: boolean) => {
       detachBridge();
       bridge = { pointerId: event.pointerId, forward };
@@ -2103,12 +1995,8 @@ export function StatsView({
           removeBridgeListeners = null;
         };
       }
-      // RGL starts the gesture from a React mousedown handler. A synthetic
-      // pointer sequence can send moves in the same task, so commit the start
-      // state before those moves arrive.
       flushSync(() => fireMouse("mousedown", target, event));
     };
-
     const onPointerDown = (event: PointerEvent) => {
       if (event.pointerType === "mouse" && event.button !== 0) return;
       const target = event.target instanceof Element ? event.target : null;
@@ -2118,9 +2006,6 @@ export function StatsView({
       const resizeHandle = target.closest<HTMLElement>(".dashboard-resize-handle");
       if (resizeHandle !== null) {
         detachHold();
-        // Trusted mouse/touch emits the mousedown/touchstart RGL listens for;
-        // only synthetic pointer sequences need the bridge. Cancelling the
-        // trusted pointerdown would suppress those native compatibility events.
         if (!event.isTrusted) {
           event.preventDefault();
           event.stopPropagation();
@@ -2140,8 +2025,6 @@ export function StatsView({
       }
       if (target.closest(DRAG_BLOCKERS) !== null) return;
       detachHold();
-      // Let the pager see this pointerdown: a swipe on the card body still
-      // pages. The hold only takes over once it is armed.
       const armed = {
         timer: 0,
         pointerId: event.pointerId,
@@ -2179,8 +2062,6 @@ export function StatsView({
         removeHoldListeners = null;
         const handle = armed.card.querySelector<HTMLElement>(DRAG_HANDLE);
         if (handle === null) return;
-        // A trusted mouse already emits mousemove; everything else needs the
-        // pointer sequence forwarded so the same hold works on touch.
         startBridge(
           armed.event,
           handle,
@@ -2188,7 +2069,6 @@ export function StatsView({
         );
       }, DRAG_HOLD_MS);
     };
-
     root.addEventListener("pointerdown", onPointerDown, true);
     return () => {
       root.removeEventListener("pointerdown", onPointerDown, true);
@@ -2197,7 +2077,6 @@ export function StatsView({
       root.removeAttribute("data-pager-lock");
     };
   }, [desktop]);
-
   const remove = useCallback(async (id: string) => {
     const response = await fetch(`/api/dashboard/widgets/${encodeURIComponent(id)}`, {
       method: "DELETE",
@@ -2207,7 +2086,6 @@ export function StatsView({
       setDashboard((await response.json()) as DashboardState);
     }
   }, []);
-
   const renameSection = useCallback(
     (index: number, text: string) => {
       const current = layout;
@@ -2223,7 +2101,6 @@ export function StatsView({
     },
     [commitLayout, layout],
   );
-
   const deleteSection = useCallback(
     (index: number) => {
       const current = layout;
@@ -2241,10 +2118,8 @@ export function StatsView({
     },
     [commitLayout, layout],
   );
-
   const byId = new Map((dashboard?.widgets ?? []).map((widget) => [widget.id, widget]));
   const viewLayout = layout ?? (dashboard === null ? null : normalizeLayout(dashboard.layout));
-
   return (
     <div
       ref={pageRef}

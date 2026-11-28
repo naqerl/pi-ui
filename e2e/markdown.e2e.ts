@@ -1,6 +1,5 @@
 import { type Browser, beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-
 const seededTexts = [
   "\n\nThe tracer panel has four collectors.",
   "\u00a0\nHello there",
@@ -8,7 +7,6 @@ const seededTexts = [
   "Hello there  ",
   "  \nHello there  \n",
 ];
-
 const messages = [
   ...seededTexts,
   "Just one paragraph.",
@@ -20,7 +18,6 @@ const messages = [
   timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
   order: index + 1,
 }));
-
 const snapshot = {
   conversationId: "markdown-e2e",
   messages,
@@ -42,7 +39,6 @@ const codeBlockSnapshot = (code: string) => ({
     },
   ],
 });
-
 function readCopyButton(browser: Browser) {
   return browser.evaluate(() => {
     const pre = document.querySelector<HTMLElement>("main pre");
@@ -64,21 +60,21 @@ describe("markdown interaction against one shared app", { serial: true }, () => 
   beforeEach(async ({ browser }) => {
     await browser.unrouteAll();
   });
-
   test("copies a fenced code block from its copy button", async ({ app, browser, screen }) => {
     const code = "const answer = 42;\nconsole.log(answer);";
     await browser.route("**/api/state**", async (route) => {
       await route.fulfill({ json: codeBlockSnapshot(code) });
     });
     await app.open("/");
-    await expect(browser.locator("main pre")).toHaveCount(1, { timeout: 15_000 });
+    await expect(browser.locator("main pre")).toHaveCount(1, { timeout: 15000 });
     const button = screen.getByRole("button", "Copy code");
     await expect(button).toBeVisible();
     await button.hover();
     await expect.poll(async () => (await readCopyButton(browser))?.opacity ?? -1).toBe(0.9);
-
     await browser.evaluate(() => {
-      const target = window as unknown as { copied?: string };
+      const target = window as unknown as {
+        copied?: string;
+      };
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,
         value: {
@@ -95,7 +91,6 @@ describe("markdown interaction against one shared app", { serial: true }, () => 
     await browser.mouse.down();
     await browser.mouse.up();
     await browser.mouse.move(0, 0);
-    // The copied state resets after 1.5s, so read the label and text together.
     await expect
       .poll(async () => {
         const button = await readCopyButton(browser);
@@ -103,12 +98,17 @@ describe("markdown interaction against one shared app", { serial: true }, () => 
       })
       .toEqual({ label: "Copied", text: "copied" });
     const copied = await browser.evaluate(
-      () => (window as unknown as { copied?: string }).copied ?? null,
+      () =>
+        (
+          window as unknown as {
+            copied?: string;
+          }
+        ).copied ?? null,
     );
     expect(copied).toBe(code);
     expect((await readCopyButton(browser))?.opacity).toBe(0.9);
     await expect
-      .poll(async () => (await readCopyButton(browser))?.opacity ?? -1, { timeout: 3_000 })
+      .poll(async () => (await readCopyButton(browser))?.opacity ?? -1, { timeout: 3000 })
       .toBe(0);
     expect((await readCopyButton(browser))?.label).toBe("Copy code");
   });
@@ -133,7 +133,7 @@ describe("markdown interaction against one shared app", { serial: true }, () => 
       },
     ],
     tasks: {
-      revision: 1_000_000,
+      revision: 1000000,
       tasks: [
         {
           id: "abc1",
@@ -150,14 +150,12 @@ describe("markdown interaction against one shared app", { serial: true }, () => 
       ],
     },
   };
-
   async function openTaskChip(browser: Browser) {
     await browser.setViewport({ width: 1280, height: 800 });
     await browser.route("**/api/state**", async (route) => {
       await route.fulfill({ json: JSON.parse(JSON.stringify(taskChipSnapshot)) });
     });
   }
-
   test("previews a task id on hover and opens that task on click", async ({
     app,
     browser,
@@ -166,17 +164,15 @@ describe("markdown interaction against one shared app", { serial: true }, () => 
     await openTaskChip(browser);
     await app.open("/");
     const chip = screen.getByTestId("task-chip-abc1");
-    await expect(chip).toBeVisible({ timeout: 15_000 });
+    await expect(chip).toBeVisible({ timeout: 15000 });
     await expect(browser.locator("main [data-task-chip]")).toHaveCount(1);
-
     await chip.hover();
     const preview = screen.getByTestId("task-chip-preview");
-    await expect(preview).toBeVisible({ timeout: 2_000 });
+    await expect(preview).toBeVisible({ timeout: 2000 });
     await expect(preview.getByText("Ship the chip", { exact: true })).toBeVisible();
     await expect(preview).toContainText("OPEN");
     await expect(preview).toContainText("pi-ui");
     await expect(preview).toContainText("Last line of the body.");
-
     await chip.click();
     await expect(browser.locator('[data-testid="pager"]')).toHaveAttribute("data-page", "tasks");
     const detail = screen.getByTestId("task-detail");

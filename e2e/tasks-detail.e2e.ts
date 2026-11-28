@@ -1,8 +1,6 @@
 import { type Browser, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 12, 0, second)).toISOString();
-
 const longBody = [
   "# Ship plan",
   "",
@@ -10,7 +8,6 @@ const longBody = [
   "",
   ...Array.from({ length: 30 }, (_, index) => `- Step ${index + 1} keeps the body long.`),
 ].join("\n");
-
 const longRationale = [
   "The card hides too much detail when a task has a long rationale.",
   "The modal keeps the full text readable without widening the card.",
@@ -19,7 +16,6 @@ const longRationale = [
     (_, index) => `Paragraph ${index + 1} keeps the rationale long enough to overflow.`,
   ),
 ].join("\n\n");
-
 const snapshot = {
   conversationId: "task-detail-e2e",
   messages: [],
@@ -29,7 +25,7 @@ const snapshot = {
   usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: 0 },
   context: { tokens: 0, window: null, percent: null },
   tasks: {
-    revision: 1_000_000,
+    revision: 1000000,
     tasks: [
       {
         id: "t1",
@@ -94,10 +90,10 @@ const snapshot = {
     ],
   },
 };
-
-/** Swaps the mocked state and refreshes the serial group's existing app. */
 async function openSnapshot(
-  app: { open(path?: string): Promise<void> },
+  app: {
+    open(path?: string): Promise<void>;
+  },
   browser: Browser,
   payload: typeof snapshot,
   width: number,
@@ -110,14 +106,6 @@ async function openSnapshot(
   });
   await app.open("/?page=tasks");
 }
-
-/**
- * Elements on the tasks page whose content is wider than their own box. Only
- * the nodes that intentionally clip their own overflow are exempt: the
- * offscreen dashboard pager is excluded by scanning inside the tasks page,
- * visually-hidden labels and the ellipsised run-error label never show it, and
- * a carousel viewport/track marks itself with data-overflow-clip.
- */
 async function horizontalOverflow(browser: Browser) {
   return browser.evaluate(() => {
     const page = document.querySelector<HTMLElement>('[data-testid="tasks-page"]');
@@ -143,7 +131,6 @@ async function horizontalOverflow(browser: Browser) {
       }));
   });
 }
-
 async function paneSteps(browser: Browser) {
   return browser.evaluate(() => {
     const side = document.querySelector<HTMLElement>('[data-col="side"]');
@@ -186,11 +173,9 @@ async function paneSteps(browser: Browser) {
     };
   });
 }
-
 async function expectProjectAboveBody(browser: Browser) {
   const projectAboveBody = await browser.evaluate(() => {
     const detail = document.querySelector<HTMLElement>('[data-testid="task-detail"]');
-    // Desktop moves project into the kebab; only mobile keeps it in the header.
     if (detail?.getAttribute("data-layout") === "desktop") return true;
     const project = document.querySelector<HTMLElement>('[data-testid="task-project-line"]');
     const body = document.querySelector<HTMLElement>('[data-testid="task-body-section"]');
@@ -207,11 +192,9 @@ describe("task detail against a mocked state route", { serial: true }, () => {
   }) => {
     await openSnapshot(app, browser, snapshot, 390, 844);
     await expect(screen.getByTestId("tasks-page")).toHaveAttribute("data-layout", "stack");
-
     await screen.getByRole("button", { name: "Open Ship the modal" }).tap();
     await expect(screen.getByTestId("task-detail")).toBeVisible();
     await browser.back();
-
     await expect(screen.getByTestId("task-detail")).toHaveCount(0);
     await expect(screen.getByTestId("task-list")).toBeVisible();
     expect(
@@ -221,7 +204,6 @@ describe("task detail against a mocked state route", { serial: true }, () => {
       })),
     ).toEqual({ pathname: "/", page: "tasks" });
   });
-
   test("on a desktop a selected task stays beside the list and Escape closes it", async ({
     app,
     browser,
@@ -239,14 +221,11 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     await expect(screen.getByTestId("task-detail-close")).toHaveCount(0);
     await expect(screen.getByTestId("task-t1").getByTestId("task-id-t1")).toHaveText("t1");
     await expect(screen.getByTestId("proposal-p1").getByTestId("task-id-p1")).toHaveText("p1");
-
     await screen.getByRole("button", { name: "Open Ship the modal" }).tap();
     await expect(screen.getByTestId("task-detail")).toHaveAttribute("aria-label", "Ship the modal");
     await expect(screen.getByTestId("task-detail")).toBeVisible();
     await expectProjectAboveBody(browser);
     await expect(screen.getByTestId("task-filters")).toHaveCount(0);
-
-    // One assertion holds both stacks to the same rhythm, so they cannot drift apart.
     const rhythm = await browser.evaluate(() => {
       const detail = document.querySelector<HTMLElement>('[data-testid="task-detail-stack"]');
       const list = document.querySelector<HTMLElement>('[data-testid="task-list"]');
@@ -257,7 +236,6 @@ describe("task detail against a mocked state route", { serial: true }, () => {
       };
     });
     expect(rhythm).toEqual({ detail: "8px", list: "8px" });
-
     const contentTop = await browser.evaluate(() => {
       const pane = document.querySelector<HTMLElement>('[data-testid="task-detail"]');
       const bar = document.querySelector<HTMLElement>('[data-testid="task-details-bar"]');
@@ -296,7 +274,6 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     });
     expect(contentTop).not.toBeNull();
     expect(contentTop?.barAbovePane).toBe(true);
-    // The section step under the bar and under the list's "Open" header is one 8px value.
     expect({ barGap: contentTop?.barGap, listStep: contentTop?.listStep }).toEqual({
       barGap: 8,
       listStep: 8,
@@ -306,7 +283,6 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     expect(contentTop?.hasMeta).toBe(false);
     expect(contentTop?.barBeforeBody).toBe(true);
     expect(contentTop?.hasBlockers).toBe(false);
-
     const sides = await browser.evaluate(() => {
       const list = document.querySelector<HTMLElement>('[data-testid="task-list"]');
       const detail = document.querySelector<HTMLElement>('[data-testid="task-detail"]');
@@ -314,7 +290,6 @@ describe("task detail against a mocked state route", { serial: true }, () => {
       return detail.getBoundingClientRect().left > list.getBoundingClientRect().right;
     });
     expect(sides).toBe(true);
-
     const body = await browser.evaluate(() => {
       const node = document.querySelector<HTMLElement>('[data-testid="task-body"]');
       const detail = document.querySelector<HTMLElement>('[data-testid="task-detail"]');
@@ -342,16 +317,11 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     expect(body?.cardOverflow).toBeLessThanOrEqual(1);
     expect(body?.rationaleInside).toBe(true);
     expect(body?.aboveComposer).toBe(true);
-
-    // Keep the header-to-pane 8px step as visual evidence at the review width.
     await app.screenshot("tasks-detail-header-1280-after");
-
-    // Escape closes the desktop detail so the nav dock can return to full width.
     await browser.keyboard.press("Escape");
     await expect(screen.getByTestId("task-detail")).toHaveCount(0);
     await expect(screen.getByTestId("task-detail-empty")).toBeVisible();
   });
-
   test("on a wide screen the detail header spans the detail and plan columns", async ({
     app,
     browser,
@@ -360,7 +330,6 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     await openSnapshot(app, browser, snapshot, 1440, 900);
     await screen.getByRole("button", { name: "Open Ship the modal" }).tap();
     await expect(screen.getByTestId("task-header")).toBeVisible();
-
     const wide = await browser.evaluate(() => {
       const header = document.querySelector<HTMLElement>('[data-testid="task-header"]');
       const detail = document.querySelector<HTMLElement>('[data-testid="tasks-mid-col"]');
@@ -387,8 +356,6 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     expect(wide?.planWidth ?? 0).toBeGreaterThanOrEqual(300);
     expect(wide?.planWidth ?? 0).toBeLessThanOrEqual(400);
     expect(await horizontalOverflow(browser)).toEqual([]);
-
-    // 16px only at the list↔details boundary; the body↔chat pane gap is 8px.
     const steps = await paneSteps(browser);
     expect(steps).not.toBeNull();
     expect(steps?.sideToDetail).toBe(16);
@@ -397,10 +364,7 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     expect(steps?.openToCard).toBe(8);
     expect(steps?.sideWidth).toBe(320);
     expect(steps?.detailTop).toBe(steps?.chatTop);
-
-    // The reporter judges the layout by eye, so keep the wide frame as evidence.
     await app.screenshot("tasks-wide");
-
     await browser.setViewport({ width: 1280, height: 800 });
     await expect(screen.getByTestId("tasks-page")).toHaveAttribute("data-layout", "split");
     expect(await horizontalOverflow(browser)).toEqual([]);
@@ -409,22 +373,18 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     expect(steps1280?.detailToChat).toBe(8);
     expect(steps1280?.sideWidth).toBe(320);
     expect(steps1280?.detailTop).toBe(steps1280?.chatTop);
-
     await browser.setViewport({ width: 1024, height: 800 });
     await expect(screen.getByTestId("tasks-page")).toHaveAttribute("data-layout", "split");
     expect(await horizontalOverflow(browser)).toEqual([]);
     const steps1024 = await paneSteps(browser);
     expect(steps1024?.sideToDetail).toBe(16);
     expect(steps1024?.detailToChat).toBe(8);
-
     await openSnapshot(app, browser, snapshot, 390, 844);
     await screen.getByRole("button", { name: "Open Ship the modal" }).tap();
     await expect(screen.getByTestId("task-detail")).toHaveAttribute("data-layout", "mobile");
-
     const phone = await browser.evaluate(() => {
       const header = document.querySelector<HTMLElement>('[data-testid="task-header"]');
       const detail = document.querySelector<HTMLElement>('[data-testid="task-detail"]');
-      // The plan pane starts at its first card, directly below the detail header.
       const plan = document.querySelector<HTMLElement>('[data-testid="task-detail-stack"]');
       if (header === null || detail === null || plan === null) return null;
       const h = header.getBoundingClientRect();
@@ -454,7 +414,6 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     expect(phone?.detailBeforePlan).toBe(true);
     expect(await horizontalOverflow(browser)).toEqual([]);
   });
-
   test("on a phone the Plan tab keeps the dock bar over the scrolling body", async ({
     app,
     browser,
@@ -463,7 +422,6 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     await openSnapshot(app, browser, snapshot, 390, 844);
     await screen.getByRole("button", { name: "Open Ship the modal" }).tap();
     await expect(screen.getByTestId("task-detail")).toHaveAttribute("data-layout", "mobile");
-
     const readPlan = () =>
       browser.evaluate(() => {
         const shell = document.querySelector<HTMLElement>('[data-testid="composer-dock-shell"]');
@@ -521,7 +479,6 @@ describe("task detail against a mocked state route", { serial: true }, () => {
           viewportHeight: window.innerHeight,
         };
       });
-
     await expect
       .poll(
         async () => {
@@ -533,10 +490,9 @@ describe("task detail against a mocked state route", { serial: true }, () => {
             !read.inputVisible;
           return settled ? read.overlay : `${read.overlay}:${read.shellHeight}`;
         },
-        { timeout: 1_500 },
+        { timeout: 1500 },
       )
       .toBe("true");
-
     const planOpen = await readPlan();
     expect(planOpen).not.toBeNull();
     expect(planOpen?.overlay).toBe("true");
@@ -569,7 +525,6 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     await expect(screen.getByTestId("page-dots")).toBeVisible();
     await expect(screen.getByTestId("plan-task-toggle")).toHaveCount(0);
     await app.screenshot("task-plan-dock-overlay");
-
     await browser.evaluate(async () => {
       const plan = document.querySelector<HTMLElement>(
         '[data-testid="task-detail"] section[aria-label="Plan"]',
@@ -590,7 +545,6 @@ describe("task detail against a mocked state route", { serial: true }, () => {
       (planScrolled?.dockTop ?? 0) + 1,
     );
     expect(await horizontalOverflow(browser)).toEqual([]);
-
     await screen.getByTestId("task-tab-chat").tap();
     await expect
       .poll(
@@ -603,7 +557,7 @@ describe("task detail against a mocked state route", { serial: true }, () => {
             read.inputVisible;
           return settled ? read.overlay : `${read.overlay}:${read.shellHeight}`;
         },
-        { timeout: 1_500 },
+        { timeout: 1500 },
       )
       .toBe(null);
     const chatOpen = await readPlan();
@@ -615,7 +569,6 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     expect(Math.abs((chatOpen?.planBottom ?? 0) - (chatOpen?.dockTop ?? 0))).toBeLessThanOrEqual(1);
     await expect(screen.getByTestId("page-dots")).toBeVisible();
     await app.screenshot("task-chat-dock-visible");
-
     await screen.getByTestId("task-tab-plan").tap();
     await expect
       .poll(
@@ -628,7 +581,7 @@ describe("task detail against a mocked state route", { serial: true }, () => {
             Math.abs(read.planBottom - read.viewportHeight) <= 1;
           return settled ? read.overlay : `${read.overlay}:${read.shellHeight}`;
         },
-        { timeout: 1_500 },
+        { timeout: 1500 },
       )
       .toBe("true");
     const planAgain = await readPlan();
@@ -639,7 +592,6 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     ).toBeLessThanOrEqual(1);
     expect(await horizontalOverflow(browser)).toEqual([]);
   });
-
   test("a draft's decision controls end its plan body without a card of their own", async ({
     app,
     browser,
@@ -684,7 +636,6 @@ describe("task detail against a mocked state route", { serial: true }, () => {
           surface: surface?.getAttribute("data-testid") ?? null,
         };
       });
-
     await openSnapshot(app, browser, snapshot, 390, 844);
     await screen
       .getByTestId("draft-p2")
@@ -703,7 +654,6 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     expect(phone?.boxShadow).toBe("none");
     expect(phone?.surface).toBe("task-plan-card");
     await app.screenshot("task-draft-decision");
-
     await openSnapshot(app, browser, snapshot, 1280, 800);
     await screen
       .getByTestId("draft-p2")
@@ -722,7 +672,6 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     expect(wide?.surface).toBe("task-plan-card");
     expect(await horizontalOverflow(browser)).toEqual([]);
   });
-
   test("body markdown links and copy controls stay interactive until the text is clicked", async ({
     app,
     browser,
@@ -733,12 +682,13 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     payload.tasks.tasks[0].body = `See [docs](https://example.com).\n\n\`\`\`ts\n${code}\n\`\`\``;
     await openSnapshot(app, browser, payload, 1280, 800);
     await screen.getByRole("button", { name: "Open Ship the modal" }).tap();
-
     const body = screen.getByTestId("task-body");
     const link = body.getByRole("link", { name: "docs" });
     await browser.evaluate(() => {
       const anchor = document.querySelector<HTMLAnchorElement>('[data-testid="task-body"] a');
-      const target = window as unknown as { linkClicked?: boolean };
+      const target = window as unknown as {
+        linkClicked?: boolean;
+      };
       anchor?.addEventListener("click", (event) => {
         event.preventDefault();
         target.linkClicked = true;
@@ -751,27 +701,42 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     await expect
       .poll(() =>
         browser.evaluate(
-          () => (window as unknown as { linkClicked?: boolean }).linkClicked ?? false,
+          () =>
+            (
+              window as unknown as {
+                linkClicked?: boolean;
+              }
+            ).linkClicked ?? false,
         ),
       )
       .toBe(true);
     await expect(screen.getByTestId("task-body-input")).toHaveCount(0);
     await browser.evaluate(() => {
-      (window as unknown as { linkClicked?: boolean }).linkClicked = false;
+      (
+        window as unknown as {
+          linkClicked?: boolean;
+        }
+      ).linkClicked = false;
       return true;
     });
     await link.click();
     await expect
       .poll(() =>
         browser.evaluate(
-          () => (window as unknown as { linkClicked?: boolean }).linkClicked ?? false,
+          () =>
+            (
+              window as unknown as {
+                linkClicked?: boolean;
+              }
+            ).linkClicked ?? false,
         ),
       )
       .toBe(true);
     await expect(screen.getByTestId("task-body-input")).toHaveCount(0);
-
     await browser.evaluate(() => {
-      const target = window as unknown as { copied?: string };
+      const target = window as unknown as {
+        copied?: string;
+      };
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,
         value: {
@@ -787,7 +752,14 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     await browser.keyboard.press("Space");
     await expect(copy).toHaveAttribute("aria-label", "Copied");
     expect(
-      await browser.evaluate(() => (window as unknown as { copied?: string }).copied ?? null),
+      await browser.evaluate(
+        () =>
+          (
+            window as unknown as {
+              copied?: string;
+            }
+          ).copied ?? null,
+      ),
     ).toBe(code);
     await expect(screen.getByTestId("task-body-input")).toHaveCount(0);
   });

@@ -15,11 +15,8 @@ import type {
   TaskQuestionSet,
 } from "../shared/types.js";
 import { TaskError } from "./tasks.js";
-
 const MAX_ANSWERED_HISTORY = 20;
-/** The most questions one pending set may hold. */
 export const MAX_PENDING_QUESTIONS = 5;
-
 type TaskQuestionAnswerEntryItem = {
   id: string;
   prompt: string;
@@ -29,8 +26,6 @@ type TaskQuestionAnswerEntryItem = {
   text: string;
   readonly [key: string]: string | string[];
 };
-
-/** The durable answer rows written before questions moved to the Plan tab. */
 export type TaskQuestionAnswerEntryData = {
   setId: string;
   taskId: string;
@@ -38,29 +33,22 @@ export type TaskQuestionAnswerEntryData = {
   answers: TaskQuestionAnswerEntryItem[];
   createdAt: string;
 };
-
-/** Legacy answer entries stay readable so transcripts recorded before the Plan-tab move survive. */
 export const TaskQuestionAnswerEntry = defineEntry<TaskQuestionAnswerEntryData>(
   "ui.task-question-answers",
 );
-
 interface StoredQuestions {
   pending: TaskQuestionSet | null;
   answered: TaskQuestionAnswerRecord[];
 }
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
-
 function sameQuestion(left: TaskQuestion, right: TaskQuestion): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
 }
-
 function readSet(value: unknown): TaskQuestionSet | null {
   if (!isRecord(value)) return null;
   const id = typeof value.id === "string" ? value.id : "";
@@ -76,7 +64,6 @@ function readSet(value: unknown): TaskQuestionSet | null {
     ...(typeof value.askedBy === "string" ? { askedBy: value.askedBy } : {}),
   };
 }
-
 function readRecord(value: unknown): TaskQuestionAnswerRecord | null {
   if (!isRecord(value)) return null;
   const setId = typeof value.setId === "string" ? value.setId : "";
@@ -104,7 +91,6 @@ function readRecord(value: unknown): TaskQuestionAnswerRecord | null {
     ...(typeof value.askedBy === "string" ? { askedBy: value.askedBy } : {}),
   };
 }
-
 function readState(value: unknown): StoredQuestions {
   if (!isRecord(value)) return { pending: null, answered: [] };
   const pending = value.pending === null ? null : readSet(value.pending);
@@ -116,28 +102,20 @@ function readState(value: unknown): StoredQuestions {
     : [];
   return { pending, answered };
 }
-
 export interface QuestionAnswerResult {
   set: TaskQuestionSet;
   record: TaskQuestionAnswerRecord;
   items: AnsweredQuestionItem[];
   summary: string;
 }
-
-/**
- * The pending question set for one task. It lives in the task agent's directory, next to its
- * conversation, so a reload and a server restart both see the same unanswered questions.
- */
 export class TaskQuestionsStore {
   private state: StoredQuestions = { pending: null, answered: [] };
   private loading: Promise<void> | undefined;
   private lock: Promise<unknown> = Promise.resolve();
-
   constructor(
     private readonly path: string,
     private readonly onChange?: () => void,
   ) {}
-
   private notifyChange(): void {
     try {
       this.onChange?.();
@@ -145,12 +123,10 @@ export class TaskQuestionsStore {
       console.error("[task-questions] change listener failed", error);
     }
   }
-
   load(): Promise<void> {
     this.loading ??= this.read();
     return this.loading;
   }
-
   private async read(): Promise<void> {
     try {
       const contents = await readFile(this.path, "utf8");
@@ -160,14 +136,12 @@ export class TaskQuestionsStore {
       console.error("[task-questions] could not read pending questions", error);
     }
   }
-
   private async save(): Promise<void> {
     await mkdir(dirname(this.path), { recursive: true });
     const temporary = `${this.path}.tmp-${process.pid}`;
     await writeFile(temporary, `${JSON.stringify(this.state)}\n`, "utf8");
     await rename(temporary, this.path);
   }
-
   private async mutate<T>(change: () => Promise<T> | T): Promise<T> {
     const run = this.lock.then(async () => {
       await this.load();
@@ -181,24 +155,19 @@ export class TaskQuestionsStore {
     );
     return run;
   }
-
   async pending(): Promise<TaskQuestionSet | null> {
     await this.load();
     return this.state.pending === null ? null : clone(this.state.pending);
   }
-
-  /** The cached pending set, without touching disk, so a sync tasks payload can carry it. */
   pendingSync(): TaskQuestionSet | null {
     return this.state.pending === null ? null : clone(this.state.pending);
   }
-
   async answeredBy(askedBy: string): Promise<QuestionAnswerResult | null> {
     await this.load();
     const record = this.state.answered.find((item) => item.askedBy === askedBy);
     if (record === undefined) return null;
     return this.result(record);
   }
-
   private result(record: TaskQuestionAnswerRecord): QuestionAnswerResult {
     const items = questionAnswerItems(record.questions, record.answers);
     return {
@@ -214,13 +183,14 @@ export class TaskQuestionsStore {
       summary: taskQuestionAnswerSummary(items),
     };
   }
-
-  /** Add questions, merging into the one pending set instead of replacing it. */
   async add(
     taskId: string,
     questions: readonly TaskQuestion[],
     askedBy?: string,
-  ): Promise<{ set: TaskQuestionSet; added: number }> {
+  ): Promise<{
+    set: TaskQuestionSet;
+    added: number;
+  }> {
     const result = await this.mutate(() => {
       const current = this.state.pending;
       if (current !== null && askedBy !== undefined && current.askedBy === askedBy) {
@@ -260,8 +230,6 @@ export class TaskQuestionsStore {
     this.notifyChange();
     return result;
   }
-
-  /** Record answers, clear the pending set, and keep a bounded history for replay. */
   async answer(setId: string, answers: unknown): Promise<QuestionAnswerResult> {
     const result = await this.mutate(() => {
       const pending = this.state.pending;
@@ -288,8 +256,6 @@ export class TaskQuestionsStore {
     this.notifyChange();
     return result;
   }
-
-  /** Drop a pending set without recording an answer, for a task that stopped planning. */
   async clearPending(): Promise<boolean> {
     const hadPending = await this.mutate(() => {
       const pending = this.state.pending !== null;
@@ -299,8 +265,6 @@ export class TaskQuestionsStore {
     if (hadPending) this.notifyChange();
     return hadPending;
   }
-
-  /** Clear the pending set because the operator asked the agent to decide it itself. */
   async dismiss(setId: string): Promise<TaskQuestionSet> {
     const result = await this.mutate(() => {
       const pending = this.state.pending;

@@ -14,24 +14,19 @@ import {
   MAX_DIAGRAM_BYTES,
   validateDiagramSource,
 } from "./diagrams.js";
-
-/** The diagram store and the hook that tells open browsers a drawing changed. */
 export interface DiagramBridge {
   readonly store: DiagramStore;
   publish(diagram: Diagram): void;
 }
-
 const titleSchema = Type.Optional(
   Type.String({
     description: "Short label shown above the drawing. Keep it under a sentence.",
     maxLength: 200,
   }),
 );
-
 const sourceSchema = Type.String({
   description: `Mermaid diagram source. At most ${MAX_DIAGRAM_BYTES / 1024} kB.`,
 });
-
 function failure(error: unknown): ToolExecutionResult {
   const message =
     error instanceof DiagramError
@@ -39,14 +34,12 @@ function failure(error: unknown): ToolExecutionResult {
       : `The diagram could not be saved: ${error instanceof Error ? error.message : String(error)}`;
   return { output: [{ type: "text", text: message }], isError: true };
 }
-
 function detailsOf(diagram: Diagram, title?: string) {
   return {
     diagram: { id: diagram.id, revision: diagram.revision },
     ...(title === undefined ? {} : { title }),
   };
 }
-
 function saved(diagram: Diagram, title?: string): ToolExecutionResult {
   const url = `/api/diagrams/${diagram.id}`;
   return {
@@ -64,7 +57,6 @@ function saved(diagram: Diagram, title?: string): ToolExecutionResult {
     details: detailsOf(diagram, title),
   };
 }
-
 function parseFailure(id: string, problem: DiagramParseProblem): ToolExecutionResult {
   return {
     output: [
@@ -76,7 +68,6 @@ function parseFailure(id: string, problem: DiagramParseProblem): ToolExecutionRe
     isError: true,
   };
 }
-
 function drawParseFailure(
   diagram: Diagram,
   problem: DiagramParseProblem,
@@ -84,11 +75,6 @@ function drawParseFailure(
 ): ToolExecutionResult {
   return { ...parseFailure(diagram.id, problem), details: detailsOf(diagram, title) };
 }
-
-/**
- * Draws a diagram and revises one by id. The chat renders it from the stored source; only the
- * `{id, revision}` part goes into the transcript, so a replace updates the original message.
- */
 export function createDiagramTools(bridge: DiagramBridge): ToolRegistration[] {
   return [
     defineTool({

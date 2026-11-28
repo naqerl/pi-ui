@@ -1,7 +1,6 @@
 import { type Browser, beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { createOpenTask, openTaskChatTab, removeTasks } from "./tasks-helpers";
-
 async function createPlanTask(browser: Browser, title: string): Promise<string | null> {
   return browser.evaluate(async (taskTitle) => {
     const response = await fetch("/api/tasks", {
@@ -11,12 +10,14 @@ async function createPlanTask(browser: Browser, title: string): Promise<string |
     });
     if (!response.ok) return null;
     const ledger = (await response.json()) as {
-      tasks: Array<{ id: string; title: string }>;
+      tasks: Array<{
+        id: string;
+        title: string;
+      }>;
     };
     return ledger.tasks.find((task) => task.title === taskTitle)?.id ?? null;
   }, title);
 }
-
 async function startPlanRun(browser: Browser, taskId: string, text: string): Promise<number> {
   return browser.evaluate(
     async ({ id, prompt }) => {
@@ -30,7 +31,6 @@ async function startPlanRun(browser: Browser, taskId: string, text: string): Pro
     { id: taskId, prompt: text },
   );
 }
-
 async function stopPlanRun(browser: Browser, taskId: string): Promise<number> {
   return browser.evaluate(
     async (id) =>
@@ -42,7 +42,6 @@ async function stopPlanRun(browser: Browser, taskId: string): Promise<number> {
     taskId,
   );
 }
-
 async function settle(browser: Browser): Promise<void> {
   await browser.evaluate(
     () =>
@@ -51,14 +50,12 @@ async function settle(browser: Browser): Promise<void> {
       }),
   );
 }
-
 interface ChatFocus {
   page: string | null;
   focused: boolean;
   selectionStart: number | null;
   selectionEnd: number | null;
 }
-
 function readChatFocus(browser: Browser): Promise<ChatFocus> {
   return browser.evaluate(() => {
     const composer = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
@@ -72,13 +69,11 @@ function readChatFocus(browser: Browser): Promise<ChatFocus> {
     };
   });
 }
-
 describe("plan runs against one shared app", { serial: true }, () => {
   beforeEach(async ({ browser }) => {
     await browser.unrouteAll();
   });
-
-  test("the plus button creates a task and opens its planning chat", { timeout: 180_000 }, async ({
+  test("the plus button creates a task and opens its planning chat", { timeout: 180000 }, async ({
     app,
     browser,
     screen,
@@ -87,7 +82,6 @@ describe("plan runs against one shared app", { serial: true }, () => {
     await app.open("/?page=tasks");
     await expect(screen.getByRole("textbox", "New task")).toBeVisible();
     await expect(screen.getByRole("textbox", "Message")).toHaveCount(0);
-
     const title = `Design the inbox ${Date.now()}`;
     await createOpenTask(screen, title, { project: "pi-ui" });
     await expect(screen.getByTestId("task-detail")).toBeVisible();
@@ -98,34 +92,32 @@ describe("plan runs against one shared app", { serial: true }, () => {
     await expect(
       screen.getByTestId("task-agent-transcript").getByText(title, { exact: true }),
     ).toBeVisible();
-
     const reply = browser.locator('[data-testid="task-agent-chat"] [data-role="assistant"]');
-    await expect(reply).toBeVisible({ timeout: 30_000 });
+    await expect(reply).toBeVisible({ timeout: 30000 });
     await expect(reply).toContainText("Echo:");
-
     const stored = await browser.evaluate(async (taskTitle) => {
       const ledger = (await (await fetch("/api/tasks", { cache: "no-store" })).json()) as {
-        tasks: Array<{ title: string; project?: string }>;
+        tasks: Array<{
+          title: string;
+          project?: string;
+        }>;
       };
       const task = ledger.tasks.find((item) => item.title === taskTitle);
       return { project: task?.project ?? null, title: task?.title ?? null };
     }, title);
     expect(stored).toEqual({ project: "pi-ui", title });
   });
-
   test("a plan run leaves the chat page and the focused composer alone", {
-    timeout: 180_000,
+    timeout: 180000,
   }, async ({ app, browser, screen }) => {
     await browser.setViewport({ width: 390, height: 844 });
     await app.open("/");
     const composer = screen.getByRole("textbox", "Message");
     await expect(composer).toBeVisible();
-
     const title = `Plan focus ${Date.now()}`;
     const taskId = await createPlanTask(browser, title);
     expect(taskId).not.toBeNull();
     if (taskId === null) return;
-
     await composer.fill("keep this draft and its caret");
     await browser.evaluate(() => {
       const element = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
@@ -141,8 +133,6 @@ describe("plan runs against one shared app", { serial: true }, () => {
       selectionStart: 5,
       selectionEnd: 5,
     });
-
-    // Start a plan run on a task while the operator is typing in the main chat.
     expect(await startPlanRun(browser, taskId, "SLOW keep the plan run open")).toBe(202);
     await expect
       .poll(
@@ -153,18 +143,14 @@ describe("plan runs against one shared app", { serial: true }, () => {
             };
             return (ledger.planning ?? []).includes(id);
           }, taskId),
-        { timeout: 30_000 },
+        { timeout: 30000 },
       )
       .toBe(true);
     await settle(browser);
-
-    // Page, focus, and caret are exactly where the operator left them.
     expect(await readChatFocus(browser)).toEqual(before);
     expect(
       await browser.evaluate(() => document.querySelector('[data-testid="task-detail"]') !== null),
     ).toBe(false);
-
-    // The end of the run is not a navigation either.
     expect(await stopPlanRun(browser, taskId)).toBe(200);
     await expect
       .poll(
@@ -175,17 +161,15 @@ describe("plan runs against one shared app", { serial: true }, () => {
             };
             return (ledger.planning ?? []).includes(id);
           }, taskId),
-        { timeout: 30_000 },
+        { timeout: 30000 },
       )
       .toBe(false);
     await settle(browser);
     expect(await readChatFocus(browser)).toEqual(before);
-
     await removeTasks(browser, [title]);
   });
-
   test("a plan run becoming active on the tasks page opens nothing", {
-    timeout: 180_000,
+    timeout: 180000,
   }, async ({ app, browser, screen }) => {
     await browser.setViewport({ width: 390, height: 844 });
     await app.open("/?page=tasks");
@@ -194,7 +178,6 @@ describe("plan runs against one shared app", { serial: true }, () => {
     expect(taskId).not.toBeNull();
     if (taskId === null) return;
     await expect(screen.getByRole("button", { name: `Open ${title}` })).toBeVisible();
-
     expect(await startPlanRun(browser, taskId, "SLOW keep the plan run open")).toBe(202);
     await expect
       .poll(
@@ -205,12 +188,10 @@ describe("plan runs against one shared app", { serial: true }, () => {
             };
             return (ledger.planning ?? []).includes(id);
           }, taskId),
-        { timeout: 30_000 },
+        { timeout: 30000 },
       )
       .toBe(true);
     await settle(browser);
-
-    // The list stays the page, the card carries the signal, and no detail opens.
     expect(
       await browser.evaluate(
         () =>
@@ -222,7 +203,6 @@ describe("plan runs against one shared app", { serial: true }, () => {
     expect(
       await browser.evaluate(() => document.querySelector('[data-testid="task-detail"]') !== null),
     ).toBe(false);
-
     expect(await stopPlanRun(browser, taskId)).toBe(200);
     await expect
       .poll(
@@ -233,7 +213,7 @@ describe("plan runs against one shared app", { serial: true }, () => {
             };
             return (ledger.planning ?? []).includes(id);
           }, taskId),
-        { timeout: 30_000 },
+        { timeout: 30000 },
       )
       .toBe(false);
     await settle(browser);
@@ -247,7 +227,6 @@ describe("plan runs against one shared app", { serial: true }, () => {
     expect(
       await browser.evaluate(() => document.querySelector('[data-testid="task-detail"]') !== null),
     ).toBe(false);
-
     await removeTasks(browser, [title]);
   });
 });

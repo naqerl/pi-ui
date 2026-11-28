@@ -2,26 +2,28 @@ import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import { DIAGRAM_FORMAT } from "../shared/diagrams";
 import type { DiagramRef } from "../shared/types";
 import { DiagramViewer } from "./DiagramViewer";
-
 const DiagramSvg = lazy(() => import("./lazy-diagram").then((m) => ({ default: m.DiagramSvg })));
-
-/** The JSON `GET /api/diagrams/<id>` returns. The source is never part of the transcript. */
 interface DiagramFile {
   id: string;
   format: string;
   source: string;
-  /** Rendered once by the server and cached beside the diagram; SVG stays sharp at any zoom. */
   svg?: string;
   createdAt: string;
   updatedAt: string;
   revision: number;
 }
-
 type Load =
-  | { status: "loading" }
-  | { status: "ready"; diagram: DiagramFile }
-  | { status: "error"; message: string };
-
+  | {
+      status: "loading";
+    }
+  | {
+      status: "ready";
+      diagram: DiagramFile;
+    }
+  | {
+      status: "error";
+      message: string;
+    };
 function Card({ id, revision, children }: { id: string; revision: number; children: ReactNode }) {
   return (
     <figure
@@ -38,8 +40,6 @@ function Card({ id, revision, children }: { id: string; revision: number; childr
     </figure>
   );
 }
-
-/** A format this bundle cannot draw is shown as its source, never as a blank card. */
 function RawFallback({ diagram }: { diagram: DiagramFile }) {
   return (
     <div data-testid="diagram-raw" className="space-y-sm p-lg">
@@ -52,18 +52,11 @@ function RawFallback({ diagram }: { diagram: DiagramFile }) {
     </div>
   );
 }
-
 const DRAWING_CLASS = "max-h-[260px] overflow-hidden sm:max-h-[420px]";
-
-/**
- * One diagram part of a message. It stores only `{id, revision}`; the source is fetched here, so
- * a replace changes the revision and redraws the same message without touching the transcript.
- */
 export function DiagramPart({ id, revision }: DiagramRef) {
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [renderedSvg, setRenderedSvg] = useState<string | null>(null);
   const [viewerOpen, setViewerOpen] = useState(false);
-
   useEffect(() => {
     const controller = new AbortController();
     setLoad({ status: "loading" });
@@ -97,7 +90,6 @@ export function DiagramPart({ id, revision }: DiagramRef) {
       });
     return () => controller.abort();
   }, [id, revision]);
-
   const ready = load.status === "ready" ? load.diagram : null;
   const supported = ready !== null && (ready.format === DIAGRAM_FORMAT || ready.svg !== undefined);
   const svg = ready?.svg ?? renderedSvg ?? null;
@@ -113,7 +105,6 @@ export function DiagramPart({ id, revision }: DiagramRef) {
       <DiagramSvg source={ready.source} svg={ready.svg} onSvg={setRenderedSvg} />
     </Suspense>
   );
-
   return (
     <>
       <Card id={id} revision={revision}>

@@ -1,4 +1,3 @@
-// biome-ignore-all lint/suspicious/noArrayIndexKey: Markdown tokens have no ids; their order is the identity.
 import { Lexer, lexer, type Token, type Tokens } from "marked";
 import {
   Fragment,
@@ -14,17 +13,14 @@ import {
 import { createPortal } from "react-dom";
 import type { Task } from "../shared/types";
 import { taskForCode, useTaskLink } from "./task-link";
-
 const MarkdownDiagram = lazy(() =>
   import("./lazy-diagram").then((module) => ({ default: module.MarkdownDiagram })),
 );
-
 function isDiagramFence(lang: string | undefined): boolean {
   if (lang === undefined) return false;
   const name = lang.trim().toLowerCase().split(/\s+/)[0] ?? "";
   return name === "mermaid" || name === "pele";
 }
-
 const headingClasses: Record<number, string> = {
   1: "mt-2xl mb-sm text-base font-semibold tracking-tight first:mt-0",
   2: "mt-xl mb-sm text-sm font-semibold tracking-tight first:mt-0",
@@ -33,16 +29,12 @@ const headingClasses: Record<number, string> = {
   5: "mt-lg mb-sm text-xs font-semibold first:mt-0",
   6: "mt-lg mb-sm text-xs font-medium first:mt-0",
 };
-
 const alignClasses: Record<NonNullable<Tokens.Table["align"][number]>, string> = {
   left: "text-left",
   center: "text-center",
   right: "text-right",
 };
-
-/** Inside a button (a task card) links cannot be interactive, so they render as styled text. */
 type InlineMode = "interactive" | "static";
-
 function inline(
   tokens: readonly Token[] | undefined,
   keyPrefix: string,
@@ -53,7 +45,6 @@ function inline(
     inlineToken(token, `${keyPrefix}-${index}`, index === 0 || index === list.length - 1, mode),
   );
 }
-
 function inlineToken(token: Token, key: string, edge: boolean, mode: InlineMode): ReactNode {
   switch (token.type) {
     case "text":
@@ -138,11 +129,9 @@ function inlineToken(token: Token, key: string, edge: boolean, mode: InlineMode)
       return null;
   }
 }
-
 function blocks(tokens: readonly Token[], keyPrefix: string): ReactNode[] {
   return tokens.map((token, index) => blockToken(token, `${keyPrefix}-${index}`));
 }
-
 function blockToken(token: Token, key: string): ReactNode {
   switch (token.type) {
     case "space":
@@ -256,7 +245,6 @@ function blockToken(token: Token, key: string): ReactNode {
       return null;
   }
 }
-
 function listItem(item: Tokens.ListItem, key: string): ReactNode {
   return (
     <>
@@ -281,16 +269,13 @@ function listItem(item: Tokens.ListItem, key: string): ReactNode {
     </>
   );
 }
-
 async function copyText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard !== undefined && window.isSecureContext) {
       await navigator.clipboard.writeText(text);
       return true;
     }
-  } catch {
-    // Fall back to a selection copy below; plain-http hosts have no clipboard API.
-  }
+  } catch {}
   const field = document.createElement("textarea");
   field.value = text;
   field.setAttribute("readonly", "");
@@ -307,15 +292,12 @@ async function copyText(text: string): Promise<boolean> {
   field.remove();
   return copied;
 }
-
 const hoverCapableQuery = "(hover: hover) and (pointer: fine)";
-
 function useHoverCapablePointer() {
   const [hoverCapable, setHoverCapable] = useState(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
     return window.matchMedia(hoverCapableQuery).matches;
   });
-
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
     const query = window.matchMedia(hoverCapableQuery);
@@ -324,10 +306,8 @@ function useHoverCapablePointer() {
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
   }, []);
-
   return hoverCapable;
 }
-
 function CodeBlock({ text, lang }: { text: string; lang?: string }) {
   if (isDiagramFence(lang)) {
     return (
@@ -344,18 +324,15 @@ function CodeBlock({ text, lang }: { text: string; lang?: string }) {
   }
   return <TextCodeBlock text={text} />;
 }
-
 function TextCodeBlock({ text }: { text: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const hoverCapable = useHoverCapablePointer();
   const feedback = state !== "idle";
-
   useEffect(() => {
     if (state === "idle") return;
     const timer = window.setTimeout(() => setState("idle"), 1500);
     return () => window.clearTimeout(timer);
   }, [state]);
-
   return (
     <div className="group flex min-w-0 max-w-full items-start gap-md">
       <pre className="min-w-0 max-w-full flex-1 overflow-x-auto whitespace-pre border border-border bg-muted px-xl py-xl font-mono text-xs leading-relaxed [overflow-wrap:normal]">
@@ -378,33 +355,26 @@ function TextCodeBlock({ text }: { text: string }) {
     </div>
   );
 }
-
 function alignClass(align: "center" | "left" | "right" | null): string {
   return align === null ? "text-left" : alignClasses[align];
 }
-
 function safeHref(value: string): string | undefined {
   try {
     const url = new URL(value, "https://markdown.invalid");
     if (url.protocol === "http:" || url.protocol === "https:" || url.protocol === "mailto:") {
       return value;
     }
-  } catch {
-    // Fall through and render the link label without an anchor.
-  }
+  } catch {}
   return undefined;
 }
-
 function normalize(text: string): string {
   return text
     .replace(/[ \t\u00a0\u200b]+$/gm, "")
     .replace(/^\n+/, "")
     .replace(/\n+$/, "");
 }
-
 const codeSpanClass =
   "bg-foreground/[0.06] px-sm py-xs font-mono text-[0.85em] [overflow-wrap:anywhere] [box-decoration-break:clone] [-webkit-box-decoration-break:clone]";
-
 const TASK_PREVIEW_DELAY_MS = 150;
 const TASK_STATUS: Record<Task["status"], string> = {
   open: "Open",
@@ -414,9 +384,12 @@ const TASK_STATUS: Record<Task["status"], string> = {
   backlog: "Backlog",
   planning: "Draft",
 };
-
-type PreviewPosition = { left: number; width: number; top?: number; bottom?: number };
-
+type PreviewPosition = {
+  left: number;
+  width: number;
+  top?: number;
+  bottom?: number;
+};
 function lastBodyLine(body: string | undefined): string | null {
   if (body === undefined) return null;
   const lines = body
@@ -426,13 +399,11 @@ function lastBodyLine(body: string | undefined): string | null {
   const last = lines.at(-1);
   return last === undefined ? null : plainInline(last);
 }
-
 function TaskCodeChip({ task, openTask }: { task: Task; openTask: (id: string) => void }) {
   const previewId = useId();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const timerRef = useRef<number | undefined>(undefined);
   const [position, setPosition] = useState<PreviewPosition | null>(null);
-
   const hide = () => {
     if (timerRef.current !== undefined) {
       window.clearTimeout(timerRef.current);
@@ -440,7 +411,6 @@ function TaskCodeChip({ task, openTask }: { task: Task; openTask: (id: string) =
     }
     setPosition(null);
   };
-
   const show = () => {
     if (timerRef.current !== undefined) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => {
@@ -458,14 +428,12 @@ function TaskCodeChip({ task, openTask }: { task: Task; openTask: (id: string) =
       );
     }, TASK_PREVIEW_DELAY_MS);
   };
-
   useEffect(
     () => () => {
       if (timerRef.current !== undefined) window.clearTimeout(timerRef.current);
     },
     [],
   );
-
   useEffect(() => {
     if (position === null) return;
     const dismiss = () => setPosition(null);
@@ -476,10 +444,8 @@ function TaskCodeChip({ task, openTask }: { task: Task; openTask: (id: string) =
       window.removeEventListener("resize", dismiss);
     };
   }, [position]);
-
   const label = `Open task ${plainInline(task.title)}`;
   const line = lastBodyLine(task.body);
-
   return (
     <>
       <button
@@ -544,7 +510,6 @@ function TaskCodeChip({ task, openTask }: { task: Task; openTask: (id: string) =
     </>
   );
 }
-
 function CodeSpan({ text, mode }: { text: string; mode: InlineMode }) {
   const link = useTaskLink();
   const task = link === null ? undefined : taskForCode(text, link.tasks);
@@ -557,29 +522,18 @@ function CodeSpan({ text, mode }: { text: string; mode: InlineMode }) {
     </code>
   );
 }
-
 export function Markdown({ text }: { text: string }) {
   const tokens = useMemo(() => lexer(normalize(text)), [text]);
-  // overflow-wrap:anywhere lets long hashes, URLs and inline code break inside a bubble;
-  // code blocks and tables opt back out and scroll sideways instead.
   return (
     <div className="min-w-0 max-w-full space-y-lg [overflow-wrap:anywhere]">
       {blocks(tokens, "md")}
     </div>
   );
 }
-
-/**
- * One-line Markdown for task titles: bold, italic, strikethrough, inline code and links.
- * Block syntax stays literal, line breaks are kept, and links are plain styled text because
- * the title sits inside the task card's button.
- */
 export function InlineMarkdown({ text }: { text: string }) {
   const tokens = useMemo(() => Lexer.lexInline(text), [text]);
   return <>{inline(tokens, "imd", "static")}</>;
 }
-
-/** The text a reader sees in {@link InlineMarkdown}, for labels and titles. */
 export function plainInline(text: string): string {
   const flatten = (tokens: readonly Token[] | undefined): string =>
     (tokens ?? [])

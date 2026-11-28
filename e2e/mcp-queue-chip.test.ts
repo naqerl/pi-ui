@@ -28,9 +28,7 @@ import {
   queuedNoticeGlyph,
 } from "../src/shared/queue.js";
 import type { ChatMessage, QueuedMessage } from "../src/shared/types.js";
-
 const AT = "2026-10-30T12:00:00.000Z";
-
 function mcpText(eventId = "evt-42"): string {
   return `${MCP_EVENTS_HEAD}\n${JSON.stringify({
     events: [
@@ -48,15 +46,12 @@ function mcpText(eventId = "evt-42"): string {
     dropped_events: 0,
   })}\n${MCP_EVENTS_TRAILER}`;
 }
-
-/** A terminal event the policy delivers immediately instead of coalescing. */
 function immediateText(runId = "r"): string {
   return `${MCP_EVENTS_HEAD}\n${JSON.stringify({
     events: [{ kind: "hub.run", runId, terminal: true }],
     dropped_events: 0,
   })}\n${MCP_EVENTS_TRAILER}`;
 }
-
 const JOB_TEXT = [
   "[background job j12 finished] j12 exited 0 after 12s: build",
   "Command: npm run build",
@@ -66,7 +61,6 @@ const JOB_TEXT = [
   "```",
   "Read more with job_output id=j12.",
 ].join("\n");
-
 function statusText(): string {
   return `${MCP_STATUS_HEAD}\n${JSON.stringify({
     subscriptions: [
@@ -75,12 +69,12 @@ function statusText(): string {
     dropped_statuses: 0,
   })}`;
 }
-
-/** A chat service held in a running turn, so every submitted item stays queued. */
 function queuedChat(): {
   chat: ChatService;
   submissions: unknown[];
-  conversation: { entries: EntryRecord[] };
+  conversation: {
+    entries: EntryRecord[];
+  };
 } {
   const submissions: unknown[] = [];
   const conversation = {
@@ -114,10 +108,13 @@ function queuedChat(): {
     () => undefined,
     () => [],
   );
-  (chat as unknown as { runState: string }).runState = "running";
+  (
+    chat as unknown as {
+      runState: string;
+    }
+  ).runState = "running";
   return { chat, submissions, conversation };
 }
-
 function render(message: ChatMessage, onCancelQueued?: (id: string) => void): string {
   return renderToStaticMarkup(
     createElement(MessageBubble, {
@@ -126,17 +123,14 @@ function render(message: ChatMessage, onCancelQueued?: (id: string) => void): st
     }),
   );
 }
-
 function chipClass(markup: string): string {
   return /data-testid="queued-notice-chip"[\s\S]*?<div class="([^"]*)"/.exec(markup)?.[1] ?? "";
 }
-
 function firstQueued(chat: ChatService): QueuedMessage {
   const item = chat.getRunStatus().queue?.[0];
   assert.ok(item !== undefined);
   return item;
 }
-
 function notice(id: string, kind: string, label: string): QueuedMessage {
   return {
     id,
@@ -145,20 +139,26 @@ function notice(id: string, kind: string, label: string): QueuedMessage {
     notice: { kind, label, glyph: queuedNoticeGlyph(kind) },
   };
 }
-
 function human(id: string): QueuedMessage {
   return { id, text: `human ${id}`, createdAt: AT };
 }
-
 function groupedMessage(groups: QueuedMessageGroup[], index: number): ChatMessage {
   const group = groups[index];
   assert.ok(group !== undefined);
   return pendingQueuedMessage(group.item, group);
 }
-
-function findButton(element: ReactElement): ReactElement<{ onClick?: () => unknown }> | null {
-  if (element.type === "button") return element as ReactElement<{ onClick?: () => unknown }>;
-  const children = (element.props as { children?: unknown }).children;
+function findButton(element: ReactElement): ReactElement<{
+  onClick?: () => unknown;
+}> | null {
+  if (element.type === "button")
+    return element as ReactElement<{
+      onClick?: () => unknown;
+    }>;
+  const children = (
+    element.props as {
+      children?: unknown;
+    }
+  ).children;
   for (const child of Array.isArray(children) ? children : [children]) {
     if (typeof child !== "object" || child === null || !("type" in child)) continue;
     const found = findButton(child as ReactElement);
@@ -166,7 +166,6 @@ function findButton(element: ReactElement): ReactElement<{ onClick?: () => unkno
   }
   return null;
 }
-
 test("a queued MCP notice renders as a blurred chip", async () => {
   const { chat } = queuedChat();
   await chat.submitMcpEventNotice(mcpText());
@@ -176,7 +175,6 @@ test("a queued MCP notice renders as a blurred chip", async () => {
     label: "MCP events",
     glyph: "mcp",
   });
-
   const markup = render(pendingQueuedMessage(item), () => undefined);
   assert.match(markup, /data-pending-queue="true"/);
   assert.match(markup, /data-icon="mcp"/);
@@ -193,7 +191,6 @@ test("a queued MCP notice renders as a blurred chip", async () => {
   assert.match(markup, /aria-label="cancel"/);
   assert.match(markup, /data-icon="close"/);
 });
-
 test("an immediate MCP event queues as a chip while the agent reads the envelope", async () => {
   const { chat, submissions } = queuedChat();
   const text = immediateText("r");
@@ -204,45 +201,54 @@ test("an immediate MCP event queues as a chip while the agent reads the envelope
     label: "MCP events",
     glyph: "mcp",
   });
-
   const markup = render(pendingQueuedMessage(item), () => undefined);
   assert.match(markup, /data-testid="queued-notice-chip"/);
   assert.match(markup, /MCP events/);
   assert.match(markup, /1 queued/);
   assert.doesNotMatch(markup, /MCP event data follows/);
   assert.doesNotMatch(markup, /hub\.run/);
-
   const submission = submissions[0] as {
     content: string;
-    entry?: { kind?: string; data?: { noticeId?: string; text?: string } };
+    entry?: {
+      kind?: string;
+      data?: {
+        noticeId?: string;
+        text?: string;
+      };
+    };
   };
   assert.equal(submission.content, text, "the agent still receives the whole envelope");
   assert.equal(submission.entry?.kind, MCP_NOTICE_ENTRY_KIND);
   assert.equal(submission.entry?.data?.text, text);
   assert.ok((submission.entry?.data?.noticeId ?? "").length > 0);
 });
-
 test("each immediate MCP event is a new notice, not an update", async () => {
   const { chat, submissions } = queuedChat();
   await chat.submitMcpEventNotice(immediateText("r1"));
   await chat.submitMcpEventNotice(immediateText("r2"));
   const noticeIds = submissions.map(
     (submission) =>
-      (submission as { entry?: { data?: { noticeId?: string } } }).entry?.data?.noticeId ?? "",
+      (
+        submission as {
+          entry?: {
+            data?: {
+              noticeId?: string;
+            };
+          };
+        }
+      ).entry?.data?.noticeId ?? "",
   );
   assert.equal(noticeIds.length, 2);
   assert.ok(noticeIds[0] !== undefined && noticeIds[0].length > 0);
   assert.ok(noticeIds[1] !== undefined && noticeIds[1].length > 0);
   assert.notEqual(noticeIds[0], noticeIds[1]);
 });
-
 test("the chip turns solid when the notice is placed", async () => {
   const { chat } = queuedChat();
   await chat.submitMcpEventNotice(mcpText());
   const queued = firstQueued(chat);
   const pendingMessage = pendingQueuedMessage(queued);
   const pending = render(pendingMessage);
-
   const entry = {
     id: 7,
     conversationId: 1,
@@ -259,7 +265,6 @@ test("the chip turns solid when the notice is placed", async () => {
   const placed = buildTranscript([entry]).messages[0];
   assert.ok(placed !== undefined);
   const markup = render(placed);
-
   assert.match(pending, /data-pending-queue="true"/);
   assert.equal(placed.id, pendingMessage.id, "the placed notice keeps the pending chip's id");
   assert.doesNotMatch(markup, /data-pending-queue/);
@@ -268,7 +273,6 @@ test("the chip turns solid when the notice is placed", async () => {
   assert.match(markup, /MCP github: github\.pull_request event/);
   assert.match(markup, /class="[^"]*\bbg-surface\/90\b/);
 });
-
 test("an MCP update after a queued first notice stays visible", async () => {
   const entries: EntryRecord[] = [
     {
@@ -291,9 +295,13 @@ test("an MCP update after a queued first notice stays visible", async () => {
     commit: async (write: (tx: unknown) => Promise<unknown>) => {
       const tx = {
         appendEntry: async (
-          definition: { kind: string },
+          definition: {
+            kind: string;
+          },
           _conversationId: number,
-          payload: { data: unknown },
+          payload: {
+            data: unknown;
+          },
         ) => {
           const entry = {
             id: nextId++,
@@ -309,7 +317,6 @@ test("an MCP update after a queued first notice stays visible", async () => {
     },
     context: async () => ({ entries }),
   };
-
   const updated = mcpText("evt-43");
   const builder = new TranscriptBuilder();
   const first = entries[0];
@@ -322,13 +329,11 @@ test("an MCP update after a queued first notice stays visible", async () => {
   });
   builder.append(written);
   const message = builder.mcpChip("github/pull_request/pr-42");
-
   assert.ok(message !== undefined, "the update is visible without a reload");
   assert.equal(message.id, "m-queued-notice-key");
   assert.equal(message.text, updated);
   assert.equal(message.notice?.kind, "mcp");
 });
-
 test("the drain merge and the chip agree on one run of notices", () => {
   const items = [
     notice("1", MCP_NOTICE_ENTRY_KIND, "MCP events"),
@@ -348,7 +353,6 @@ test("the drain merge and the chip agree on one run of notices", () => {
   );
   assert.deepEqual(mergeQueuedNotices(items), groupQueuedMessages(items));
 });
-
 test("a single queued MCP event keeps its one-event envelope", async () => {
   const { chat, submissions } = queuedChat();
   const text = mcpText();
@@ -358,10 +362,11 @@ test("a single queued MCP event keeps its one-event envelope", async () => {
   assert.equal(groups.length, 1);
   assert.equal(groups[0]?.count, 1);
   assert.deepEqual(groups[0]?.ids, [item.id]);
-  const submission = submissions[0] as { content: string };
+  const submission = submissions[0] as {
+    content: string;
+  };
   assert.equal(submission.content, text, "the model still receives exactly today's text");
 });
-
 test("a queued batch chip counts the events it carries", () => {
   const events = Array.from({ length: 10 }, (_, index) => ({
     subscription_id: "sub-1",
@@ -391,15 +396,13 @@ test("a queued batch chip counts the events it carries", () => {
   assert.match(markup, /MCP events/);
   assert.match(markup, /10 queued/);
 });
-
 test("a bounded merge counts down the events still remaining", () => {
   const events = Array.from({ length: 5 }, (_, index) => ({
     eventId: `big-${index}`,
-    data: { text: "x".repeat(12_000) },
+    data: { text: "x".repeat(12000) },
   }));
   const texts = mcpMergedNoticeTexts({ head: MCP_EVENTS_HEAD, items: events, dropped: 0 }, events);
   assert.ok(texts.length > 2, "the probe must split into more than two parts");
-
   const carried: number[] = [];
   const remaining: number[] = [];
   const ids: string[] = [];
@@ -409,12 +412,13 @@ test("a bounded merge counts down the events still remaining", () => {
     carried.push(Number(match[1]));
     remaining.push(Number(match[3]));
     const payload = parseMcpEventPayload(text.slice(text.indexOf("\n") + 1)) as {
-      events: Array<{ eventId: string }>;
+      events: Array<{
+        eventId: string;
+      }>;
     } | null;
     assert.ok(payload !== null);
     ids.push(...payload.events.map((event) => event.eventId));
   }
-
   let delivered = 0;
   assert.deepEqual(
     remaining,
@@ -429,7 +433,6 @@ test("a bounded merge counts down the events still remaining", () => {
     events.map((event) => event.eventId),
   );
 });
-
 test("a burst of one notice kind is one chip that cancels every id", async () => {
   const items = [
     notice("1", MCP_NOTICE_ENTRY_KIND, "MCP events"),
@@ -440,19 +443,16 @@ test("a burst of one notice kind is one chip that cancels every id", async () =>
   assert.equal(groups.length, 1);
   assert.equal(groups[0]?.count, 3);
   assert.deepEqual(groups[0]?.ids, ["1", "2", "3"]);
-
   const message = groupedMessage(groups, 0);
   assert.equal(message.queueCount, 3);
   assert.deepEqual(message.queueIds, ["1", "2", "3"]);
   assert.deepEqual(queuedMessageIds(message), ["1", "2", "3"]);
-
   const markup = render(message, () => undefined);
   assert.equal((markup.match(/data-testid="queued-notice-chip"/g) ?? []).length, 1);
   assert.match(markup, /data-icon="mcp"/);
   assert.match(markup, /MCP events/);
   assert.match(markup, /3 queued/);
   assert.match(markup, /aria-label="cancel"/);
-
   const cancelled: string[] = [];
   const chip = MessageBubble({
     message,
@@ -467,7 +467,6 @@ test("a burst of one notice kind is one chip that cancels every id", async () =>
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(cancelled, ["1", "2", "3"], "the close icon removes the whole group");
 });
-
 test("a human queued message breaks a notice run without moving", () => {
   const items = [
     notice("notice-1", MCP_NOTICE_ENTRY_KIND, "MCP events"),
@@ -485,14 +484,12 @@ test("a human queued message breaks a notice run without moving", () => {
     [1, 1, 1],
   );
   assert.equal(groups[1]?.item.notice, undefined);
-
   const messages = groups.map((_group, index) => groupedMessage(groups, index));
   assert.match(render(messages[1] as ChatMessage), /human human-1/);
   assert.doesNotMatch(render(messages[1] as ChatMessage), /data-testid="queued-notice-chip"/);
   assert.match(render(messages[0] as ChatMessage), /1 queued/);
   assert.match(render(messages[2] as ChatMessage), /1 queued/);
 });
-
 test("two notice kinds stay separate chips", () => {
   const items = [
     notice("mcp-1", MCP_NOTICE_ENTRY_KIND, "MCP events"),
@@ -504,7 +501,6 @@ test("two notice kinds stay separate chips", () => {
     groups.map((group) => group.item.id),
     ["mcp-1", "job-1"],
   );
-
   const mcp = render(groupedMessage(groups, 0));
   const job = render(groupedMessage(groups, 1));
   assert.match(mcp, /data-icon="mcp"/);
@@ -513,14 +509,12 @@ test("two notice kinds stay separate chips", () => {
   assert.match(job, /Background job/);
   assert.doesNotMatch(job, /MCP events/);
 });
-
 test("a human queued message keeps its bubble and cancel button", async () => {
   const { chat } = queuedChat();
   const result = await chat.submit("typed while the run is busy", "queue");
   const item = result.queue[0];
   assert.ok(item !== undefined);
   assert.equal(item.notice, undefined);
-
   const markup = render(pendingQueuedMessage(item), () => undefined);
   assert.match(markup, /data-pending-queue="true"/);
   assert.match(markup, /typed while the run is busy/);
@@ -531,7 +525,6 @@ test("a human queued message keeps its bubble and cancel button", async () => {
   assert.doesNotMatch(markup, /data-testid="queued-notice-chip"/);
   assert.doesNotMatch(markup, /\bopacity-60\b/);
 });
-
 test("a status notice queues as an MCP chip and keeps the model text", async () => {
   const { chat, submissions } = queuedChat();
   const text = statusText();
@@ -542,10 +535,14 @@ test("a status notice queues as an MCP chip and keeps the model text", async () 
     label: "MCP status",
     glyph: "mcp",
   });
-
   const submission = submissions[0] as {
     content: string;
-    entry?: { kind?: string; data?: { text?: string } };
+    entry?: {
+      kind?: string;
+      data?: {
+        text?: string;
+      };
+    };
   };
   assert.equal(submission.content, text, "the agent still receives the status notice verbatim");
   assert.equal(submission.entry?.kind, MCP_NOTICE_ENTRY_KIND);
@@ -553,24 +550,26 @@ test("a status notice queues as an MCP chip and keeps the model text", async () 
   const parsed = parseNotice(submission.entry?.data?.text ?? "");
   assert.equal(parsed?.kind, "mcp");
   assert.equal(parsed?.summary, "MCP github: repo failed");
-
   const markup = render(pendingQueuedMessage(item), () => undefined);
   assert.match(markup, /data-testid="queued-notice-chip"/);
   assert.match(markup, /data-icon="mcp"/);
   assert.match(markup, /MCP status/);
   assert.doesNotMatch(markup, /subscription status follows/);
 });
-
 test("an unparseable MCP notice queues as one raw chip", async () => {
   const { chat, submissions } = queuedChat();
   const text = `${MCP_EVENTS_HEAD}\n{"events":[`;
   await chat.submitMcpEventNotice(text);
   const item = firstQueued(chat);
   assert.equal(item.notice?.kind, MCP_NOTICE_ENTRY_KIND);
-
   const submission = submissions[0] as {
     content: string;
-    entry?: { kind?: string; data?: { text?: string } };
+    entry?: {
+      kind?: string;
+      data?: {
+        text?: string;
+      };
+    };
   };
   assert.equal(submission.content, text, "the raw payload is preserved for the model and the chip");
   assert.equal(submission.entry?.kind, MCP_NOTICE_ENTRY_KIND);
@@ -578,13 +577,11 @@ test("an unparseable MCP notice queues as one raw chip", async () => {
   assert.ok(parsed?.kind === "mcp");
   assert.equal(parsed.summary, "/mcp");
   assert.equal(parsed.raw, text);
-
   const markup = render(pendingQueuedMessage(item), () => undefined);
   assert.match(markup, /data-testid="queued-notice-chip"/);
   assert.match(markup, /MCP notice/);
   assert.doesNotMatch(markup, /events/);
 });
-
 test("a background-job notice uses the same chip", async () => {
   const { chat } = queuedChat();
   await chat.submitJobNotice(JOB_TEXT);
@@ -594,7 +591,6 @@ test("a background-job notice uses the same chip", async () => {
     label: "Background job",
     glyph: "job",
   });
-
   const job = render(pendingQueuedMessage(item), () => undefined);
   assert.match(job, /data-icon="job"/);
   assert.match(job, /Background job/);
@@ -602,7 +598,6 @@ test("a background-job notice uses the same chip", async () => {
   assert.doesNotMatch(job, /\[background job j12 finished\]/);
   assert.match(job, /data-pending-queue="true"/);
   assert.match(job, /aria-label="cancel"/);
-
   const mcp = (() => {
     const other = queuedChat();
     return other.chat

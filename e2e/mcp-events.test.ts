@@ -11,9 +11,7 @@ import { checkEventNotifications, eventRejection } from "../src/server/mcp-event
 import { type ExtensionNotice, McpEventFeed } from "../src/server/mcp-events.js";
 import { MAX_PENDING_MCP_EVENTS } from "../src/server/mcp-outbox.js";
 import { MCP_EVENTS_HEAD } from "../src/shared/notices.js";
-
 const SUBSCRIPTION_META = "io.modelcontextprotocol/subscriptionId";
-
 test("a spec-shaped event raises no rejection", () => {
   const params = {
     eventId: "hub:510",
@@ -23,7 +21,6 @@ test("a spec-shaped event raises no rejection", () => {
   };
   assert.equal(eventRejection(params, "hub"), null);
 });
-
 test("each reason pi-mcp-events drops an event for is named", () => {
   const good = { eventId: "1", name: "hub", timestamp: "t", data: null };
   assert.equal(eventRejection(good, undefined), "has no known subscription id");
@@ -36,7 +33,6 @@ test("each reason pi-mcp-events drops an event for is named", () => {
     'is named "hub.job", not its stream "hub"',
   );
 });
-
 function fakeTransport() {
   const sent: JSONRPCMessage[] = [];
   const transport = {
@@ -49,14 +45,12 @@ function fakeTransport() {
   };
   return { transport: transport as unknown as Transport, raw: transport, sent };
 }
-
 test("the event check logs each rejection once and passes every frame on unchanged", async () => {
   const { transport, raw, sent } = fakeTransport();
   const lines: string[] = [];
   const checked = checkEventNotifications(transport, "zeroshot", (line) => lines.push(line));
   const received: unknown[] = [];
   checked.onmessage = (message) => received.push(message);
-
   await checked.send({
     jsonrpc: "2.0",
     id: "sub-1",
@@ -64,7 +58,6 @@ test("the event check logs each rejection once and passes every frame on unchang
     params: { name: "hub" },
   });
   assert.equal(sent.length, 1, "send still reaches the wrapped transport");
-
   const event = (eventId: string, name: string) => ({
     jsonrpc: "2.0" as const,
     method: "notifications/events/event",
@@ -80,7 +73,6 @@ test("the event check logs each rejection once and passes every frame on unchang
   for (const frame of frames) raw.onmessage?.(frame);
   raw.onmessage?.({ jsonrpc: "2.0", id: "sub-1", result: {} });
   raw.onmessage?.(event("hub:4", "hub"));
-
   assert.equal(received.length, 5);
   assert.deepEqual(received.slice(0, 3), frames, "frames are never rewritten");
   assert.deepEqual(lines, [
@@ -88,7 +80,6 @@ test("the event check logs each rejection once and passes every frame on unchang
     "[mcp] zeroshot: events/event has no known subscription id; pi-mcp-events drops it",
   ]);
 });
-
 test("a payload cursor pins reconnects and a rejected event never becomes one", async () => {
   const { transport, raw } = fakeTransport();
   const checked = checkEventNotifications(transport, "zeroshot", () => {});
@@ -101,7 +92,6 @@ test("a payload cursor pins reconnects and a rejected event never becomes one", 
     method: "events/stream",
     params: { name: "hub" },
   });
-
   await checked.send(stream("sub-1"));
   const event = {
     jsonrpc: "2.0" as const,
@@ -111,9 +101,6 @@ test("a payload cursor pins reconnects and a rejected event never becomes one", 
       eventId: "hub:2",
       name: "hub",
       timestamp: "2026-11-12T10:00:00.000Z",
-      // The production hub leaves the envelope null and carries the position
-      // in the payload. pi-mcp-events only reads the envelope, so this check
-      // propagates the payload position onto the frame.
       cursor: null,
       data: { kind: "hub.job", cursor: "hub:2" },
     },
@@ -125,22 +112,29 @@ test("a payload cursor pins reconnects and a rejected event never becomes one", 
   };
   raw.onmessage?.(event);
   raw.onmessage?.(heartbeat);
-
-  const eventParams = received[0]?.params as { cursor?: string | null } | undefined;
+  const eventParams = received[0]?.params as
+    | {
+        cursor?: string | null;
+      }
+    | undefined;
   assert.equal(eventParams?.cursor, "hub:2", "the payload cursor reaches the adapter");
-  const heartbeatParams = received[1]?.params as { cursor?: string } | undefined;
+  const heartbeatParams = received[1]?.params as
+    | {
+        cursor?: string;
+      }
+    | undefined;
   assert.equal(heartbeatParams?.cursor, "hub:2", "a heartbeat cannot skip past that event");
-
-  // Before its first event a brand-new stream keeps the announced position.
   raw.onmessage?.({
     jsonrpc: "2.0",
     method: "notifications/events/heartbeat",
     params: { ...meta("sub-2"), cursor: "hub:99" },
   });
-  const freshParams = received[2]?.params as { cursor?: string } | undefined;
+  const freshParams = received[2]?.params as
+    | {
+        cursor?: string;
+      }
+    | undefined;
   assert.equal(freshParams?.cursor, "hub:99");
-
-  // A frame pi-mcp-events rejects must not move the reconnect position.
   await checked.send(stream("sub-3"));
   raw.onmessage?.({
     jsonrpc: "2.0",
@@ -159,19 +153,24 @@ test("a payload cursor pins reconnects and a rejected event never becomes one", 
     method: "notifications/events/heartbeat",
     params: { ...meta("sub-3"), cursor: "hub:9" },
   });
-  const afterRejected = received[4]?.params as { cursor?: string } | undefined;
+  const afterRejected = received[4]?.params as
+    | {
+        cursor?: string;
+      }
+    | undefined;
   assert.equal(afterRejected?.cursor, "hub:9", "a rejected event is not a delivered position");
-
-  // A re-activation cannot jump ahead of the event either.
   raw.onmessage?.({
     jsonrpc: "2.0",
     method: "notifications/events/active",
     params: { ...meta("sub-1"), cursor: "hub:12" },
   });
-  const activeParams = received[5]?.params as { cursor?: string } | undefined;
+  const activeParams = received[5]?.params as
+    | {
+        cursor?: string;
+      }
+    | undefined;
   assert.equal(activeParams?.cursor, "hub:2", "an active ack keeps the last delivered event");
 });
-
 test("the shim's sendMessage is bound and survives a throwing observer", () => {
   const shim = new DurableExtensionShim();
   const seen: ExtensionNotice[] = [];
@@ -198,7 +197,6 @@ test("the shim's sendMessage is bound and survives a throwing observer", () => {
   assert.equal(seen.length, 2);
   assert.deepEqual(submitted, ["event", "event"]);
 });
-
 test("the feed shows data.kind as the event name and keeps each subscription's cursor", () => {
   const feed = new McpEventFeed();
   feed.ingest({
@@ -257,7 +255,6 @@ test("the feed shows data.kind as the event name and keeps each subscription's c
     ],
   );
 });
-
 test("an event produced before this process started but inside the grace is news", () => {
   const feed = new McpEventFeed(undefined, { startedAt: "2026-11-07T12:00:00.000Z" });
   feed.ingest({
@@ -289,7 +286,6 @@ test("an event produced before this process started but inside the grace is news
   assert.equal(feed.state.notice, "new event from zeroshot");
   assert.equal(feed.state.events.at(-1)?.replayed, undefined, "not marked as a replay");
 });
-
 test("the stream age gate drops old siblings but keeps fresh and unjudgeable events", () => {
   const feed = new McpEventFeed(undefined, { startedAt: "2026-11-07T12:00:00.000Z" });
   feed.ingest({
@@ -328,7 +324,6 @@ test("the stream age gate drops old siblings but keeps fresh and unjudgeable eve
   );
   assert.equal(feed.state.gap?.dropped, 1);
 });
-
 test("the same event id twice is one entry and one notice", () => {
   const feed = new McpEventFeed(undefined, { startedAt: "2026-11-07T12:00:00.000Z" });
   feed.ingest({
@@ -362,7 +357,6 @@ test("the same event id twice is one entry and one notice", () => {
   assert.equal(feed.state.events.filter((item) => item.id === "hub:901").length, notices.length);
   assert.equal(feed.state.events.at(-1)?.replayed, undefined);
 });
-
 test("a skipped window is recorded as a gap instead of silence", () => {
   const feed = new McpEventFeed(undefined, { startedAt: "2026-11-07T12:00:00.000Z" });
   feed.ingest({
@@ -379,7 +373,6 @@ test("a skipped window is recorded as a gap instead of silence", () => {
   assert.equal(feed.state.gap?.dropped, 92);
   assert.equal(feed.state.notice, "92 events dropped while reconnecting");
 });
-
 test("status metadata is seen, not delivered, and an unchipped replay is retried", () => {
   const feed = new McpEventFeed();
   feed.ingest({
@@ -400,7 +393,6 @@ test("status metadata is seen, not delivered, and an unchipped replay is retried
       data: { kind: "hub.job", id: "job-2" },
     },
   };
-  // The adapter says it pushed this id; that alone may not suppress a chip.
   feed.ingest({
     customType: "mcp-events-status",
     details: {
@@ -416,7 +408,6 @@ test("status metadata is seen, not delivered, and an unchipped replay is retried
     },
   });
   assert.deepEqual(feed.novelEvents([item]), [item], "status ids are still novel until chipped");
-
   assert.equal(
     feed.ingest({ customType: "mcp-events", details: { events: [item] } }),
     false,
@@ -424,21 +415,16 @@ test("status metadata is seen, not delivered, and an unchipped replay is retried
   );
   assert.equal(feed.state.events.at(-1)?.replayed, true);
   assert.equal(feed.state.subscriptions[0]?.cursor, "hub:2");
-
-  // A later duplicate with a different cursor must not replace the original
-  // timestamp/cursor that the eventual chip carries.
   const duplicate = {
     ...item,
     event: { ...item.event, timestamp: "2026-11-07T11:45:00.000Z", cursor: "hub:3" },
   };
   assert.equal(feed.ingest({ customType: "mcp-events", details: { events: [duplicate] } }), false);
   assert.deepEqual(feed.novelEvents([]), [item], "the next drain still offers the original item");
-
   feed.markDelivered([item]);
   assert.deepEqual(feed.novelEvents([item]), []);
   assert.equal(feed.state.events.at(-1)?.replayed, undefined);
 });
-
 test("a duplicate delivery never marks an unchipped id as delivered", () => {
   const feed = new McpEventFeed();
   feed.ingest({
@@ -464,12 +450,10 @@ test("a duplicate delivery never marks an unchipped id as delivered", () => {
   assert.deepEqual(feed.novelEvents([item]), [item], "no chip means still novel");
   assert.equal(feed.state.subscriptions[0]?.cursor, "hub:7");
   assert.equal(feed.state.events.filter((entry) => entry.id === "hub:7").length, 1);
-
   feed.markDelivered([item]);
   assert.deepEqual(feed.novelEvents([item]), [], "the committed chip removes the id");
   assert.equal(feed.ingest({ customType: "mcp-events", details: { events: [item] } }), false);
 });
-
 test("a zero event cursor never replaces the last real position", () => {
   const feed = new McpEventFeed();
   feed.ingest({
@@ -481,7 +465,6 @@ test("a zero event cursor never replaces the last real position", () => {
       },
     },
   });
-
   const deliver = (eventId: string, cursor: string) =>
     feed.ingest({
       customType: "mcp-events",
@@ -501,13 +484,11 @@ test("a zero event cursor never replaces the last real position", () => {
         ],
       },
     });
-
   assert.equal(deliver("hub:868", "hub:868"), true);
   assert.equal(feed.state.subscriptions[0]?.cursor, "hub:868");
   deliver("hub:869", "hub:0");
   assert.equal(feed.state.subscriptions[0]?.cursor, "hub:868", "zero is not a position");
 });
-
 test("a subscribe keeps the cursor the server answered with, not the one sent", () => {
   const feed = new McpEventFeed();
   feed.ingest({
@@ -526,9 +507,6 @@ test("a subscribe keeps the cursor the server answered with, not the one sent", 
     },
   });
   assert.equal(feed.state.subscriptions[0]?.cursor, "hub:361");
-
-  // The same rule repairs a record restored from a zero cursor: the restore
-  // result is the server's answer, so the stored position self-corrects.
   feed.ingest({
     customType: "mcp-events-tool",
     details: {
@@ -547,7 +525,6 @@ test("a subscribe keeps the cursor the server answered with, not the one sent", 
   assert.equal(feed.state.subscriptions[0]?.cursor, "hub:400", "the restored record adopts it");
   assert.equal(feed.state.subscriptions.length, 1);
 });
-
 test("a fresh subscribe never reports a zero cursor back to the caller", () => {
   const feed = new McpEventFeed();
   feed.ingest({
@@ -566,7 +543,6 @@ test("a fresh subscribe never reports a zero cursor back to the caller", () => {
     },
   });
   assert.equal(feed.state.subscriptions[0]?.cursor, null, "zero is not a position");
-
   feed.ingest({
     customType: "mcp-events-tool",
     details: {
@@ -576,7 +552,6 @@ test("a fresh subscribe never reports a zero cursor back to the caller", () => {
   });
   assert.equal(feed.state.subscriptions[0]?.cursor, null, "a fresh stream has no cursor yet");
 });
-
 test("a re-subscribe without a cursor keeps the tracked position, not zero", () => {
   const feed = new McpEventFeed();
   const subscribe = (id: string, cursor: string | null, args: Record<string, unknown> = {}) =>
@@ -589,22 +564,15 @@ test("a re-subscribe without a cursor keeps the tracked position, not zero", () 
         },
       },
     });
-
   subscribe("s1", "hub:867");
   assert.equal(feed.state.subscriptions[0]?.cursor, "hub:867");
-
-  // A reconnect may omit the cursor and the server may answer with zero.
   subscribe("s2", "hub:0");
   assert.equal(feed.state.subscriptions[0]?.cursor, "hub:867", "zero is not a resume point");
-
   subscribe("s3", null);
   assert.equal(feed.state.subscriptions[0]?.cursor, "hub:867", "an omitted answer keeps the row");
-
-  // An explicit zero is a start-now request, not a missing cursor.
   subscribe("s4", "hub:0", { cursor: "hub:0" });
   assert.equal(feed.state.subscriptions[0]?.cursor, null);
 });
-
 test("a subscribe burst above the cap keeps the newest ids and records one gap", () => {
   const feed = new McpEventFeed();
   feed.ingest({
@@ -625,24 +593,29 @@ test("a subscribe burst above the cap keeps the newest ids and records one gap",
       data: { kind: "hub.job", id: `job-${index + 1}` },
     },
   }));
-
   const texts = mcpDeliveryTexts({ head: MCP_EVENTS_HEAD, items: burst, dropped: 0 }, true);
   assert.equal(texts.length, MAX_PENDING_MCP_EVENTS, "nothing enqueues one delivery per event");
   const last = mcpEventEnvelope(texts.at(-1) ?? "");
   assert.equal(last?.items.length, 1);
   assert.equal(
-    (last?.items[0] as { event: { eventId: string } } | undefined)?.event.eventId,
+    (
+      last?.items[0] as
+        | {
+            event: {
+              eventId: string;
+            };
+          }
+        | undefined
+    )?.event.eventId,
     "hub:60",
     "the newest event survives",
   );
-
   feed.ingest({ customType: "mcp-events", details: { events: burst } });
   assert.equal(feed.state.gap?.dropped, 10);
   assert.equal(feed.state.events.length, MAX_PENDING_MCP_EVENTS);
   assert.equal(feed.state.events[0]?.id, "hub:11", "the oldest ids are the ones dropped");
   assert.equal(feed.state.events.at(-1)?.id, "hub:60");
 });
-
 test("a restore burst above the merge cap is one chip plus a gap, never N chips", () => {
   const feed = new McpEventFeed();
   feed.ingest({
@@ -664,25 +637,39 @@ test("a restore burst above the merge cap is one chip plus a gap, never N chips"
     },
   }));
   assert.equal(feed.isRestoreBatch(burst), true, "the restored stream owns this replay");
-
   const texts = mcpRestoreDeliveryTexts({ head: MCP_EVENTS_HEAD, items: burst, dropped: 0 });
   assert.equal(texts.length, 2, "one event chip and one gap chip, not one per event");
   const events = mcpEventEnvelope(texts[0] ?? "");
   const gap = mcpEventEnvelope(texts[1] ?? "");
   assert.equal(events?.items.length, MAX_PENDING_MCP_EVENTS);
   assert.equal(
-    (events?.items[0] as { event: { eventId: string } } | undefined)?.event.eventId,
+    (
+      events?.items[0] as
+        | {
+            event: {
+              eventId: string;
+            };
+          }
+        | undefined
+    )?.event.eventId,
     "hub:11",
     "the oldest ids are the ones dropped",
   );
   assert.equal(
-    (events?.items.at(-1) as { event: { eventId: string } } | undefined)?.event.eventId,
+    (
+      events?.items.at(-1) as
+        | {
+            event: {
+              eventId: string;
+            };
+          }
+        | undefined
+    )?.event.eventId,
     "hub:60",
   );
   assert.equal(gap?.items.length, 0);
   assert.equal(gap?.dropped, 10);
 });
-
 function subscribeGeneration(
   feed: McpEventFeed,
   id: string,
@@ -706,7 +693,6 @@ function subscribeGeneration(
     },
   });
 }
-
 function generationEvent(id: string, eventId: string, name = "hub") {
   return {
     subscription_id: id,
@@ -720,7 +706,6 @@ function generationEvent(id: string, eventId: string, name = "hub") {
     },
   };
 }
-
 test("the same cursor in two generations is delivered in both", () => {
   const feed = new McpEventFeed();
   subscribeGeneration(feed, "s1", "daemon-a");
@@ -729,11 +714,9 @@ test("the same cursor in two generations is delivered in both", () => {
   feed.ingest({ customType: "mcp-events", details: { events: [item] } });
   feed.markDelivered([item]);
   assert.deepEqual(feed.novelEvents([item]), []);
-
   subscribeGeneration(feed, "s2", "daemon-b");
   assert.deepEqual(feed.novelEvents([item]), [item], "the renumbered cursor is fresh news");
   assert.notEqual(feed.eventKey(item), JSON.stringify(["hub/hub", "hub:7"]));
-
   assert.equal(feed.ingest({ customType: "mcp-events", details: { events: [item] } }), true);
   assert.equal(
     feed.state.events.filter((entry) => entry.id === "hub:7").length,
@@ -742,7 +725,6 @@ test("the same cursor in two generations is delivered in both", () => {
   );
   assert.equal(feed.state.events.at(-1)?.generation, "daemon-b");
 });
-
 test("the same cursor in one generation is delivered once", () => {
   const feed = new McpEventFeed();
   subscribeGeneration(feed, "s1", "daemon-a");
@@ -752,7 +734,6 @@ test("the same cursor in one generation is delivered once", () => {
   assert.equal(feed.ingest({ customType: "mcp-events", details: { events: [item] } }), false);
   assert.deepEqual(feed.novelEvents([item]), []);
 });
-
 test("a generation change clears only that stable id's seen keys", () => {
   const feed = new McpEventFeed();
   subscribeGeneration(feed, "a1", "daemon-a", "a");
@@ -762,13 +743,11 @@ test("a generation change clears only that stable id's seen keys", () => {
   feed.ingest({ customType: "mcp-events", details: { events: [a, b] } });
   feed.markDelivered([a, b]);
   assert.deepEqual(feed.novelEvents([a, b]), []);
-
   subscribeGeneration(feed, "a2", "daemon-b", "a");
   assert.deepEqual(feed.takeGenerationClears(), ["hub/a"]);
   assert.deepEqual(feed.novelEvents([a]), [a], "the changed stream is novel again");
   assert.deepEqual(feed.novelEvents([b]), [], "its sibling keeps its history");
 });
-
 test("a subscription without a generation keeps the two-part key", () => {
   const feed = new McpEventFeed();
   subscribeGeneration(feed, "s1");

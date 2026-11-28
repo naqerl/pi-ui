@@ -1,10 +1,14 @@
 import type { TaskLedger, TaskQuestionAnswer, TaskStatus } from "../shared/types";
-
 const FALLBACK_ERROR = "Could not update tasks";
-
-export type TaskOutcome = { ok: true; ledger: TaskLedger } | { ok: false; error: string };
-
-/** Read the reason a rejected create names, whether the server sends text or JSON. */
+export type TaskOutcome =
+  | {
+      ok: true;
+      ledger: TaskLedger;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
 function failureText(body: string): string {
   const text = body.trim();
   if (text.length === 0) return FALLBACK_ERROR;
@@ -15,12 +19,9 @@ function failureText(body: string): string {
       const message = record.error ?? record.message;
       if (typeof message === "string" && message.trim().length > 0) return message.trim();
     }
-  } catch {
-    // Plain text is the common shape; keep it verbatim.
-  }
+  } catch {}
   return text;
 }
-
 async function requestTask(url: string, init: RequestInit): Promise<TaskOutcome> {
   try {
     const response = await fetch(url, init);
@@ -30,13 +31,17 @@ async function requestTask(url: string, init: RequestInit): Promise<TaskOutcome>
     return { ok: false, error: FALLBACK_ERROR };
   }
 }
-
 export function createTask(
   title: string,
   parentId: string | null,
   attachments: string[] = [],
   project?: string | null,
-  options?: { backlog?: boolean; status?: TaskStatus; plan?: boolean; body?: string },
+  options?: {
+    backlog?: boolean;
+    status?: TaskStatus;
+    plan?: boolean;
+    body?: string;
+  },
 ): Promise<TaskOutcome> {
   return requestTask("/api/tasks", {
     method: "POST",
@@ -53,7 +58,6 @@ export function createTask(
     }),
   });
 }
-
 export function updateTask(
   id: string,
   patch: {
@@ -61,7 +65,9 @@ export function updateTask(
     body?: string;
     status?: TaskStatus;
     blockedBy?: string[];
-    completion?: { evidence: string };
+    completion?: {
+      evidence: string;
+    };
     project?: string | null;
     attachments?: string[];
     reopenReason?: string;
@@ -73,11 +79,9 @@ export function updateTask(
     body: JSON.stringify(patch),
   });
 }
-
 export function removeTask(id: string): Promise<TaskOutcome> {
   return requestTask(`/api/tasks/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
-
 async function requestQuestionLedger(url: string, body: object): Promise<TaskOutcome> {
   try {
     const response = await fetch(url, {
@@ -86,15 +90,15 @@ async function requestQuestionLedger(url: string, body: object): Promise<TaskOut
       body: JSON.stringify(body),
     });
     if (!response.ok) return { ok: false, error: failureText(await response.text()) };
-    const payload = (await response.json()) as { ledger?: TaskLedger };
+    const payload = (await response.json()) as {
+      ledger?: TaskLedger;
+    };
     if (payload.ledger === undefined) return { ok: false, error: FALLBACK_ERROR };
     return { ok: true, ledger: payload.ledger };
   } catch {
     return { ok: false, error: FALLBACK_ERROR };
   }
 }
-
-/** Send the operator's answers; the server returns the ledger with `questions` cleared. */
 export function answerTaskQuestions(
   taskId: string,
   setId: string,
@@ -105,8 +109,6 @@ export function answerTaskQuestions(
     answers,
   });
 }
-
-/** Ask the agent to decide a pending set itself. */
 export function dismissTaskQuestions(taskId: string, setId: string): Promise<TaskOutcome> {
   return requestQuestionLedger(`/api/tasks/${encodeURIComponent(taskId)}/questions/dismiss`, {
     setId,

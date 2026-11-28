@@ -54,10 +54,7 @@ import {
 } from "../shared/dashboard-sources.js";
 import type { TaskDurationStats, TaskReopenStats } from "../shared/types.js";
 import { type PollOutcome, type PollRunner, runPollScript } from "./dashboard-runner.js";
-
 export { DashboardError };
-
-/** What the dashboard needs from the rest of the server. Set once the chat is up. */
 export interface DashboardHost {
   builtinInputs(): Promise<BuiltinInputs>;
   builtinsLite(): {
@@ -69,19 +66,14 @@ export interface DashboardHost {
   notify(text: string): void;
   broadcast(state: DashboardState): void;
 }
-
 export interface DashboardOptions {
-  /** Shortest poll interval. 30s; tests lower it. */
   minIntervalMs?: number;
-  /** How long a client's "dashboard is open" report lasts without a refresh. */
   viewerTtlMs?: number;
   runner?: PollRunner;
   env?: Record<string, string | undefined>;
-  /** Cap on a poll result or pushed data, as JSON bytes. */
   maxBytes?: number;
   now?: () => number;
 }
-
 interface RuntimeValue extends WidgetValue {
   data?: unknown;
   history: number[];
@@ -89,26 +81,23 @@ interface RuntimeValue extends WidgetValue {
   notified?: boolean;
   logs?: string[];
 }
-
 export interface WidgetResult {
   widget: Widget;
   view?: WidgetView;
   error?: string;
   updatedAt?: string;
-  /** Start of the source data, for writing the mapping. */
   sample?: string;
   logs?: string[];
   notes: string[];
   polling: boolean;
 }
-
 export const FAILURES_BEFORE_BACKOFF = 5;
 export const DEFAULT_INTERVAL_SEC = 60;
 const DEFAULT_TIMEOUT_SEC = 10;
 const MAX_TIMEOUT_SEC = 30;
 const MAX_BACKOFF_MS = 60 * 60 * 1000;
-const MAX_SCRIPT = 20_000;
-const SAMPLE_CHARS = 2_000;
+const MAX_SCRIPT = 20000;
+const SAMPLE_CHARS = 2000;
 const SECRET_NAME = /TOKEN|SECRET|PASSW|API_?KEY|PRIVATE|CREDENTIAL|AUTH|SESSION|COOKIE/i;
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
 const CHART_KEYS = new Set([
@@ -140,8 +129,6 @@ const MAX_CHART_REFERENCES = 4;
 const VAR_COLOR = /^var\(\s*--[A-Za-z0-9_-]+\s*\)$/;
 const COLOR_MIX = /^color-mix\(\s*in\s+srgb\s*,\s*(.+)\)$/i;
 const COLOR_MIX_COMPONENT = /^\s*var\(\s*--[A-Za-z0-9_-]+\s*\)(?:\s+\d+(?:\.\d+)?%)?\s*$/;
-
-/** Only theme tokens may colour a widget; a literal would survive a theme switch. */
 function isThemedChartColor(value: string): boolean {
   const text = value.trim();
   if (VAR_COLOR.test(text)) return true;
@@ -150,11 +137,9 @@ function isThemedChartColor(value: string): boolean {
   const components = mix[1].split(",");
   return components.length >= 2 && components.every((item) => COLOR_MIX_COMPONENT.test(item));
 }
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-
 function parseSource(input: unknown, minIntervalSec: number, notes: string[]): WidgetSource {
   let source = input;
   if (typeof source === "string") {
@@ -206,8 +191,6 @@ function parseSource(input: unknown, minIntervalSec: number, notes: string[]): W
       throw new DashboardError('source.type must be "builtin", "poll" or "static".');
   }
 }
-
-/** Checks a sparkline's presentation block. Data stays in `mapping`. */
 export function parseChart(input: unknown): SparklineChart {
   if (!isRecord(input)) throw new DashboardError("chart must be an object.");
   for (const key of Object.keys(input)) {
@@ -268,7 +251,6 @@ export function parseChart(input: unknown): SparklineChart {
   if (input.reference !== undefined) chart.reference = parseChartReference(input.reference);
   return chart;
 }
-
 function parseColor(value: unknown, field: string): string {
   if (
     typeof value !== "string" ||
@@ -282,7 +264,6 @@ function parseColor(value: unknown, field: string): string {
   }
   return value.trim();
 }
-
 function parseChartY(input: unknown): NonNullable<SparklineChart["y"]> {
   if (!isRecord(input)) throw new DashboardError("chart.y must be an object.");
   for (const key of Object.keys(input)) {
@@ -325,7 +306,6 @@ function parseChartY(input: unknown): NonNullable<SparklineChart["y"]> {
   }
   return y;
 }
-
 function parseChartX(input: unknown): NonNullable<SparklineChart["x"]> {
   if (!isRecord(input)) throw new DashboardError("chart.x must be an object.");
   for (const key of Object.keys(input)) {
@@ -354,7 +334,6 @@ function parseChartX(input: unknown): NonNullable<SparklineChart["x"]> {
   }
   return x;
 }
-
 function parseChartSeries(input: unknown): ChartSeries[] {
   if (!Array.isArray(input) || input.length < 1 || input.length > MAX_CHART_SERIES) {
     throw new DashboardError(`chart.series must have 1 to ${MAX_CHART_SERIES} entries.`);
@@ -416,7 +395,6 @@ function parseChartSeries(input: unknown): ChartSeries[] {
     return series;
   });
 }
-
 function chartLabelNotes(widget: Widget, view: WidgetView | undefined, notes: string[]): void {
   const labels = widget.chart?.x?.labels;
   if (labels === undefined || view?.kind !== "sparkline") return;
@@ -433,7 +411,6 @@ function chartLabelNotes(widget: Widget, view: WidgetView | undefined, notes: st
     notes.push("A series is shorter than chart.x.labels; its missing points are gaps.");
   }
 }
-
 function parseChartReference(input: unknown): ChartReference[] {
   if (!Array.isArray(input) || input.length > MAX_CHART_REFERENCES) {
     throw new DashboardError(`chart.reference must have 0 to ${MAX_CHART_REFERENCES} entries.`);
@@ -468,8 +445,6 @@ function parseChartReference(input: unknown): ChartReference[] {
     return reference;
   });
 }
-
-/** Checks and normalizes a widget from the agent or from disk. */
 export function parseWidget(input: unknown, minIntervalSec: number, notes: string[] = []): Widget {
   if (!isRecord(input)) throw new DashboardError("A widget must be an object.");
   const id = typeof input.id === "string" ? input.id.trim() : "";
@@ -505,7 +480,6 @@ export function parseWidget(input: unknown, minIntervalSec: number, notes: strin
     ...(chart === undefined ? {} : { chart }),
   };
 }
-
 function integer(value: unknown, name: string, min: number, max: number): number {
   if (typeof value !== "number" || !Number.isFinite(value) || !Number.isInteger(value)) {
     throw new DashboardError(`${name} must be a whole number.`);
@@ -513,12 +487,9 @@ function integer(value: unknown, name: string, min: number, max: number): number
   if (value < min || value > max) throw new DashboardError(`${name} must be ${min}–${max}.`);
   return value;
 }
-
 function packSlots(slots: LayoutSlot[]): LayoutSlot[] {
   return packLayoutSlots(slots);
 }
-
-/** Checks a layout against the widget ids; widgets it leaves out go in a last section. */
 export function parseLayout(
   input: unknown,
   ids: readonly string[],
@@ -562,14 +533,14 @@ export function parseLayout(
       const order =
         entry.order === undefined
           ? slotIndex
-          : integer(entry.order, `Widget "${id}" order`, 0, 10_000);
+          : integer(entry.order, `Widget "${id}" order`, 0, 10000);
       const w =
         entry.w === undefined
           ? widthForSpan(span as WidgetSpan)
           : integer(entry.w, `Widget "${id}" w`, 1, GRID_COLUMNS);
       const slotValue: LayoutSlot = { id, span: spanForWidth(w), w };
       if (entry.x !== undefined) slotValue.x = integer(entry.x, `Widget "${id}" x`, 0, 11);
-      if (entry.y !== undefined) slotValue.y = integer(entry.y, `Widget "${id}" y`, 0, 10_000);
+      if (entry.y !== undefined) slotValue.y = integer(entry.y, `Widget "${id}" y`, 0, 10000);
       if (entry.h !== undefined) slotValue.h = integer(entry.h, `Widget "${id}" h`, 1, 100);
       return { order, slot: slotValue };
     });
@@ -590,12 +561,10 @@ export function parseLayout(
   }
   return { sections: sections.filter((section) => section.widgets.length > 0 || section.title) };
 }
-
 function stripScript(widget: Widget): Widget {
   if (widget.source.type !== "poll") return widget;
   return { ...widget, source: { ...widget.source, script: "" } };
 }
-
 function publicValue(value: RuntimeValue | undefined): WidgetValue {
   if (value === undefined) return { failures: 0 };
   return {
@@ -605,8 +574,6 @@ function publicValue(value: RuntimeValue | undefined): WidgetValue {
     ...(value.updatedAt === undefined ? {} : { updatedAt: value.updatedAt }),
   };
 }
-
-/** Widget config, poll scheduling and last values for the dashboard page. */
 export class DashboardManager {
   private config: DashboardConfig = defaultDashboardConfig();
   private readonly values = new Map<string, RuntimeValue>();
@@ -628,12 +595,11 @@ export class DashboardManager {
   private readonly secrets: string[];
   private readonly maxBytes: number;
   private readonly now: () => number;
-
   constructor(dataDir: string, options: DashboardOptions = {}) {
     this.configPath = join(dataDir, "dashboard.json");
     this.statePath = join(dataDir, "dashboard-state.json");
-    this.minIntervalMs = options.minIntervalMs ?? 30_000;
-    this.viewerTtlMs = options.viewerTtlMs ?? 45_000;
+    this.minIntervalMs = options.minIntervalMs ?? 30000;
+    this.viewerTtlMs = options.viewerTtlMs ?? 45000;
     this.runner = options.runner ?? runPollScript;
     this.maxBytes = options.maxBytes ?? 128 * 1024;
     this.now = options.now ?? Date.now;
@@ -648,12 +614,9 @@ export class DashboardManager {
       .map(([, value]) => value)
       .sort((a, b) => b.length - a.length);
   }
-
   private get minIntervalSec(): number {
     return Math.max(0.001, this.minIntervalMs / 1000);
   }
-
-  /** Reads dashboard.json, or seeds it from DEFAULT_DASHBOARD when it is absent. */
   async load(): Promise<void> {
     await mkdir(dirname(this.configPath), { recursive: true });
     let raw: string | undefined;
@@ -741,31 +704,22 @@ export class DashboardManager {
             : [],
         });
       }
-    } catch {
-      // No saved values yet.
-    }
+    } catch {}
   }
-
   setHost(host: DashboardHost | undefined): void {
     this.host = host;
   }
-
   widgets(): Widget[] {
     return this.config.widgets.map((widget) => structuredClone(widget));
   }
-
   layout(): DashboardLayout {
     return structuredClone(this.config.layout);
   }
-
-  /** True while some client has the dashboard open. */
   polling(): boolean {
     const now = this.now();
     for (const [id, expires] of this.viewers) if (expires <= now) this.viewers.delete(id);
     return this.viewers.size > 0;
   }
-
-  /** A client reports whether it shows the dashboard. Polls run only while one does. */
   setViewer(id: string, visible: boolean): void {
     const viewer = id.trim().slice(0, 80);
     if (viewer === "") return;
@@ -773,7 +727,6 @@ export class DashboardManager {
     else this.viewers.delete(viewer);
     this.syncPolling();
   }
-
   private syncPolling(): void {
     const polling = this.polling();
     if (polling && this.sweep === undefined) {
@@ -793,8 +746,6 @@ export class DashboardManager {
     else for (const id of [...this.timers.keys()]) this.clearTimer(id);
     this.broadcast();
   }
-
-  /** The stream frame. Poll scripts stay on the server. */
   state(): DashboardState {
     return {
       widgets: this.config.widgets.map(stripScript),
@@ -814,8 +765,6 @@ export class DashboardManager {
         : { defaultVersion: this.config.defaultVersion }),
     };
   }
-
-  /** What dashboard_get returns: layout, widgets and each one's current value. */
   async describe(): Promise<{
     polling: boolean;
     layout: DashboardLayout;
@@ -831,7 +780,13 @@ export class DashboardManager {
     >;
   }> {
     const inputs = this.host === undefined ? undefined : await this.host.builtinInputs();
-    const placement = new Map<string, { span: WidgetSpan; section: number }>();
+    const placement = new Map<
+      string,
+      {
+        span: WidgetSpan;
+        section: number;
+      }
+    >();
     this.config.layout.sections.forEach((section, index) => {
       for (const slot of section.widgets)
         placement.set(slot.id, { span: slot.span, section: index });
@@ -854,7 +809,6 @@ export class DashboardManager {
     ).sort((a, b) => this.order(a.id) - this.order(b.id));
     return { polling: this.polling(), layout: this.layout(), widgets };
   }
-
   private order(id: string): number {
     let index = 0;
     for (const section of this.config.layout.sections) {
@@ -865,7 +819,6 @@ export class DashboardManager {
     }
     return Number.MAX_SAFE_INTEGER;
   }
-
   private async sourceValue(
     widget: Widget,
     inputs: BuiltinInputs | undefined,
@@ -888,8 +841,6 @@ export class DashboardManager {
       return { failures: 0, error: `mapping: ${messageOf(error)}` };
     }
   }
-
-  /** Adds or replaces a widget and renders it once, so the agent sees the result. */
   async upsert(input: unknown): Promise<WidgetResult> {
     const notes: string[] = [];
     const widget = parseWidget(input, this.minIntervalSec, notes);
@@ -928,7 +879,6 @@ export class DashboardManager {
     const keepStatic = existing?.source.type === "static" && widget.source.type === "static";
     if (sourceChanged && !keepStatic) this.values.delete(widget.id);
     await this.saveConfig();
-
     let result: WidgetResult;
     if (widget.source.type === "poll") {
       const outcome = await this.poll(widget.id, { initial: true });
@@ -990,7 +940,6 @@ export class DashboardManager {
     this.broadcast();
     return result;
   }
-
   private valueFields(
     value: RuntimeValue | undefined,
   ): Pick<WidgetResult, "view" | "error" | "updatedAt"> {
@@ -1001,7 +950,6 @@ export class DashboardManager {
       ...(value.updatedAt === undefined ? {} : { updatedAt: value.updatedAt }),
     };
   }
-
   private rerender(widget: Widget, value: RuntimeValue): void {
     try {
       value.view = renderWidget(widget, value.data, value.history.slice(0, -1));
@@ -1010,7 +958,6 @@ export class DashboardManager {
       value.error = `mapping: ${messageOf(error)}`;
     }
   }
-
   async remove(id: string): Promise<void> {
     const key = id.trim();
     const index = this.config.widgets.findIndex((widget) => widget.id === key);
@@ -1030,8 +977,6 @@ export class DashboardManager {
     this.saveStateSoon();
     this.broadcast();
   }
-
-  /** Data for a static widget. */
   async push(id: string, data: unknown): Promise<WidgetResult> {
     const widget = this.config.widgets.find((item) => item.id === id.trim());
     if (widget === undefined) throw new DashboardError(`Unknown widget "${id}".`);
@@ -1065,8 +1010,10 @@ export class DashboardManager {
     chartLabelNotes(widget, value.view, notes);
     return { widget, ...this.valueFields(value), notes, polling: this.polling() };
   }
-
-  async setLayout(input: unknown): Promise<{ layout: DashboardLayout; notes: string[] }> {
+  async setLayout(input: unknown): Promise<{
+    layout: DashboardLayout;
+    notes: string[];
+  }> {
     const notes: string[] = [];
     const layout = parseLayout(
       input,
@@ -1078,9 +1025,13 @@ export class DashboardManager {
     this.broadcast();
     return { layout: this.layout(), notes };
   }
-
-  /** Discovery: every registered source, its description and a live sample. */
-  async sources(): Promise<Array<{ name: string; description: string; sample: unknown }>> {
+  async sources(): Promise<
+    Array<{
+      name: string;
+      description: string;
+      sample: unknown;
+    }>
+  > {
     let inputs: BuiltinInputs | undefined;
     if (this.host !== undefined) {
       try {
@@ -1107,8 +1058,6 @@ export class DashboardManager {
       }),
     );
   }
-
-  /** Restores DEFAULT_DASHBOARD, including an empty tombstone list. */
   async reset(): Promise<DashboardState> {
     for (const widget of this.config.widgets) {
       this.clearTimer(widget.id);
@@ -1125,12 +1074,9 @@ export class DashboardManager {
     this.broadcast();
     return this.state();
   }
-
-  /** Re-sends the frame, e.g. when jobs or the session change. */
   broadcast(): void {
     this.host?.broadcast(this.state());
   }
-
   dispose(): void {
     for (const id of [...this.timers.keys()]) this.clearTimer(id);
     if (this.sweep !== undefined) clearInterval(this.sweep);
@@ -1138,8 +1084,6 @@ export class DashboardManager {
     this.viewers.clear();
     this.active = false;
   }
-
-  /** Lets pending writes land; for tests and shutdown. */
   async flush(): Promise<void> {
     if (this.stateTimer !== undefined) {
       clearTimeout(this.stateTimer);
@@ -1149,17 +1093,14 @@ export class DashboardManager {
     await this.writes;
     await Promise.all(this.inflight.values());
   }
-
   private bump(id: string): void {
     this.generations.set(id, (this.generations.get(id) ?? 0) + 1);
   }
-
   private clearTimer(id: string): void {
     const timer = this.timers.get(id);
     if (timer !== undefined) clearTimeout(timer);
     this.timers.delete(id);
   }
-
   private intervalMs(widget: Widget, failures: number): number {
     if (widget.source.type !== "poll") return Number.POSITIVE_INFINITY;
     const base = Math.max(
@@ -1169,7 +1110,6 @@ export class DashboardManager {
     if (failures < FAILURES_BEFORE_BACKOFF) return base;
     return Math.min(MAX_BACKOFF_MS, base * 2 ** (failures - FAILURES_BEFORE_BACKOFF + 1));
   }
-
   private schedule(id: string): void {
     this.clearTimer(id);
     if (!this.polling()) return;
@@ -1190,13 +1130,15 @@ export class DashboardManager {
     timer.unref?.();
     this.timers.set(id, timer);
   }
-
   private mask(text: string): string {
     return maskSecrets(text, this.secrets);
   }
-
-  /** Runs a poll widget's script once and records the outcome. */
-  private poll(id: string, options: { initial?: boolean } = {}): Promise<PollOutcome> {
+  private poll(
+    id: string,
+    options: {
+      initial?: boolean;
+    } = {},
+  ): Promise<PollOutcome> {
     const running = this.inflight.get(id);
     if (running !== undefined && !options.initial) return running;
     const widget = this.config.widgets.find((item) => item.id === id);
@@ -1222,7 +1164,6 @@ export class DashboardManager {
     this.inflight.set(id, tracked);
     return tracked;
   }
-
   private record(widget: Widget, outcome: PollOutcome): void {
     const value: RuntimeValue = this.values.get(widget.id) ?? { failures: 0, history: [] };
     const now = this.now();
@@ -1260,12 +1201,10 @@ export class DashboardManager {
     this.saveStateSoon();
     this.broadcast();
   }
-
   private saveConfig(): Promise<void> {
     const text = `${JSON.stringify(this.config, null, 2)}\n`;
     return this.queueWrite(this.configPath, () => text);
   }
-
   private serializeState(): string {
     const values: Record<string, Omit<RuntimeValue, "notified" | "logs">> = {};
     for (const [id, value] of this.values) {
@@ -1274,7 +1213,6 @@ export class DashboardManager {
     }
     return `${JSON.stringify({ values })}\n`;
   }
-
   private saveStateSoon(): void {
     if (this.stateTimer !== undefined) return;
     this.stateTimer = setTimeout(() => {
@@ -1283,7 +1221,6 @@ export class DashboardManager {
     }, 500);
     this.stateTimer.unref?.();
   }
-
   private queueWrite(path: string, text: () => string): Promise<void> {
     const write = this.writes.then(async () => {
       const temp = `${path}.${process.pid}.tmp`;
@@ -1296,11 +1233,9 @@ export class DashboardManager {
     return this.writes;
   }
 }
-
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
-
 function sampleOf(data: unknown): string | undefined {
   if (data === undefined) return undefined;
   const json = JSON.stringify(data, null, 1) ?? "null";
@@ -1308,8 +1243,6 @@ function sampleOf(data: unknown): string | undefined {
     ? `${json.slice(0, SAMPLE_CHARS)}\n… (${json.length} chars)`
     : json;
 }
-
-/** Keeps a discovery sample small without changing its shape. */
 function smallSample(value: unknown, depth = 0): unknown {
   if (typeof value === "string") {
     return value.length > 400 ? `${value.slice(0, 400)}…` : value;

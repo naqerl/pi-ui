@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { frameBatch, reduceDraft, refreshBatch } from "../src/client/stream-batch.js";
 import { ChatService } from "../src/server/chat-service.js";
 import type { StreamTextDelta } from "../src/shared/types.js";
-
 test("a burst paints once in order; snapshots/completion cancel pending paints", () => {
   const scheduled = new Map<number, () => void>();
   let id = 0;
@@ -37,7 +36,6 @@ test("a burst paints once in order; snapshots/completion cancel pending paints",
   assert.equal(draft, "corrected! new");
   assert.equal(paints, 2);
 });
-
 test("refresh bursts share a read, with one trailing read for events during the request", async () => {
   let reads = 0;
   let release!: () => void;
@@ -63,17 +61,20 @@ test("refresh bursts share a read, with one trailing read for events during the 
   assert.equal(reads, 3);
   queue.close();
 });
-
 test("stream replacements send the prefix once, while reconnect uses authoritative draft sync", () => {
-  const frames: Array<{ event: string; data: unknown }> = [];
+  const frames: Array<{
+    event: string;
+    data: unknown;
+  }> = [];
   const fake = {
-    currentText: "a".repeat(10_000),
+    currentText: "a".repeat(10000),
     currentThinking: "thinking",
     bumpDraft: () => 5,
     hub: { broadcast: (frame: { event: string; data: unknown }) => frames.push(frame) },
   };
-  // Exercise the actual server publisher without constructing a provider/session.
-  const publisher = ChatService.prototype as unknown as { broadcastText(this: unknown): void };
+  const publisher = ChatService.prototype as unknown as {
+    broadcastText(this: unknown): void;
+  };
   publisher.broadcastText.call(fake);
   assert.deepEqual(frames[0]?.data, { text: "", full: fake.currentText, revision: 5 });
   assert.equal(reduceDraft("old", [frames[0]?.data as StreamTextDelta]), fake.currentText);

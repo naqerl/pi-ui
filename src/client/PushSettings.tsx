@@ -1,14 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { haptic } from "./haptics";
 import { cn } from "./lib/utils";
-
-/**
- * The five states the settings row can show. The render path reads only these
- * props: permission, service-worker and push-manager lookups happen in the
- * connected component's effects and click handlers.
- */
 export type PushRowState = "checking" | "unsupported" | "default" | "granted" | "denied";
-
 export const PUSH_ROW_STATES: readonly PushRowState[] = [
   "checking",
   "unsupported",
@@ -16,14 +9,12 @@ export const PUSH_ROW_STATES: readonly PushRowState[] = [
   "granted",
   "denied",
 ];
-
 export interface PushSettingsRowProps {
   readonly state: PushRowState;
   readonly busy?: boolean;
   readonly onEnable?: () => void;
   readonly onDisable?: () => void;
 }
-
 function status(state: PushRowState, busy: boolean): string {
   if (busy) return "Busy — updating notification settings…";
   switch (state) {
@@ -39,12 +30,6 @@ function status(state: PushRowState, busy: boolean): string {
       return "Off — get notified when pi needs you";
   }
 }
-
-/**
- * One compact menu row: the same title, type scale and padding as Theme and
- * Model, with the switch on the right and a single status line underneath.
- * The row itself carries no card because its menu neighbours do not.
- */
 export function PushSettingsRow({
   state,
   busy = false,
@@ -99,8 +84,6 @@ export function PushSettingsRow({
     </div>
   );
 }
-
-/** Converts the base64url VAPID key into the bytes `applicationServerKey` expects. */
 export function base64UrlToUint8Array(value: string): Uint8Array<ArrayBuffer> {
   const padding = "=".repeat((4 - (value.length % 4)) % 4);
   const normalized = (value + padding).replace(/-/g, "+").replace(/_/g, "/");
@@ -111,12 +94,9 @@ export function base64UrlToUint8Array(value: string): Uint8Array<ArrayBuffer> {
   }
   return bytes;
 }
-
 function supported(): boolean {
   return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 }
-
-/** The display mode the page reports: an installed app or an ordinary tab. */
 export function pushDisplayMode(): "app" | "browser" {
   try {
     const standalone =
@@ -125,28 +105,25 @@ export function pushDisplayMode(): "app" | "browser" {
       window.matchMedia("(display-mode: standalone)").matches;
     const iosApp =
       typeof navigator !== "undefined" &&
-      (navigator as Navigator & { readonly standalone?: boolean }).standalone === true;
+      (
+        navigator as Navigator & {
+          readonly standalone?: boolean;
+        }
+      ).standalone === true;
     return standalone || iosApp ? "app" : "browser";
   } catch {
     return "browser";
   }
 }
-
 async function currentSubscription(): Promise<PushSubscription | null> {
   const registration = await navigator.serviceWorker.getRegistration();
   if (registration === undefined) return null;
   return registration.pushManager.getSubscription();
 }
-
-/**
- * Reads the browser state once, then enables or disables push. Only the pure
- * row above is rendered; every browser API call lives in an effect or handler.
- */
 export function PushSettings() {
   const [state, setState] = useState<PushRowState>("checking");
   const [busy, setBusy] = useState(false);
   const alive = useRef(true);
-
   const refresh = useCallback(async () => {
     if (!supported()) {
       if (alive.current) setState("unsupported");
@@ -164,7 +141,6 @@ export function PushSettings() {
       if (alive.current) setState("default");
     }
   }, []);
-
   useEffect(() => {
     alive.current = true;
     void refresh();
@@ -172,7 +148,6 @@ export function PushSettings() {
       alive.current = false;
     };
   }, [refresh]);
-
   const enable = useCallback(async () => {
     if (!supported()) {
       setState("unsupported");
@@ -190,14 +165,14 @@ export function PushSettings() {
         setState("default");
         return;
       }
-
       const response = await fetch("/api/push/key", { cache: "no-store" });
       if (!response.ok) throw new Error("could not read the push key");
-      const data = (await response.json()) as { key?: unknown };
+      const data = (await response.json()) as {
+        key?: unknown;
+      };
       if (typeof data.key !== "string" || data.key.length === 0) {
         throw new Error("the push key is missing");
       }
-
       const registration = await navigator.serviceWorker.ready;
       let subscription = await registration.pushManager.getSubscription();
       if (subscription === null) {
@@ -219,7 +194,6 @@ export function PushSettings() {
       if (alive.current) setBusy(false);
     }
   }, []);
-
   const disable = useCallback(async () => {
     haptic();
     setBusy(true);
@@ -241,7 +215,6 @@ export function PushSettings() {
       if (alive.current) setBusy(false);
     }
   }, []);
-
   return (
     <PushSettingsRow
       state={state}

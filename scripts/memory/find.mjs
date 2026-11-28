@@ -1,11 +1,6 @@
 #!/usr/bin/env node
-// TF-IDF search over memory/topics. Records what was asked in .usage.json so the
-// index can rank by recall the way Grok Build's /memory does.
-//   node find.mjs "delivery stall verifier"
-//   node find.mjs --json "mcp session"
 import fs from "node:fs";
 import path from "node:path";
-
 const MEM = (() => {
   const eq = process.argv.find((a) => a.startsWith("--memory="));
   const dir = eq
@@ -23,7 +18,6 @@ if (!query) {
   console.error('usage: node find.mjs "terms" [--json]');
   process.exit(2);
 }
-
 const STOP = new Set(
   "the a an and or of to in on for with that this it is are was were be been by as at from not no do does did but if then than so we you i my your our their its".split(
     " ",
@@ -36,7 +30,6 @@ const tokenize = (s) =>
     .split(/[^a-z0-9./:_-]+/)
     .map((w) => w.replace(/^[-./:]+|[-./:]+$/g, ""))
     .filter((w) => w.length > 1 && !STOP.has(w));
-
 const docs = [];
 if (fs.existsSync(TOPICS)) {
   for (const scope of fs.readdirSync(TOPICS)) {
@@ -70,7 +63,6 @@ if (!docs.length) {
   console.error("no topics found — run split.mjs first");
   process.exit(1);
 }
-
 const N = docs.length;
 const df = new Map();
 for (const d of docs) for (const w of d.tf.keys()) df.set(w, (df.get(w) || 0) + 1);
@@ -83,7 +75,6 @@ const usage = (() => {
     return { version: 1, hits: {} };
   }
 })();
-
 const now = Date.now();
 const results = docs
   .map((d) => {
@@ -92,7 +83,6 @@ const results = docs
       const exact = d.tf.get(q) || 0;
       if (exact) score += (1 + Math.log(exact)) * idf(q) * 2.2;
       else {
-        // prefix match keeps "verif" → "verifier" working without a stemmer
         for (const [w, n] of d.tf)
           if (w.startsWith(q) || q.startsWith(w)) score += (1 + Math.log(n)) * idf(w) * 0.6;
       }
@@ -100,7 +90,6 @@ const results = docs
       if (d.file.includes(q)) score += 2.0;
     }
     if (!score) return null;
-    // recency and recall nudges, both small relative to term match
     const ageDays = d.updated ? Math.max(0, (now - Date.parse(d.updated)) / 86400000) : 90;
     score *= 1 + 0.25 * Math.exp(-ageDays / 45);
     const hits = usage.hits?.[d.rel]?.count || 0;
@@ -109,13 +98,11 @@ const results = docs
   })
   .filter(Boolean)
   .sort((a, b) => b.score - a.score);
-
 const best = results.slice(0, JSON_OUT ? 20 : 6);
 if (!best.length) {
   console.log(`no match for: ${query}`);
   process.exit(1);
 }
-
 const snippet = (d) => {
   let bestLine = 0,
     bestScore = -1;
@@ -137,7 +124,6 @@ const snippet = (d) => {
     .join("\n    ")
     .slice(0, 300);
 };
-
 if (JSON_OUT) {
   console.log(
     JSON.stringify(
@@ -161,7 +147,6 @@ if (JSON_OUT) {
     `\n${results.length} match(es), ${N} topics searched. Read: memory_read on topics/${best[0].rel}`,
   );
 }
-
 usage.version = 1;
 usage.hits = usage.hits || {};
 usage.updatedAt = new Date().toISOString();

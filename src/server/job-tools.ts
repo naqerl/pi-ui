@@ -7,14 +7,12 @@ import {
 import { createReadTool } from "@earendil-works/pi-durable/tools";
 import { Type } from "typebox";
 import { describeJob, JobError, type JobManager } from "./jobs.js";
-
 function text<TDetails extends JsonValue = JsonValue>(
   value: string,
   isError = false,
 ): ToolExecutionResult<TDetails> {
   return { output: [{ type: "text", text: value }], ...(isError ? { isError: true } : {}) };
 }
-
 function failure<TDetails extends JsonValue = JsonValue>(
   error: unknown,
 ): ToolExecutionResult<TDetails> {
@@ -23,22 +21,16 @@ function failure<TDetails extends JsonValue = JsonValue>(
     true,
   );
 }
-
-/** The read tool's text semantics, with a job id in place of a path. */
 const read = createReadTool();
-
 function noOutput<TDetails extends JsonValue = JsonValue>(
   value: string,
 ): ToolExecutionResult<TDetails> {
   return { output: [{ type: "text", text: value }], structuredOutput: "" };
 }
-
 function isMissingLog(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
   return code === "ENOENT" || code === "not_found";
 }
-
-/** Tools for long shell commands that should not hold up the turn. Not deferred. */
 export function createJobTools(jobs: JobManager): ToolRegistration[] {
   return [
     defineTool({
@@ -79,7 +71,6 @@ export function createJobTools(jobs: JobManager): ToolRegistration[] {
     }),
     defineTool({
       ...read,
-      // The read tool's repair and cancel, if any, expect a path; job_output takes an id.
       prepareArguments: undefined,
       cancel: undefined,
       name: "job_output",
@@ -110,8 +101,6 @@ export function createJobTools(jobs: JobManager): ToolRegistration[] {
             api,
             context,
           );
-          // `read` never parks; a park carries no result fields, so report it rather than
-          // spreading it and answering with an empty output.
           if ("sleep" in result || "wait" in result) {
             return failure(new JobError(`Job ${id}: reading its log did not return a result.`));
           }

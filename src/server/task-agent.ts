@@ -80,12 +80,6 @@ import { type QuestionAnswerResult, TaskQuestionsStore } from "./task-questions.
 import { createProposeTaskTool, createTaskTools } from "./task-tools.js";
 import { TaskError, type TaskStore } from "./tasks.js";
 import { diffToolSlots, type ToolSlotFrame } from "./tool-frames.js";
-
-/**
- * The only tools a task planning agent may call: inspect the repo, read the task
- * ledger for this project, edit its task, ask the operator, propose distinct
- * follow-up work for approval, and use memory.
- */
 export const TASK_AGENT_MEMORY_TOOL_NAMES = [
   "memory_read",
   "memory_grep",
@@ -109,16 +103,9 @@ export const TASK_AGENT_TOOL_NAMES = [
   ...TASK_AGENT_MEMORY_TOOL_NAMES,
 ] as const;
 export type TaskAgentToolName = (typeof TASK_AGENT_TOOL_NAMES)[number];
-
 const TASK_AGENT_TOOL_SET = new Set<string>(TASK_AGENT_TOOL_NAMES);
 const TASK_AGENT_MEMORY_TOOL_SET = new Set<string>(TASK_AGENT_MEMORY_TOOL_NAMES);
-/**
- * The memory factory is shared with the main chat. Plan mode may write memory
- * (carried into the main chat by SnapshotCache.notePlanWrite), but dreaming stays
- * forbidden because it is not a plan action.
- */
 const TASK_AGENT_FORBIDDEN_TOOL_SET = new Set<string>(["memory_dream"]);
-
 export class TaskAgentError extends Error {
   constructor(
     message: string,
@@ -128,24 +115,21 @@ export class TaskAgentError extends Error {
     this.name = "TaskAgentError";
   }
 }
-
 export interface TaskAgentChatSnapshot {
   taskId: string;
   messages: ChatMessage[];
-  /** Tool calls and thinking blocks from the same transcript the chat page renders. */
   activity: ActivityItem[];
   run: RunState;
-  /** The last plan-run failure, until dismissed or the next submit. */
   runError?: RunError | null;
-  draft: { text: string; thinking: string; revision: number };
-  /** Follow-ups waiting for the current plan run to end. */
+  draft: {
+    text: string;
+    thinking: string;
+    revision: number;
+  };
   queue?: QueuedMessage[];
-  /** Steers waiting for the run's next turn boundary. */
   steers?: QueuedMessage[];
-  /** Revision of the two lists above, so a late snapshot cannot undo a newer update. */
   queueRevision?: number;
 }
-
 export interface TaskAgentSession {
   readonly taskId: string;
   readonly hub: StreamHub;
@@ -153,9 +137,7 @@ export interface TaskAgentSession {
   running(): boolean;
   snapshot(): Promise<TaskAgentChatSnapshot>;
   submit(text: string, attachments?: string[]): Promise<TaskAgentChatSnapshot>;
-  /** Put the task's images in an already-open plan conversation. */
   syncTaskAttachments?(task: Task): Promise<void>;
-  /** The main-chat-shaped send answer, used by the shared client core. */
   send?(
     text: string,
     attachments: string[],
@@ -167,26 +149,18 @@ export interface TaskAgentSession {
   unsendSteer?(id: string): Promise<QueuedMessage | null>;
   dismissError?(id?: string): Promise<TaskAgentChatSnapshot>;
   stop(): Promise<void>;
-  /** Persist the live turn and close the harness without aborting it. */
   shutdown?(): Promise<void>;
   close(): Promise<void>;
   applyInstructions?(instructions: string): Promise<void>;
-  /** The pending set for the answer panel, or null when nothing waits. */
   pendingQuestions?(): Promise<TaskQuestionSet | null>;
-  /** Record the operator's answers and nudge the agent with them as a notice. */
   answerQuestions?(setId: string, answers: unknown): Promise<void>;
-  /** Clear a pending set and nudge the agent to decide it itself. */
   dismissQuestions?(setId: string): Promise<void>;
-  /** Deliver a finished background job's notice to this plan conversation. */
   submitJobNotice?(text: string): Promise<void>;
 }
-
-/** The memory tree and the chat snapshot cache; plan sessions keep their own cache. */
 export interface TaskAgentMemory {
   readonly store: MemoryStore;
   readonly snapshot?: SnapshotCache;
 }
-
 export interface TaskAgentManagerOptions {
   readonly dataDir: string;
   readonly cwd: string;
@@ -194,64 +168,45 @@ export interface TaskAgentManagerOptions {
   readonly model: Model<Api> | undefined;
   readonly store: TaskStore;
   readonly publish: (ledger: TaskLedger) => void;
-  /**
-   * Base system prompt (coding-agent path with only read and bash described), or a
-   * builder for a per-session prompt that already includes the memory block.
-   */
   readonly baseInstructions: string | (() => Promise<string>);
-  /** The memory tree and snapshot block injected into the plan prompt. */
   readonly memory?: TaskAgentMemory;
-  /** Background jobs shared with the chat, so a handed-off plan command reports back. */
   readonly jobs?: JobManager;
-  /** Tests inject a fake session instead of opening a durable harness. */
   readonly openSession?: (taskId: string, manager: TaskAgentManager) => Promise<TaskAgentSession>;
-  /** Forward session frames onto the main /api/stream so the browser can reuse that EventSource. */
   readonly relay?: (taskId: string, frame: SseFrame) => void;
-  /** A plan run started or ended, so the tasks payload can be pushed again with `planning`. */
   readonly onRunState?: (taskId: string) => void;
-  /** The pending question set changed, so the tasks payload can be pushed again. */
   readonly onQuestions?: (taskId: string) => void;
-  /** Used to resolve image attachments sent in the plan chat. */
   readonly media?: MediaStore;
-  /** Where a finished planning turn is announced. Defaults to web push. */
   readonly notify?: PlanTurnPushSender;
-  /** Where a failed planning turn is announced. Defaults to web push. */
   readonly runErrorNotify?: RunErrorPushSender;
-  /** Reuse the chat page's failure notifier, so their 60 s windows share one clock. */
   readonly runErrorNotifier?: Pick<RunErrorNotifier, "deliver">;
-  /** Minimum milliseconds between pushes for the same task. Zero disables the guard. */
   readonly pushWindowMs?: number;
   readonly burstWindowMs?: number;
   readonly coalesceMs?: number;
-  /** Override the clock in tests. */
   readonly now?: () => number;
 }
-
-/**
- * Keep only the TASK_AGENT_TOOL_NAMES allow-list. Used both when building a registry
- * and in tests that assert the restriction without starting a harness.
- */
-export function selectTaskAgentTools<T extends { name: string }>(tools: readonly T[]): T[] {
+export function selectTaskAgentTools<
+  T extends {
+    name: string;
+  },
+>(tools: readonly T[]): T[] {
   return tools.filter(
     (tool) => TASK_AGENT_TOOL_SET.has(tool.name) && !TASK_AGENT_FORBIDDEN_TOOL_SET.has(tool.name),
   );
 }
-
-/** Keep only the memory tools the plan agent is allowed to call. */
-export function selectTaskAgentMemoryTools<T extends { name: string }>(tools: readonly T[]): T[] {
+export function selectTaskAgentMemoryTools<
+  T extends {
+    name: string;
+  },
+>(tools: readonly T[]): T[] {
   return tools.filter(
     (tool) =>
       TASK_AGENT_MEMORY_TOOL_SET.has(tool.name) && !TASK_AGENT_FORBIDDEN_TOOL_SET.has(tool.name),
   );
 }
-
 export interface PlanPromptFingerprintOptions {
-  /** Override the home directory in tests. */
   readonly homeDir?: string;
-  /** Override the coding agent directory in tests. */
   readonly agentDir?: string;
 }
-
 async function fingerprintPath(path: string): Promise<string> {
   try {
     const info = await stat(path);
@@ -260,8 +215,6 @@ async function fingerprintPath(path: string): Promise<string> {
     return `${path}\u0000missing`;
   }
 }
-
-/** Include the directories and markdown skill files below one skills root. */
 async function collectSkillTree(root: string, paths: Set<string>): Promise<void> {
   paths.add(root);
   const entries = await readdir(root, { withFileTypes: true }).catch(() => undefined);
@@ -276,12 +229,6 @@ async function collectSkillTree(root: string, paths: Set<string>): Promise<void>
     }
   }
 }
-
-/**
- * The plan prompt is rebuilt only when the skills or guidance files it lists have
- * changed. mtimeMs plus size is enough to notice an edit or a newly added skill;
- * a missing path is part of the signature, so creating one also rebuilds.
- */
 export async function planPromptFingerprint(
   cwd: string,
   options: PlanPromptFingerprintOptions = {},
@@ -308,25 +255,20 @@ export async function planPromptFingerprint(
   const signatures = await Promise.all([...paths].sort().map((path) => fingerprintPath(path)));
   return signatures.join("\n");
 }
-
 export interface PlanPromptBuilderOptions {
   readonly cwd: string;
-  /** Re-runs DefaultResourceLoader and returns the coding-agent system prompt. */
   readonly buildBase: () => Promise<string>;
   readonly memory?: TaskAgentMemory;
-  /** Set false for PI_PLAN_MEMORY=0; defaults to the environment. */
   readonly memoryEnabled?: boolean;
-  /** Override the file fingerprint in tests. */
   readonly fingerprint?: () => Promise<string>;
 }
-
-/**
- * One lazy plan-prompt builder shared by every plan session. The expensive
- * coding-agent prompt is memoized on a file fingerprint, while the memory block
- * is composed fresh so a plan never opens with the previous boot's snapshot.
- */
 export function createPlanPromptBuilder(options: PlanPromptBuilderOptions): () => Promise<string> {
-  let cached: { key: string; base: Promise<string> } | undefined;
+  let cached:
+    | {
+        key: string;
+        base: Promise<string>;
+      }
+    | undefined;
   const fingerprint = options.fingerprint ?? (() => planPromptFingerprint(options.cwd));
   return async () => {
     const key = await fingerprint();
@@ -345,29 +287,14 @@ export function createPlanPromptBuilder(options: PlanPromptBuilderOptions): () =
     });
   };
 }
-
 export interface TaskAgentMemoryBaseOptions {
-  /** Read the project's current guidance files as part of the block. */
   readonly cwd?: string;
-  /**
-   * Build the memory block from the files instead of the shared snapshot cache.
-   * Defaults to true so a new session never inherits a block cached at boot.
-   */
   readonly fresh?: boolean;
 }
-
 const EMBEDDED_PROJECT_CONTEXT = /<project_context>[\s\S]*?<\/project_context>\s*/g;
-
-/** Drop the boot-time project block so the current files can be the only copy. */
 function withoutEmbeddedProjectContext(base: string): string {
   return base.replace(EMBEDDED_PROJECT_CONTEXT, "").trimEnd();
 }
-
-/**
- * The project guidance a session can be given, using the same files the coding
- * agent loads (AGENTS.override.md, AGENTS.md, CLAUDE.md, ancestor and global
- * files). The skills list itself comes from buildPiSystemPrompt.
- */
 export async function taskAgentProjectInstructions(cwd: string): Promise<string | undefined> {
   const files = loadProjectContextFiles({ cwd, agentDir: getAgentDir() });
   const blocks: string[] = [];
@@ -378,12 +305,6 @@ export async function taskAgentProjectInstructions(cwd: string): Promise<string 
   }
   return blocks.length === 0 ? undefined : blocks.join("\n\n");
 }
-
-/**
- * Compose the plan's base prompt with the memory snapshot as it is now, plus the
- * current project guidance. The fresh path builds from the files and never
- * invalidates the chat's shared snapshot cache.
- */
 export async function taskAgentMemoryBase(
   base: string | (() => Promise<string>),
   memory: TaskAgentMemory | undefined,
@@ -405,15 +326,9 @@ export async function taskAgentMemoryBase(
   }
   return prompt;
 }
-
 export function isTaskAgentToolName(name: string): name is TaskAgentToolName {
   return TASK_AGENT_TOOL_SET.has(name);
 }
-
-/**
- * The task ids the tasks payload may report as Planning. `running` is the manager's
- * existing session bookkeeping; terminal and parked tasks are never planning work.
- */
 export function derivePlanningTaskIds(
   tasks: readonly Pick<Task, "id" | "status">[],
   running: Iterable<string>,
@@ -425,20 +340,12 @@ export function derivePlanningTaskIds(
     )
     .map((task) => task.id);
 }
-
-/**
- * Visible chat rows: user and assistant text, plus system notes. A machine notice is
- * shown only when it is a system row, so the plan chat renders answer/dismiss chips
- * without turning user notices into bubbles. Never tool-call lists.
- */
 export function visibleTaskAgentMessages(messages: readonly ChatMessage[]): ChatMessage[] {
   return messages.filter((message) => {
     if (message.notice !== undefined && message.role !== "system") return false;
     return message.role === "user" || message.role === "assistant" || message.role === "system";
   });
 }
-
-/** The harness policy the plan agent opens with, so retries behave like the main chat. */
 export function taskAgentHarnessSettings(env: NodeJS.ProcessEnv = process.env): HarnessSettings {
   return {
     compaction: { enabled: false },
@@ -446,16 +353,11 @@ export function taskAgentHarnessSettings(env: NodeJS.ProcessEnv = process.env): 
     steeringMode: "all",
   };
 }
-
 export interface TaskAgentInstructionOptions {
-  /** False when PI_PLAN_MEMORY=0 or no memory store was supplied. */
   readonly memoryEnabled?: boolean;
-  /** How many images the task carries, for the prompt header and the look-first rule. */
   readonly attachmentCount?: number;
-  /** False when the plan model cannot take image blocks. */
   readonly imagesInContext?: boolean;
 }
-
 function taskAttachmentsPrompt(
   task: Pick<Task, "id" | "title">,
   count: number,
@@ -467,20 +369,13 @@ function taskAttachmentsPrompt(
   }
   return `Task ${task.id} "${task.title}" has ${count} attached ${images}. These are the task's own attachments and are part of your context. Look at what they actually show — layout, states, visible text and what looks wrong — before you ask the operator anything.`;
 }
-
-/** A write whose entry is not yet committed to the transcript. */
 interface PendingAttachmentWrite {
   readonly submission: Submission;
   readonly ids: string[];
-  /** Whether this write carries image blocks (a text fallback does not). */
   readonly images: boolean;
 }
-
-/** Serialize the read-diff-write per conversation, so concurrent PATCHes cannot duplicate. */
 const attachmentSyncQueues = new WeakMap<Conversation, Promise<void>>();
-/** Writes admitted while the conversation is busy, until durable places or drops them. */
 const pendingAttachmentWrites = new WeakMap<Conversation, PendingAttachmentWrite[]>();
-
 async function withAttachmentSync<T>(
   conversation: Conversation,
   run: () => Promise<T>,
@@ -504,8 +399,6 @@ async function withAttachmentSync<T>(
     release();
   }
 }
-
-/** Keep only writes durable still holds queued; a done or dropped write is in context or gone. */
 async function livePendingAttachmentWrites(
   conversation: Conversation,
 ): Promise<PendingAttachmentWrite[]> {
@@ -516,8 +409,6 @@ async function livePendingAttachmentWrites(
       const record = await write.submission.status(SESSION_CONTEXT);
       if (record.status === "queued") live.push(write);
     } catch {
-      // A fake submission, or one whose conversation closed, cannot be inspected.
-      // Keep its ids: appending a duplicate image block is worse than skipping one.
       live.push(write);
     }
   }
@@ -525,13 +416,6 @@ async function livePendingAttachmentWrites(
   else pendingAttachmentWrites.set(conversation, live);
   return live;
 }
-
-/**
- * Put the task's images into a plan conversation as a model-facing entry. Only the
- * added ids get image blocks; the entry's data keeps the full current set so the
- * next open, or a later PATCH, can diff without a state file. A text-only model
- * gets a truthful text note instead of image blocks it would reject.
- */
 export async function syncTaskAttachments(
   conversation: Conversation,
   task: Pick<Task, "id" | "title" | "attachments">,
@@ -561,14 +445,21 @@ export async function syncTaskAttachments(
     if (unchanged || (lastPlanned === undefined && ids.length === 0)) return;
     const createdAt = new Date().toISOString();
     const blocks: Array<
-      { type: "image"; data: string; mimeType: string } | { type: "text"; text: string }
+      | {
+          type: "image";
+          data: string;
+          mimeType: string;
+        }
+      | {
+          type: "text";
+          text: string;
+        }
     > = [];
     if (imageInput) {
       for (const id of added) {
         try {
           blocks.push(...(await media.images([id])));
         } catch {
-          // One bad id must not suppress every image, as in task_view.
           blocks.push({ type: "text", text: `image ${id} is missing` });
         }
       }
@@ -601,7 +492,6 @@ export async function syncTaskAttachments(
     pendingAttachmentWrites.set(conversation, writes);
   });
 }
-
 export function taskAgentInstructions(
   base: string,
   task: Pick<Task, "id" | "title" | "body" | "project"> & {
@@ -693,7 +583,6 @@ Current task:
 ${attachments}- body:
 ${body}`;
 }
-
 const editSchema = Type.Object({
   title: Type.Optional(Type.String({ description: "New title; it must not be empty." })),
   body: Type.Optional(
@@ -707,8 +596,6 @@ const editSchema = Type.Object({
     }),
   ),
 });
-
-/** The one task-edit tool bound to a single task. It cannot target any other task. */
 export function createTaskEditTool(options: {
   taskId: string;
   store: TaskStore;
@@ -733,7 +620,11 @@ export function createTaskEditTool(options: {
           isError: true,
         };
       }
-      const patch: { title?: string; body?: string; project?: string | null } = {};
+      const patch: {
+        title?: string;
+        body?: string;
+        project?: string | null;
+      } = {};
       if (args.title !== undefined) patch.title = args.title;
       if (args.body !== undefined) patch.body = args.body;
       if (args.project !== undefined) patch.project = args.project;
@@ -759,13 +650,11 @@ export function createTaskEditTool(options: {
     },
   });
 }
-
 const questionOptionSchema = Type.Object({
   value: Type.String({ description: "Value stored in the answer." }),
   label: Type.String({ description: "Human label shown in the answer panel." }),
   detail: Type.Optional(Type.String({ description: "One line of context under the label." })),
 });
-
 const questionSchema = Type.Object({
   id: Type.String({ description: "Stable id, unique within the set." }),
   prompt: Type.String({ description: "The question the operator answers." }),
@@ -782,19 +671,16 @@ const questionSchema = Type.Object({
     Type.Boolean({ description: "Offer a free-text field next to the options." }),
   ),
 });
-
 const questionsSchema = Type.Object({
   questions: Type.Array(questionSchema, {
     description: "Questions to put in front of the operator.",
     minItems: 1,
   }),
 });
-
 function questionFailure(error: unknown) {
   const message = error instanceof Error ? error.message : "Could not update the questions";
   return { output: [{ type: "text" as const, text: message }], isError: true };
 }
-
 function answerToolResult(result: QuestionAnswerResult) {
   return {
     output: [
@@ -806,8 +692,6 @@ function answerToolResult(result: QuestionAnswerResult) {
     details: { setId: result.set.id, answers: result.items } as never,
   };
 }
-
-/** The model prompt that delivers the operator's choices as decided facts. */
 export function questionAnswerPrompt(result: Pick<QuestionAnswerResult, "set" | "items">): string {
   const lines = result.items.map((item) => {
     const choice = item.labels.length > 0 ? item.labels.join(", ") : item.text;
@@ -815,16 +699,9 @@ export function questionAnswerPrompt(result: Pick<QuestionAnswerResult, "set" | 
   });
   return `The operator answered your questions (set ${result.set.id}).\n${lines.join("\n")}\nTreat these as decided. Do not ask them again; continue the plan and record the design in this task's body.`;
 }
-
-/** The model prompt for a dismissed set: the agent owns the decision now. */
 export function questionDismissedPrompt(setId: string): string {
   return `Questions dismissed — decide yourself (set ${setId}). Continue the plan and record the decision in this task's body; do not ask them again.`;
 }
-
-/**
- * The two plan-chat question tools. They are bound to one task and share the persisted pending
- * set, so append_questions can grow a set the operator has not answered yet.
- */
 export function createTaskQuestionTools(options: {
   taskId: string;
   questions: TaskQuestionsStore;
@@ -840,7 +717,6 @@ export function createTaskQuestionTools(options: {
         try {
           const parsed = parseTaskQuestions(args.questions);
           if (!parsed.ok) return questionFailure(new Error(parsed.error));
-          // A tool task id is numeric; the call id is the stable string a replay reuses.
           const askedBy = api.callId;
           const replayed = await options.questions.answeredBy(askedBy);
           if (replayed !== null) return answerToolResult(replayed);
@@ -889,18 +765,21 @@ export function createTaskQuestionTools(options: {
     }),
   ];
 }
-
-/**
- * From a user message, the title/project that should land on a freshly created task
- * and the text that should go to the agent (@project tokens stripped).
- */
 export function openingTaskPatch(
   task: Pick<Task, "title" | "project">,
   text: string,
   knownProjects: readonly string[] = [],
-): { title?: string; project?: string | null; message: string } {
+): {
+  title?: string;
+  project?: string | null;
+  message: string;
+} {
   const parsed = parseProjectToken(text, knownProjects);
-  const patch: { title?: string; project?: string | null; message: string } = {
+  const patch: {
+    title?: string;
+    project?: string | null;
+    message: string;
+  } = {
     message: parsed.title.length > 0 ? parsed.title : text.trim(),
   };
   if (parsed.project !== null && !sameProject(task.project, parsed.project)) {
@@ -912,14 +791,16 @@ export function openingTaskPatch(
   }
   return patch;
 }
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
-
 function assistantText(message: AssistantMessage | undefined): string {
   if (message === undefined) return "";
-  const content = (message as { content?: unknown }).content;
+  const content = (
+    message as {
+      content?: unknown;
+    }
+  ).content;
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
   const parts: string[] = [];
@@ -930,10 +811,13 @@ function assistantText(message: AssistantMessage | undefined): string {
   }
   return parts.join("");
 }
-
 function assistantThinking(message: AssistantMessage | undefined): string {
   if (message === undefined) return "";
-  const content = (message as { content?: unknown }).content;
+  const content = (
+    message as {
+      content?: unknown;
+    }
+  ).content;
   if (!Array.isArray(content)) return "";
   const parts: string[] = [];
   for (const block of content) {
@@ -943,11 +827,9 @@ function assistantThinking(message: AssistantMessage | undefined): string {
   }
   return parts.join("");
 }
-
 function liveRunning(live: LiveState | undefined): boolean {
   return live?.run !== undefined || live?.generation !== undefined;
 }
-
 async function readConversationId(path: string): Promise<ConversationId | undefined> {
   let contents: string;
   try {
@@ -966,27 +848,20 @@ async function readConversationId(path: string): Promise<ConversationId | undefi
     ) {
       return value.conversationId as ConversationId;
     }
-  } catch {
-    // Replace a malformed pointer on the next create.
-  }
+  } catch {}
   return undefined;
 }
-
 async function writeConversationId(path: string, conversationId: ConversationId): Promise<void> {
   const temporary = `${path}.tmp-${process.pid}`;
   await writeFile(temporary, `${JSON.stringify({ conversationId })}\n`, "utf8");
   await rename(temporary, path);
 }
-
-/** Exported so the session's submit/settle/dismiss path can be exercised with a fake conversation. */
 export class DurableTaskAgentSession implements TaskAgentSession {
   closed = false;
   readonly hub = new StreamHub();
   private runState: RunState = "idle";
   private runError: RunError | null = null;
-  /** A deliberate stop must not turn its aborted turn into a phone notification. */
   private stopRequested = false;
-  /** One failure id reaches the notifier once, even if a watch replays it. */
   private pushedRunErrorId: string | undefined;
   private currentText = "";
   private currentThinking = "";
@@ -994,19 +869,13 @@ export class DurableTaskAgentSession implements TaskAgentSession {
   private lastViewEntryId: EntryRecord["id"] | undefined;
   private viewLive: LiveState | undefined;
   private watch: ConversationWatch | undefined;
-  /** Follow-ups durable has not placed yet, grouped by submission id. */
   private readonly queued = new Map<string, QueuedMessage>();
-  /** Steers still waiting for the current run, by submission id. */
   private readonly steers = new Map<string, QueuedMessage>();
-  /** Bumped on every queue/steer mutation; the client's monotonic guard reads this. */
   private queueRevision = 0;
-  /** The durable hint that this task had a live turn, kept beside pi.sqlite3. */
   private marker: RunMarker | undefined;
   private markerTimer: ReturnType<typeof setTimeout> | undefined;
   private markerWrites: Promise<void> = Promise.resolve();
-  /** True while shutting down, so an idle state cannot clear the marker being flushed. */
   private shuttingDown = false;
-
   constructor(
     readonly taskId: string,
     private readonly harness: Harness,
@@ -1020,19 +889,15 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     private readonly markerStore?: RunMarkerStore,
     private readonly imagesSupported = true,
   ) {}
-
   private readonly mediaRef = (data: string, mimeType: string) =>
     this.media?.refFor(data, mimeType);
-
   private emit(frame: SseFrame): void {
     this.hub.broadcast(frame);
     this.relay?.(frame);
   }
-
   running(): boolean {
     return this.runState === "running";
   }
-
   private runStatus(): StreamRunState {
     return {
       state: this.runState,
@@ -1042,12 +907,10 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       queueRevision: this.queueRevision,
     };
   }
-
   private bumpDraft(): number {
     this.draftRevision += 1;
     return this.draftRevision;
   }
-
   private setRunState(state: RunState, error: RunError | null = this.runError): void {
     if (this.runState === state && this.runError === error) {
       this.maybeClearMarker();
@@ -1059,7 +922,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     this.onRunState?.(this.taskId);
     this.maybeClearMarker();
   }
-
   private publishDraft(): void {
     const revision = this.bumpDraft();
     this.emit({
@@ -1071,7 +933,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       data: { text: "", full: this.currentThinking, revision },
     });
   }
-
   async snapshot(): Promise<TaskAgentChatSnapshot> {
     const context = await this.conversation.context(SESSION_CONTEXT);
     const built = buildTranscript(context.entries, this.mediaRef);
@@ -1091,11 +952,9 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       queueRevision: this.queueRevision,
     };
   }
-
   async pendingQuestions(): Promise<TaskQuestionSet | null> {
     return this.questions === undefined ? null : this.questions.pending();
   }
-
   async answerQuestions(setId: string, answers: unknown): Promise<void> {
     if (this.closed) throw new TaskAgentError("Task agent has been closed", 409);
     if (this.questions === undefined) {
@@ -1110,7 +969,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       createdAt: result.record.answeredAt,
     });
   }
-
   async dismissQuestions(setId: string): Promise<void> {
     if (this.closed) throw new TaskAgentError("Task agent has been closed", 409);
     if (this.questions === undefined) {
@@ -1126,11 +984,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       dismissed: true,
     });
   }
-
-  /**
-   * Delivers answers as one notice chip. A follow-up starts an idle run and joins a live
-   * one at its next boundary; the set id makes a retried delivery a no-op.
-   */
   private async submitQuestionPrompt(data: TaskQuestionPromptData): Promise<void> {
     const startsRun = this.runState !== "running" && this.queued.size === 0;
     const key = `questions:${data.setId}`;
@@ -1178,24 +1031,17 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     this.broadcastQueue();
     void this.monitorSubmission(submission, startsRun, id, undefined);
   }
-
   async applyInstructions(instructions: string): Promise<void> {
     if (this.closed) return;
     await this.conversation.configure({ instructions }, SESSION_CONTEXT);
   }
-
   async syncTaskAttachments(task: Task): Promise<void> {
     if (this.closed || this.media === undefined) return;
     await syncTaskAttachments(this.conversation, task, this.media, this.imagesSupported);
   }
-
   private identity<T>(run: () => T): T {
-    // The numeric conversation id is unique only inside this task's
-    // sqlite file. billion-context keys sessions process-wide, so stamp a
-    // name that cannot collide with the main chat or another task.
     return withConversationIdentity(`task-agent:${this.taskId}`, run);
   }
-
   async start(): Promise<void> {
     if (this.markerStore !== undefined) {
       try {
@@ -1215,8 +1061,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
         console.error(`[task-agent] view handling failed for ${this.taskId}`, error);
       }
     });
-    // A stop requested before the process died is settled by the boot restore; never
-    // let opening the task chat quietly continue it.
     if (this.marker?.stopRequested !== true) {
       this.identity(() => this.harness.resume());
       const inspection = await this.harness.inspect(SESSION_CONTEXT);
@@ -1226,7 +1070,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     }
     this.maybeClearMarker();
   }
-
   private resetView(view: ConversationView): void {
     let newest: EntryRecord["id"] | undefined;
     for (const entry of view.entries) {
@@ -1239,12 +1082,10 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     this.currentThinking = assistantThinking(message);
     this.runState = liveRunning(this.viewLive) ? "running" : "idle";
   }
-
   private async handleView(view: ConversationView): Promise<void> {
     const live = view.docs["pi.live"] as LiveState | undefined;
     const previousLive = this.viewLive;
     this.viewLive = live;
-
     const newEntries: EntryRecord[] = [];
     let newest = this.lastViewEntryId;
     for (const entry of view.entries) {
@@ -1255,7 +1096,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     }
     this.lastViewEntryId = newest;
     newEntries.sort((left, right) => left.id - right.id);
-
     const partial = live?.generation?.message as AssistantMessage | undefined;
     const nextText = assistantText(partial);
     const nextThinking = assistantThinking(partial);
@@ -1263,31 +1103,21 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     this.currentText = nextText;
     this.currentThinking = nextThinking;
     if (draftChanged) this.publishDraft();
-
-    // The run state goes out before the transcript rows. A client refresh triggered by
-    // `message.done` then cannot read a snapshot from before the run started and paint idle.
     const running = liveRunning(live);
     const wasRunning = liveRunning(previousLive);
     if (running !== wasRunning || (running && this.runState !== "running")) {
       this.setRunState(running ? "running" : "idle");
     }
-
     for (const frame of diffToolSlots(view.entries, previousLive, live)) {
       this.emitToolFrame(frame);
     }
-
     if (newEntries.length > 0) {
       const built = buildTranscript(newEntries, this.mediaRef);
-      // A job result belongs on the activity surface even while the run is live; durable
-      // committed it already, so the row matches the one a later snapshot will build.
       for (const activity of built.activity) {
         if (activity.kind === "job") {
           this.emit({ event: "activity", data: { activity } });
         }
       }
-      // A placed steer leaves the pending list in the same update as its transcript row.
-      // Otherwise a snapshot read before this entry still lists it, and the client would
-      // rebuild the pending bubble beside the delivered row.
       let consumedSteer = false;
       for (const message of built.messages) {
         if (this.takeTrackedSteer(message)) consumedSteer = true;
@@ -1304,8 +1134,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       if (consumedSteer) this.broadcastQueue();
     }
   }
-
-  /** Emit the same tool frames the main chat publishes, using the committed result row when present. */
   private emitToolFrame(frame: ToolSlotFrame): void {
     if (frame.type === "start") {
       this.emit({
@@ -1322,7 +1150,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     const committed =
       frame.entry === undefined ? undefined : toolActivityFromEntry(frame.entry, frame.args);
     const result = frame.result;
-    // This is the same fallback `ChatService.toolActivity` uses when no committed row exists.
     const activity = committed ?? {
       kind: "tool" as const,
       id: `local-${frame.toolCallId}`,
@@ -1349,8 +1176,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       },
     });
   }
-
-  /** Takes a tracked steer off the queue when its transcript entry carries the same key. */
   private takeTrackedSteer(message: ChatMessage, submissionId?: string): boolean {
     if (message.steerKey === undefined) return false;
     let removed = false;
@@ -1360,28 +1185,20 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       this.steers.delete(id);
       removed = true;
     }
-    // Consuming a steer is a queue mutation too: the revision must move before any
-    // snapshot taken after this entry is accepted.
     if (removed) this.markQueueChanged();
     return removed;
   }
-
   private queueItems(): QueuedMessage[] {
     return [...this.queued.values()];
   }
-
   private steerItems(): QueuedMessage[] {
     return [...this.steers.values()];
   }
-
-  /** Bump before an await can interleave a snapshot read with a queue mutation. */
   private markQueueChanged(): void {
     this.queueRevision += 1;
     void this.persistMarkerState();
     this.maybeClearMarker();
   }
-
-  /** Keep the durable hint in step with the pending queue without a write per mutation. */
   private async persistMarkerState(flush = false): Promise<void> {
     const marker = this.marker;
     if (marker === undefined) return;
@@ -1396,7 +1213,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     }
     this.scheduleMarkerWrite();
   }
-
   private scheduleMarkerWrite(): void {
     if (this.markerTimer !== undefined) return;
     this.markerTimer = setTimeout(() => {
@@ -1406,7 +1222,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     }, 0);
     this.markerTimer.unref?.();
   }
-
   private async flushMarkerState(): Promise<void> {
     if (this.markerTimer !== undefined) {
       clearTimeout(this.markerTimer);
@@ -1416,7 +1231,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     if (marker !== undefined) await this.writeMarker(marker);
     else await this.markerWrites;
   }
-
   private async writeMarker(marker: RunMarker): Promise<void> {
     if (this.markerStore === undefined) return;
     this.markerWrites = this.markerWrites
@@ -1426,7 +1240,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       });
     await this.markerWrites;
   }
-
   private async clearMarker(): Promise<void> {
     this.marker = undefined;
     if (this.markerTimer !== undefined) {
@@ -1441,18 +1254,14 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       });
     await this.markerWrites;
   }
-
   private maybeClearMarker(): void {
     if (this.closed || this.shuttingDown) return;
     if (this.runState !== "idle" || this.queued.size > 0 || this.steers.size > 0) return;
     void this.clearMarker();
   }
-
   private broadcastQueue(): void {
     this.emit({ event: "run.state", data: this.runStatus() });
   }
-
-  /** The placed transcript row for a submission, or the pending row while it waits. */
   private async submittedMessage(
     submission: Submission,
     text: string,
@@ -1461,14 +1270,22 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     steerKey: string | undefined,
     pendingKey: string | undefined,
     notice?: QueuedNotice,
-  ): Promise<{ message: ChatMessage; placed: boolean }> {
+  ): Promise<{
+    message: ChatMessage;
+    placed: boolean;
+  }> {
     const status = (
-      submission as { status?: (context: typeof SESSION_CONTEXT) => Promise<unknown> }
+      submission as {
+        status?: (context: typeof SESSION_CONTEXT) => Promise<unknown>;
+      }
     ).status;
     const record =
       typeof status === "function"
         ? ((await status.call(submission, SESSION_CONTEXT)) as
-            | { status?: string; entry?: number }
+            | {
+                status?: string;
+                entry?: number;
+              }
             | undefined)
         : undefined;
     const placed = record === undefined || record.status === "placed" || record.status === "done";
@@ -1510,11 +1327,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       placed,
     };
   }
-
-  /**
-   * Waits for a submission to be placed or settled, retires its pending queue/steer
-   * row, and keeps the plan chat's run-error behaviour identical to the main chat.
-   */
   private async monitorSubmission(
     submission: Submission,
     startsRun: boolean,
@@ -1534,13 +1346,10 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     } catch (error) {
       console.error(`[task-agent] submission wait failed for ${this.taskId}`, error);
     }
-
     if (steerId !== undefined && this.steers.has(steerId)) {
       if (final !== undefined && final.status === "unanswered") {
         this.dropTrackedSteer(steerId, steerDropReason(final.reason, final.detail));
       } else if (final !== undefined && final.type === "input" && final.status === "done") {
-        // The row may have been placed but the watch has not consumed it yet. Read the
-        // entry directly, then leave a failed bubble if the run ended without delivering it.
         if (await this.consumeSteerEntry(final.entry, steerId)) this.broadcastQueue();
         if (this.steers.has(steerId)) {
           this.dropTrackedSteer(steerId, "The run ended before the steer was delivered.");
@@ -1556,9 +1365,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       this.markQueueChanged();
       this.broadcastQueue();
     }
-
-    // `done` is the run's successful answer, including a steer or follow-up placed into it.
-    // A failed, stopped or cancelled run settles `unanswered`, and keeps its in-app error.
     if (final !== undefined && final.status === "done") {
       try {
         await this.onTurnFinished?.(this.taskId);
@@ -1566,10 +1372,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
         console.error(`[task-agent] plan notification failed for ${this.taskId}`, error);
       }
     }
-
-    // A cancelled queued follow-up settles `unanswered`/`aborted` while the earlier run is
-    // still live. It must not turn that run idle or hand it a run error. The submission that
-    // started the run still ends it normally (including a deliberate stop).
     if (final !== undefined && final.status === "unanswered") {
       if (this.closed) return;
       const errorId = `${this.taskId}:${submission.id}`;
@@ -1585,8 +1387,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       }
     }
   }
-
-  /** Sends one failed planning turn to the phone, unless it was deliberately stopped. */
   private async announceRunError(runError: RunError): Promise<void> {
     if (this.stopRequested || this.pushedRunErrorId === runError.id) return;
     this.pushedRunErrorId = runError.id;
@@ -1596,8 +1396,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       console.error(`[task-agent] plan error push failed for ${this.taskId}`, error);
     }
   }
-
-  /** Drops a pending steer and reveals why it never reached the transcript. */
   private dropTrackedSteer(id: string, reason: string): boolean {
     if (!this.steers.delete(id)) return false;
     this.markQueueChanged();
@@ -1605,8 +1403,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     this.broadcastQueue();
     return true;
   }
-
-  /** Reads a done submission's entry and consumes the pending steer it placed. */
   private async consumeSteerEntry(entryId: number, submissionId: string): Promise<boolean> {
     const context = await this.conversation.context(SESSION_CONTEXT);
     const entry = context.entries.find((candidate) => candidate.id === entryId);
@@ -1614,8 +1410,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     const message = buildTranscript([entry], this.mediaRef).messages[0];
     return message === undefined ? false : this.takeTrackedSteer(message, submissionId);
   }
-
-  /** The shared chat core's send: a queued follow-up or a steer, with main-chat semantics. */
   async send(
     text: string,
     attachments: string[] = [],
@@ -1634,7 +1428,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       images.length === 0
         ? text
         : [...(text.length > 0 ? [{ type: "text" as const, text }] : []), ...images];
-
     const steer = mode === "steer";
     const startsRun = this.runState !== "running" && this.queued.size === 0;
     const key = queueKey ?? randomUUID();
@@ -1652,15 +1445,10 @@ export class DurableTaskAgentSession implements TaskAgentSession {
         partialEntryId: null,
         updatedAt: new Date().toISOString(),
       };
-      // The hint must be on disk before durable admits the turn: a process that dies
-      // after the submission is placed must still leave enough behind to resume it.
       await this.flushMarkerState();
       this.setRunState("running", null);
     }
     let submission: Submission;
-    // Model requests go through billion-context; they must carry this
-    // conversation's id, not the main chat's, or the turn can hang or
-    // attach itself to the parent session.
     try {
       submission = await this.identity(() =>
         this.conversation.submit(
@@ -1693,7 +1481,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       steer ? key : undefined,
       key,
     );
-
     if (steer) {
       if (!placed) {
         this.steers.set(id, {
@@ -1721,7 +1508,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       steer ? undefined : id,
       steer ? id : undefined,
     );
-
     return {
       message,
       mode,
@@ -1732,8 +1518,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       queueRevision: this.queueRevision,
     };
   }
-
-  /** Delivers a finished job's notice as a queued message in this plan conversation. */
   async submitJobNotice(text: string): Promise<void> {
     if (this.closed) throw new TaskAgentError("Task agent has been closed", 409);
     const startsRun = this.runState !== "running" && this.queued.size === 0;
@@ -1777,7 +1561,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     this.broadcastQueue();
     void this.monitorSubmission(submission, startsRun, placed ? undefined : id, undefined);
   }
-
   async cancelQueued(id: string): Promise<boolean> {
     if (!this.queued.has(id)) return false;
     this.queued.delete(id);
@@ -1794,7 +1577,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     }
     return true;
   }
-
   async steerQueued(id: string): Promise<SubmitMessageResponse | null> {
     const item = this.queued.get(id);
     if (item === undefined) return null;
@@ -1812,14 +1594,9 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     } catch (error) {
       console.error(`[task-agent] could not move a queued message for ${this.taskId}`, error);
     }
-    // A message durable already placed is in the transcript; sending it again would
-    // duplicate it. Return null so the client refreshes from the authoritative state.
     if (!aborted) return null;
-    // Do not reuse the queue key: it is also the submission request id, so durable
-    // would deduplicate the new steer against the queued submission just aborted.
     return this.send(item.text, item.attachments ?? [], "steer");
   }
-
   async unsendSteer(id: string): Promise<QueuedMessage | null> {
     const item = this.steers.get(id);
     if (item === undefined) return null;
@@ -1839,19 +1616,16 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     this.broadcastQueue();
     return aborted ? item : null;
   }
-
   async submit(text: string, attachments: string[] = []): Promise<TaskAgentChatSnapshot> {
     await this.send(text, attachments);
     return this.snapshot();
   }
-
   async dismissError(id?: string): Promise<TaskAgentChatSnapshot> {
     if (this.runError !== null && (id === undefined || this.runError.id === id)) {
       this.setRunState(this.runState, null);
     }
     return this.snapshot();
   }
-
   async stop(): Promise<void> {
     if (this.closed || this.runState !== "running") return;
     this.stopRequested = true;
@@ -1873,8 +1647,6 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       this.setRunState("idle");
     }
   }
-
-  /** Delete or replace: abort the turn and forget the marker before the directory goes. */
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
@@ -1887,13 +1659,9 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       if (this.runState === "running") {
         await this.identity(() => this.conversation.abort(SESSION_CONTEXT));
       }
-    } catch {
-      // Closing anyway.
-    }
+    } catch {}
     await this.closeHarness();
   }
-
-  /** Process shutdown: keep the live turn and its marker for the next boot. */
   async shutdown(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
@@ -1904,13 +1672,12 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     await this.flushMarkerState();
     await this.closeHarness();
   }
-
   private async closeHarness(): Promise<void> {
     try {
       await Promise.race([
         this.harness.close(SESSION_CONTEXT),
         new Promise<void>((_, reject) => {
-          const timer = setTimeout(() => reject(new Error("close timed out")), 3_000);
+          const timer = setTimeout(() => reject(new Error("close timed out")), 3000);
           timer.unref?.();
         }),
       ]);
@@ -1923,23 +1690,12 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     }
   }
 }
-
-/**
- * A plan session holds a durable store, a harness and its own transcript. Opening one per
- * task and keeping it for the life of the process cost 2.5 MB each: 298 tasks reached
- * 750 MB and pushed the heap into a GC storm at V8's container-sized cap. A session nobody
- * is looking at is closed and reopened on demand instead.
- */
-const IDLE_SESSION_MS = 10 * 60_000;
-/** Idle sessions kept open even before one has been idle long enough to expire. */
+const IDLE_SESSION_MS = 10 * 60000;
 const IDLE_SESSION_MAX = 8;
-const IDLE_SWEEP_MS = 60_000;
-
+const IDLE_SWEEP_MS = 60000;
 export class TaskAgentManager {
   private readonly sessions = new Map<string, TaskAgentSession>();
-  /** When each open session was last asked for, so the sweep can tell idle from in use. */
   private readonly lastUsed = new Map<string, number>();
-  /** Pending question stores live as long as the manager, so badging does not need a session. */
   private readonly questionStores = new Map<string, TaskQuestionsStore>();
   private sweeper: ReturnType<typeof setInterval> | undefined;
   private readonly opening = new Map<string, Promise<TaskAgentSession>>();
@@ -1947,7 +1703,6 @@ export class TaskAgentManager {
   readonly root: string;
   private readonly planTurnNotifier: PlanTurnNotifier;
   private readonly runErrorNotifier: Pick<RunErrorNotifier, "deliver">;
-
   constructor(private readonly options: TaskAgentManagerOptions) {
     this.root = join(options.dataDir, "task-agents");
     const runErrorNotify = options.runErrorNotify ?? options.notify;
@@ -1970,16 +1725,12 @@ export class TaskAgentManager {
       ...(options.coalesceMs === undefined ? {} : { coalesceMs: options.coalesceMs }),
     });
   }
-
-  /** Announce one finished planning turn. Exposed so a caller can flush or test the path. */
   notifyTurnFinished(taskId: string): Promise<boolean> {
     return this.planTurnNotifier.notifyTurn(taskId);
   }
-
   taskDir(taskId: string): string {
     return join(this.root, taskId);
   }
-
   async ensure(taskId: string): Promise<TaskAgentSession> {
     if (this.closed) throw new TaskAgentError("Task agents have shut down", 409);
     const task = this.options.store.ledger().tasks.find((item) => item.id === taskId);
@@ -1996,11 +1747,9 @@ export class TaskAgentManager {
     }
     return pending;
   }
-
   async snapshot(taskId: string): Promise<TaskAgentChatSnapshot> {
     return (await this.ensure(taskId)).snapshot();
   }
-
   async submit(
     taskId: string,
     text: string,
@@ -2030,11 +1779,6 @@ export class TaskAgentManager {
     const session = await this.ensure(taskId);
     return session.submit(patch.message, attachments);
   }
-
-  /**
-   * Delivers a finished job's notice to a live plan session. It never opens a session:
-   * a notice for a closed plan pane becomes an activity row instead of a paid plan turn.
-   */
   async submitJobNotice(taskId: string, text: string): Promise<boolean> {
     const session = this.sessions.get(taskId);
     if (session === undefined || session.closed || session.submitJobNotice === undefined) {
@@ -2043,8 +1787,6 @@ export class TaskAgentManager {
     await session.submitJobNotice(text);
     return true;
   }
-
-  /** Send through the shared client core's main-chat-shaped endpoint. */
   async send(
     taskId: string,
     text: string,
@@ -2092,44 +1834,37 @@ export class TaskAgentManager {
       queueRevision: snapshot.queueRevision ?? 0,
     };
   }
-
   async cancelQueued(taskId: string, id: string): Promise<TaskAgentChatSnapshot> {
     const session = await this.ensure(taskId);
     await session.cancelQueued?.(id);
     return session.snapshot();
   }
-
   async steerQueued(taskId: string, id: string): Promise<SubmitMessageResponse | null> {
     const session = await this.ensure(taskId);
     return session.steerQueued === undefined ? null : session.steerQueued(id);
   }
-
   async unsendSteer(
     taskId: string,
     id: string,
-  ): Promise<{ steer: QueuedMessage; snapshot: TaskAgentChatSnapshot } | null> {
+  ): Promise<{
+    steer: QueuedMessage;
+    snapshot: TaskAgentChatSnapshot;
+  } | null> {
     const session = await this.ensure(taskId);
     if (session.unsendSteer === undefined) return null;
     const steer = await session.unsendSteer(id);
     return steer === null ? null : { steer, snapshot: await session.snapshot() };
   }
-
   async dismissError(taskId: string, id?: string): Promise<TaskAgentChatSnapshot> {
     const session = await this.ensure(taskId);
     if (session.dismissError === undefined) return session.snapshot();
     return session.dismissError(id);
   }
-
   async stopRun(taskId: string): Promise<void> {
     const session = this.sessions.get(taskId);
     if (session === undefined || session.closed) return;
     await session.stop();
   }
-
-  /**
-   * Seed an already-open plan conversation with images attached to its task.
-   * A closed session needs no work: the next open diffs the attachments itself.
-   */
   async syncTaskAttachments(taskId: string): Promise<void> {
     if (this.options.media === undefined) return;
     const opening = this.opening.get(taskId);
@@ -2152,7 +1887,6 @@ export class TaskAgentManager {
       console.error(`[task-agent] could not sync attachments for ${taskId}`, error);
     }
   }
-
   async answerQuestions(taskId: string, setId: string, answers: unknown): Promise<void> {
     const session = await this.ensure(taskId);
     if (session.answerQuestions === undefined) {
@@ -2160,7 +1894,6 @@ export class TaskAgentManager {
     }
     await session.answerQuestions(setId, answers);
   }
-
   async dismissQuestions(taskId: string, setId: string): Promise<void> {
     const session = await this.ensure(taskId);
     if (session.dismissQuestions === undefined) {
@@ -2168,13 +1901,10 @@ export class TaskAgentManager {
     }
     await session.dismissQuestions(setId);
   }
-
-  /** Drop any pending plan question set when the task leaves planning, without waking the agent. */
   async clearQuestions(taskId: string): Promise<void> {
     const store = this.questionStores.get(taskId);
     if (store !== undefined) await store.clearPending();
   }
-
   async remove(taskId: string): Promise<void> {
     const pending = this.opening.get(taskId);
     if (pending !== undefined) {
@@ -2182,13 +1912,11 @@ export class TaskAgentManager {
         await Promise.race([
           pending,
           new Promise<void>((_, reject) => {
-            const timer = setTimeout(() => reject(new Error("open timed out")), 3_000);
+            const timer = setTimeout(() => reject(new Error("open timed out")), 3000);
             timer.unref?.();
           }),
         ]);
-      } catch {
-        // The opener failed or stalled; still remove any files.
-      }
+      } catch {}
     }
     const session = this.sessions.get(taskId);
     this.sessions.delete(taskId);
@@ -2197,7 +1925,6 @@ export class TaskAgentManager {
     if (session !== undefined) await session.close();
     await rm(this.taskDir(taskId), { recursive: true, force: true });
   }
-
   async close(): Promise<void> {
     this.closed = true;
     if (this.sweeper !== undefined) clearInterval(this.sweeper);
@@ -2206,22 +1933,19 @@ export class TaskAgentManager {
     this.sessions.clear();
     this.lastUsed.clear();
     this.questionStores.clear();
-    // A deploy is not a stop: leave every live plan turn for the next boot to resume.
     await Promise.all(
       sessions.map((session) =>
         session.shutdown === undefined ? session.close() : session.shutdown(),
       ),
     );
   }
-
-  /**
-   * Closes the plan sessions nobody is using: never one with a live run, and never more
-   * than `IDLE_SESSION_MAX` idle ones. Returns the task ids closed, so a test can assert
-   * the choice without a timer. A closed session reopens on the next request.
-   */
   async evictIdle(): Promise<string[]> {
     const now = this.clock();
-    const idle: Array<{ taskId: string; session: TaskAgentSession; usedAt: number }> = [];
+    const idle: Array<{
+      taskId: string;
+      session: TaskAgentSession;
+      usedAt: number;
+    }> = [];
     for (const [taskId, session] of this.sessions) {
       if (session.closed || session.running()) continue;
       idle.push({ taskId, session, usedAt: this.lastUsed.get(taskId) ?? now });
@@ -2246,17 +1970,9 @@ export class TaskAgentManager {
     );
     return [...closing.keys()];
   }
-
-  /** Open plan sessions right now, for the periodic memory line. */
   poolSize(): number {
     return this.sessions.size;
   }
-
-  /**
-   * Open every plan turn the previous process left live. The marker only selects
-   * candidates; pi-durable decides whether there is work left to resume. Idle plans
-   * and tasks deleted or finished while the process was down stay closed.
-   */
   async restore(): Promise<string[]> {
     let entries: Dirent[];
     try {
@@ -2271,7 +1987,6 @@ export class TaskAgentManager {
       if (!entry.isDirectory()) continue;
       const taskId = entry.name;
       try {
-        // A pending set must badge after a restart even when no run needs resuming.
         await this.ensureQuestionStore(taskId);
       } catch (error) {
         console.error(`[task-agent] could not read questions for ${taskId}`, error);
@@ -2304,22 +2019,15 @@ export class TaskAgentManager {
     }
     return resumed;
   }
-
-  /** Kept for callers from before the marker-based restore. */
   resumeInterrupted(): Promise<string[]> {
     return this.restore();
   }
-
   private clock(): number {
     return this.options.now?.() ?? Date.now();
   }
-
-  /** The pending question set on the tasks payload, without opening or awaiting a session. */
   pendingQuestions(taskId: string): TaskQuestionSet | null {
     return this.questionStores.get(taskId)?.pendingSync() ?? null;
   }
-
-  /** Task ids with an unanswered question set, so the tasks payload can badge them. */
   questionTaskIds(): string[] {
     const ids: string[] = [];
     for (const [taskId, store] of this.questionStores) {
@@ -2327,8 +2035,6 @@ export class TaskAgentManager {
     }
     return ids;
   }
-
-  /** Task ids whose plan agent has a live run, filtered to work the UI may badge. */
   planningTaskIds(): string[] {
     const running: string[] = [];
     for (const [taskId, session] of this.sessions) {
@@ -2336,7 +2042,6 @@ export class TaskAgentManager {
     }
     return derivePlanningTaskIds(this.options.store.ledger().tasks, running);
   }
-
   private async ensureQuestionStore(taskId: string): Promise<TaskQuestionsStore> {
     const existing = this.questionStores.get(taskId);
     if (existing !== undefined) return existing;
@@ -2349,7 +2054,6 @@ export class TaskAgentManager {
     this.questionStores.set(taskId, store);
     return store;
   }
-
   private async open(taskId: string): Promise<TaskAgentSession> {
     if (this.options.openSession !== undefined) {
       await this.ensureQuestionStore(taskId);
@@ -2365,7 +2069,6 @@ export class TaskAgentManager {
     if (session.running()) this.options.onRunState?.(taskId);
     return session;
   }
-
   private async openDurable(taskId: string): Promise<DurableTaskAgentSession> {
     const task = this.options.store.ledger().tasks.find((item) => item.id === taskId);
     if (task === undefined) throw new TaskAgentError("Unknown task", 404);
@@ -2521,8 +2224,6 @@ export class TaskAgentManager {
     await session.start();
     return session;
   }
-
-  /** The plan agent's propose_task, with this manager as the submitter of the new draft's run. */
   proposeTool(): ToolRegistration {
     return createProposeTaskTool({
       store: this.options.store,
@@ -2533,11 +2234,7 @@ export class TaskAgentManager {
       publish: this.options.publish,
     });
   }
-
-  /** The plan keeps its own snapshot cache for instructions while tools share the chat's cache. */
   private readonly planSnapshot = new SnapshotCache();
-
-  /** The memory tools use the shared cache, so a long-term write invalidates the chat's block. */
   private planMemory(): TaskAgentMemory | undefined {
     if (process.env.PI_PLAN_MEMORY === "0") return undefined;
     if (this.options.memory === undefined) return undefined;
@@ -2546,19 +2243,11 @@ export class TaskAgentManager {
       snapshot: this.options.memory.snapshot ?? this.planSnapshot,
     };
   }
-
-  /** Plan instructions keep their own cache so reading/writing them never disturbs the chat. */
   private planResolutionMemory(): TaskAgentMemory | undefined {
     if (process.env.PI_PLAN_MEMORY === "0") return undefined;
     if (this.options.memory === undefined) return undefined;
     return { store: this.options.memory.store, snapshot: this.planSnapshot };
   }
-
-  /**
-   * The plan registry's memory tools, with the same write path as chat. A long-term
-   * write invalidates the shared cache and is carried into the main chat's next
-   * instructions; the plan session itself is refreshed from the files immediately.
-   */
   planMemoryTools(taskId: string): ToolRegistration[] {
     const memory = this.planMemory();
     if (memory === undefined) return [];
@@ -2572,7 +2261,6 @@ export class TaskAgentManager {
       }),
     );
   }
-
   private async resolveMemoryBase(fresh: boolean): Promise<string> {
     if (typeof this.options.baseInstructions === "function") {
       return this.options.baseInstructions();
@@ -2583,14 +2271,10 @@ export class TaskAgentManager {
       fresh,
     });
   }
-
-  /** Whether the plan model can take image blocks; a text-only model gets a text note. */
   private planAcceptsImages(): boolean {
     const input = this.options.model?.input;
     return Array.isArray(input) && input.includes("image");
   }
-
-  /** Rebuild a live plan session's instructions from the current task and files. */
   async refreshInstructions(taskId: string, fresh = false): Promise<void> {
     const session = this.sessions.get(taskId);
     if (session === undefined || session.closed || session.applyInstructions === undefined) return;

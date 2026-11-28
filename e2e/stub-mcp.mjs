@@ -3,12 +3,10 @@ import { existsSync } from "node:fs";
 import { Server } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
-
 const server = new Server(
   { name: "stub-mcp", version: "1.0.0" },
   { capabilities: { tools: {}, experimental: { events: {} } } },
 );
-
 server.setRequestHandler("tools/list", async () => ({
   tools: [
     {
@@ -23,7 +21,6 @@ server.setRequestHandler("tools/list", async () => ({
     },
   ],
 }));
-
 server.setRequestHandler("tools/call", async (request) => {
   const name = request.params?.name;
   const args = request.params?.arguments ?? {};
@@ -32,7 +29,6 @@ server.setRequestHandler("tools/call", async (request) => {
   }
   return { content: [{ type: "text", text: `echo: ${String(args.text ?? "")}` }] };
 });
-
 server.setRequestHandler(
   "events/list",
   { params: z.object({ cursor: z.string().optional() }).passthrough() },
@@ -87,7 +83,6 @@ server.setRequestHandler(
     ],
   }),
 );
-
 server.setRequestHandler(
   "events/stream",
   {
@@ -128,7 +123,7 @@ server.setRequestHandler(
       typeof params.arguments?.prefix === "string" && params.arguments.prefix.length > 0
         ? params.arguments.prefix
         : fallback;
-    const hold = () => new Promise((resolve) => setTimeout(resolve, 120_000));
+    const hold = () => new Promise((resolve) => setTimeout(resolve, 120000));
     if (params.name === "stub-burst") {
       setTimeout(() => wave("stub-burst", prefix("burst"), 1, 3), 100);
       await hold();
@@ -141,7 +136,7 @@ server.setRequestHandler(
     }
     if (params.name === "stub-burst-late") {
       const release = typeof params.arguments?.release === "string" ? params.arguments.release : "";
-      const deadline = Date.now() + 30_000;
+      const deadline = Date.now() + 30000;
       while ((release === "" || !existsSync(release)) && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
@@ -172,7 +167,7 @@ server.setRequestHandler(
               kind: "stub-huge.event",
               id: `${eventPrefix}-${index}`,
               state: "created",
-              text: "x".repeat(7_000),
+              text: "x".repeat(7000),
             },
           });
         }
@@ -216,8 +211,6 @@ server.setRequestHandler(
       return {};
     }
     if (params.name === "stub-hub") {
-      // A multiplexed stream, as a hub sends it: named after the stream, with
-      // the event's own kind in data.kind.
       setTimeout(() => {
         void notify("notifications/events/event", {
           eventId: "510",
@@ -228,8 +221,7 @@ server.setRequestHandler(
         });
         void notify("notifications/events/heartbeat", { cursor: "hub:510" });
       }, 100);
-      // Stays open like a real hub stream, until the client unsubscribes.
-      await new Promise((resolve) => setTimeout(resolve, 120_000));
+      await new Promise((resolve) => setTimeout(resolve, 120000));
       return {};
     }
     setTimeout(() => {
@@ -248,5 +240,4 @@ server.setRequestHandler(
     return {};
   },
 );
-
 await server.connect(new StdioServerTransport());

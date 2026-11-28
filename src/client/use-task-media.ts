@@ -4,31 +4,22 @@ import type { Task, TaskLedger } from "../shared/types";
 import { uploadMedia } from "./media-client";
 import { useMediaPicker } from "./media-picker";
 import { updateTask } from "./task-client";
-
 interface PendingImage {
   key: string;
   preview: string;
   name: string;
 }
-
 export interface ViewerImage {
   id: string;
   alt: string;
 }
-
 let pendingKey = 0;
-
-/**
- * The task detail's image list: upload through the shared picker, patch the task,
- * and keep the visible list optimistic while the ledger catches up.
- */
 export function useTaskMedia(task: Task, onLedger?: (ledger: TaskLedger) => void) {
   const [pending, setPending] = useState<PendingImage[]>([]);
   const [removed, setRemoved] = useState<Set<string>>(() => new Set());
   const [viewer, setViewer] = useState<ViewerImage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
   const taskRef = useRef(task);
   taskRef.current = task;
   const pendingRef = useRef(pending);
@@ -38,7 +29,6 @@ export function useTaskMedia(task: Task, onLedger?: (ledger: TaskLedger) => void
   const live = useRef(true);
   const working = useRef(false);
   const mediaTaskId = useRef(task.id);
-
   useEffect(
     () => () => {
       live.current = false;
@@ -46,8 +36,6 @@ export function useTaskMedia(task: Task, onLedger?: (ledger: TaskLedger) => void
     },
     [],
   );
-
-  // A different task starts with no uploads, removals or open viewer from the last one.
   useEffect(() => {
     if (mediaTaskId.current === task.id) return;
     mediaTaskId.current = task.id;
@@ -60,10 +48,6 @@ export function useTaskMedia(task: Task, onLedger?: (ledger: TaskLedger) => void
     setBusy(false);
     working.current = false;
   }, [task.id]);
-
-  // Removing is immediate: once the ledger changes there is nothing left to hide.
-  // The new list also settles a failed removal, an empty clear, or the same
-  // content-addressed id being added back after the last image was removed.
   const saved = task.attachments;
   const lastSaved = useRef(saved);
   useEffect(() => {
@@ -71,9 +55,7 @@ export function useTaskMedia(task: Task, onLedger?: (ledger: TaskLedger) => void
     lastSaved.current = saved;
     setRemoved((current) => (current.size === 0 ? current : new Set()));
   }, [saved]);
-
   const attachments = (saved ?? []).filter((id) => !removed.has(id));
-
   const save = async (taskId: string, ids: string[]): Promise<boolean> => {
     const outcome = await updateTask(taskId, { attachments: ids });
     if (!live.current) return outcome.ok;
@@ -85,7 +67,6 @@ export function useTaskMedia(task: Task, onLedger?: (ledger: TaskLedger) => void
     onLedgerRef.current?.(outcome.ledger);
     return true;
   };
-
   const remove = async (id: string) => {
     if (working.current) return;
     const taskId = taskRef.current.id;
@@ -108,7 +89,6 @@ export function useTaskMedia(task: Task, onLedger?: (ledger: TaskLedger) => void
       if (live.current) setBusy(false);
     }
   };
-
   const add = async (files: File[]) => {
     if (working.current) return;
     const taskId = taskRef.current.id;
@@ -165,9 +145,7 @@ export function useTaskMedia(task: Task, onLedger?: (ledger: TaskLedger) => void
       if (live.current) setBusy(false);
     }
   };
-
   const picker = useMediaPicker((files) => void add(files), { testId: "task-media-input" });
-
   return {
     attachments,
     pending,
@@ -183,5 +161,4 @@ export function useTaskMedia(task: Task, onLedger?: (ledger: TaskLedger) => void
     dismissError: () => setError(null),
   };
 }
-
 export type TaskMedia = ReturnType<typeof useTaskMedia>;

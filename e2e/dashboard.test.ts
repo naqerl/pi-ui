@@ -36,11 +36,9 @@ import {
 } from "../src/shared/dashboard-sources.js";
 import { formatTime } from "../src/shared/time.js";
 import type { Task } from "../src/shared/types.js";
-
 const dirs: string[] = [];
 let http: Server;
 let base = "";
-
 before(async () => {
   http = createServer((req, res) => {
     if (req.url === "/servers") {
@@ -64,18 +62,15 @@ before(async () => {
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
 });
-
 after(async () => {
   await new Promise<void>((resolve) => http.close(() => resolve()));
   for (const dir of dirs) await rm(dir, { recursive: true, force: true });
 });
-
 async function tempDir(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "pi-dash-"));
   dirs.push(dir);
   return dir;
 }
-
 async function until(check: () => boolean, ms = 5000): Promise<void> {
   const end = Date.now() + ms;
   while (!check()) {
@@ -83,13 +78,9 @@ async function until(check: () => boolean, ms = 5000): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
-
 function widget(partial: Partial<Widget> & Pick<Widget, "kind" | "mapping">): Widget {
   return { id: "w", title: "W", source: { type: "static" }, ...partial } as Widget;
 }
-
-// ── mapping ──────────────────────────────────────────────────────────────
-
 test("path expressions pick fields, map arrays and index from either end", () => {
   const data = {
     servers: [
@@ -107,7 +98,6 @@ test("path expressions pick fields, map arrays and index from either end", () =>
   assert.equal(evalPath(data, "$"), data);
   assert.equal(evalPath(data, "missing.deep"), undefined);
 });
-
 test("widgets render each kind from mapped data", () => {
   const data = {
     total: 1234.5678,
@@ -179,7 +169,6 @@ test("widgets render each kind from mapped data", () => {
     text: "**hi**",
   });
 });
-
 test("mappings are checked against the kind", () => {
   assert.throws(() => validateMapping("stat", {}), /value/);
   assert.throws(() => validateMapping("table", { columns: "name" }), /columns/);
@@ -187,7 +176,6 @@ test("mappings are checked against the kind", () => {
   validateMapping("status", { state: "status" });
   validateMapping("sparkline", { series: "series", labels: "labels" });
 });
-
 test("sparkline mappings render legacy, named and gapped series with labels", () => {
   assert.deepEqual(
     renderWidget(widget({ kind: "sparkline", mapping: { series: "values" } }), {
@@ -229,7 +217,6 @@ test("sparkline mappings render legacy, named and gapped series with labels", ()
     },
   );
 });
-
 test("sparkline headlines can be mapped explicitly or suppressed", () => {
   const data = {
     values: [2, 5, 3],
@@ -274,7 +261,6 @@ test("sparkline headlines can be mapped explicitly or suppressed", () => {
     { kind: "sparkline", points: [1, 2] },
   );
 });
-
 test("parseChart accepts the general spec and keeps the legacy shape valid", () => {
   assert.deepEqual(
     parseChart({
@@ -326,7 +312,6 @@ test("parseChart accepts the general spec and keeps the legacy shape valid", () 
   });
   assert.deepEqual(parseChart({}), {});
 });
-
 test("parseChart rejects unknown keys, bad colours, counts and ranges", () => {
   assert.throws(() => parseChart({ glow: true }), /glow/);
   assert.throws(() => parseChart({ color: "url(javascript:1)" }), /chart.color/);
@@ -353,7 +338,6 @@ test("parseChart rejects unknown keys, bad colours, counts and ranges", () => {
   assert.throws(() => parseChart({ y: { ticks: 11 } }), /ticks/);
   assert.throws(() => parseChart({ y: { ticks: -1 } }), /ticks/);
 });
-
 test("chart labels longer than the longest series are trimmed with a note", async () => {
   const dashboard = new DashboardManager(await tempDir(), {
     runner: countingRunner(() => ({ ok: true, value: {}, bytes: 2, logs: [], ms: 0 })),
@@ -374,7 +358,10 @@ test("chart labels longer than the longest series are trimmed with a note", asyn
   const pushed = await dashboard.push("labels", { series: { a: [1, 2], b: [2, 3, 4] } });
   const view = pushed.view as {
     kind: string;
-    series: { key: string; points: (number | null)[] }[];
+    series: {
+      key: string;
+      points: (number | null)[];
+    }[];
   };
   assert.equal(view.kind, "sparkline");
   assert.deepEqual(
@@ -385,7 +372,6 @@ test("chart labels longer than the longest series are trimmed with a note", asyn
   dashboard.dispose();
   await dashboard.flush();
 });
-
 test("the committed default dashboard is the operator board", () => {
   const config = defaultDashboardConfig();
   assert.deepEqual(
@@ -416,7 +402,6 @@ test("the committed default dashboard is the operator board", () => {
   );
   assert.deepEqual(config.tombstones, []);
 });
-
 test("task durations render p50, p90 and average rows from closed tasks", async () => {
   const base = {
     status: "done" as const,
@@ -481,7 +466,11 @@ test("task durations render p50, p90 and average rows from closed tasks", async 
     p50: number;
     p90: number;
     avg: number;
-    rows: { key: string; label: string; value: string }[];
+    rows: {
+      key: string;
+      label: string;
+      value: string;
+    }[];
   };
   assert.equal(data.total, 3);
   assert.deepEqual({ p50: data.p50, p90: data.p90, avg: data.avg }, { p50: 60, p90: 180, avg: 90 });
@@ -498,7 +487,10 @@ test("task durations render p50, p90 and average rows from closed tasks", async 
   assert.ok(widget);
   const view = renderWidget(widget, data) as {
     kind: string;
-    items: { label: string; value: string }[];
+    items: {
+      label: string;
+      value: string;
+    }[];
     empty?: string;
   };
   assert.equal(view.kind, "list");
@@ -515,11 +507,13 @@ test("task durations render p50, p90 and average rows from closed tasks", async 
     ...inputs,
     taskDurations: taskDurationStats([]),
   });
-  const emptyView = renderWidget(widget, emptyData) as { items: unknown[]; empty?: string };
+  const emptyView = renderWidget(widget, emptyData) as {
+    items: unknown[];
+    empty?: string;
+  };
   assert.deepEqual(emptyView.items, []);
   assert.equal(emptyView.empty, "no closed tasks yet");
 });
-
 test("every registered source is described, has a sample and the default names it", () => {
   const sources = listSources();
   assert.ok(sources.length > 0);
@@ -548,7 +542,6 @@ test("every registered source is described, has a sample and the default names i
     }
   }
 });
-
 test("MCP builtins list recent events newest first and subscriptions per server", async () => {
   const events = Array.from({ length: MCP_EVENT_LIMIT + 5 }, (_, index) => ({
     id: `e${index}`,
@@ -585,7 +578,11 @@ test("MCP builtins list recent events newest first and subscriptions per server"
   })) as {
     total: number;
     live: string[];
-    events: { id: string; label: string; value: string }[];
+    events: {
+      id: string;
+      label: string;
+      value: string;
+    }[];
   };
   assert.equal(feed.total, 25);
   assert.deepEqual(feed.live, ["stub"]);
@@ -595,7 +592,10 @@ test("MCP builtins list recent events newest first and subscriptions per server"
   assert.equal(feed.events[0]?.label, "stub · ticks");
   assert.match(feed.events[0]?.value ?? "", /\d\d:\d\d · tick 24$/);
   const status = (await readSource("mcp", inputs)) as {
-    servers: { name: string; detail: string }[];
+    servers: {
+      name: string;
+      detail: string;
+    }[];
   };
   assert.deepEqual(
     status.servers.map((server) => server.detail),
@@ -603,11 +603,13 @@ test("MCP builtins list recent events newest first and subscriptions per server"
   );
   const widget = DEFAULT_DASHBOARD.widgets.find((item) => item.id === "mcp-events");
   assert.ok(widget);
-  const view = renderWidget(widget, feed) as { kind: string; items: unknown[] };
+  const view = renderWidget(widget, feed) as {
+    kind: string;
+    items: unknown[];
+  };
   assert.equal(view.kind, "list");
   assert.equal(view.items.length, MCP_EVENT_WIDGET_LIMIT);
 });
-
 test("title-less argument subscriptions expose their stable id in both MCP widgets", async () => {
   const stableId = "stub/ticks#a1b2c3d4";
   const subscription = {
@@ -636,22 +638,27 @@ test("title-less argument subscriptions expose their stable id in both MCP widge
     session: { conversationId: "c", model: null, run: "idle" },
   } as unknown as BuiltinInputs;
   const status = (await readSource("mcp", inputs)) as {
-    servers: { subscriptions: string[]; detail: string }[];
+    servers: {
+      subscriptions: string[];
+      detail: string;
+    }[];
   };
   assert.deepEqual(status.servers[0]?.subscriptions, [stableId]);
   assert.equal(status.servers[0]?.detail, `no tools · subscribed: ${stableId}`);
   const feed = (await readSource("mcp_events", inputs)) as {
-    subscriptions: { stableId: string; label: string; title: string | null }[];
+    subscriptions: {
+      stableId: string;
+      label: string;
+      title: string | null;
+    }[];
   };
   assert.equal(feed.subscriptions[0]?.stableId, stableId);
   assert.equal(feed.subscriptions[0]?.title, null);
   assert.equal(feed.subscriptions[0]?.label, stableId);
-
   const markup = renderToStaticMarkup(
     createElement(EventsView, { events: inputs.mcpEvents, ready: true }),
   );
   assert.match(markup, /stub\/ticks#a1b2c3d4/);
-
   const titled = {
     ...inputs,
     mcpEvents: {
@@ -660,7 +667,9 @@ test("title-less argument subscriptions expose their stable id in both MCP widge
     },
   } as unknown as BuiltinInputs;
   const titledFeed = (await readSource("mcp_events", titled)) as {
-    subscriptions: { label: string }[];
+    subscriptions: {
+      label: string;
+    }[];
   };
   assert.equal(titledFeed.subscriptions[0]?.label, "Nightly jobs");
   const titledMarkup = renderToStaticMarkup(
@@ -669,7 +678,6 @@ test("title-less argument subscriptions expose their stable id in both MCP widge
   assert.match(titledMarkup, /Nightly jobs/);
   assert.doesNotMatch(titledMarkup, /stub\/ticks#a1b2c3d4/);
 });
-
 test("the MCP events widget shows the last 3 events and keeps the full total", async () => {
   const events = Array.from({ length: 5 }, (_, index) => ({
     id: `e${index}`,
@@ -726,11 +734,13 @@ test("the MCP events widget shows the last 3 events and keeps the full total", a
   ]);
   const widget = DEFAULT_DASHBOARD.widgets.find((item) => item.id === "mcp-events");
   assert.ok(widget);
-  const view = renderWidget(widget, feed) as { kind: string; items: unknown[] };
+  const view = renderWidget(widget, feed) as {
+    kind: string;
+    items: unknown[];
+  };
   assert.equal(view.kind, "list");
   assert.equal(view.items.length, MCP_EVENT_WIDGET_LIMIT);
 });
-
 test("an older dashboard.json is not overwritten and records defaultVersion", async () => {
   const dir = await tempDir();
   const old = defaultDashboardConfig();
@@ -760,9 +770,6 @@ test("an older dashboard.json is not overwritten and records defaultVersion", as
   first.dispose();
   await first.flush();
 });
-
-// ── masking ──────────────────────────────────────────────────────────────
-
 test("token-looking strings are masked, ordinary ids are not", () => {
   const masked = maskSecrets(
     "auth Bearer abcdef0123456789xyz key ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 env s3cr3t-value-here",
@@ -777,13 +784,9 @@ test("token-looking strings are masked, ordinary ids are not", () => {
   assert.equal(maskSecrets(`commit ${sha}`), `commit ${sha}`);
   assert.equal(maskSecrets("web-1 running cx22"), "web-1 running cx22");
 });
-
-// ── poll isolation ───────────────────────────────────────────────────────
-
 function run(script: string, extra: Partial<PollRun> = {}): Promise<PollOutcome> {
   return runPollScript({ script, prev: null, env: {}, timeoutMs: 3000, maxBytes: 4096, ...extra });
 }
-
 test("a poll script gets fetch, env, prev and log and returns JSON", async () => {
   const outcome = await run(
     `const r = await fetch(${JSON.stringify(`${base}/servers`)}, { headers: { authorization: "Bearer " + env.TOKEN } });
@@ -796,7 +799,6 @@ test("a poll script gets fetch, env, prev and log and returns JSON", async () =>
   assert.deepEqual(outcome.ok && outcome.value, { names: ["web-1", "db-1"], runs: 5 });
   assert.deepEqual(outcome.logs, ["status 200"]);
 });
-
 test("a busy loop times out without blocking the server", async () => {
   let ticks = 0;
   const timer = setInterval(() => {
@@ -810,7 +812,6 @@ test("a busy loop times out without blocking the server", async () => {
   assert.ok(Date.now() - started < 3000);
   assert.ok(ticks >= 10, `event loop ticked ${ticks} times`);
 });
-
 test("throwing, crashing and oversized scripts fail cleanly", async () => {
   const thrown = await run('throw new Error("nope")');
   assert.match(thrown.ok ? "" : thrown.error, /nope/);
@@ -820,18 +821,13 @@ test("throwing, crashing and oversized scripts fail cleanly", async () => {
   assert.match(big.ok ? "" : big.error, /cap/);
   const undefinedResult = await run("return undefined");
   assert.equal(undefinedResult.ok, true);
-  // The server is still fine afterwards.
   const after = await run("return 1 + 1");
   assert.deepEqual(after.ok && after.value, 2);
 });
-
-// ── manager ──────────────────────────────────────────────────────────────
-
 interface FakeHost extends DashboardHost {
   notices: string[];
   frames: DashboardState[];
 }
-
 function fakeHost(): FakeHost {
   const host: FakeHost = {
     notices: [],
@@ -856,7 +852,6 @@ function fakeHost(): FakeHost {
   };
   return host;
 }
-
 function countingRunner(result: () => PollOutcome) {
   const runner = Object.assign(
     async (_run: PollRun): Promise<PollOutcome> => {
@@ -867,7 +862,6 @@ function countingRunner(result: () => PollOutcome) {
   );
   return runner;
 }
-
 test("polls run only while a client shows the dashboard", async () => {
   const runner = countingRunner(() => ({ ok: true, value: { n: 1 }, bytes: 7, logs: [], ms: 1 }));
   const dashboard = new DashboardManager(await tempDir(), {
@@ -888,7 +882,6 @@ test("polls run only while a client shows the dashboard", async () => {
   assert.deepEqual(result.view, { kind: "stat", value: "1" });
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.equal(runner.calls, 1, "no polling while nobody looks");
-
   dashboard.setViewer("tab-1", true);
   const heartbeat = setInterval(() => dashboard.setViewer("tab-1", true), 100);
   await until(() => runner.calls >= 4);
@@ -897,8 +890,6 @@ test("polls run only while a client shows the dashboard", async () => {
   const stopped = runner.calls;
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.ok(runner.calls <= stopped + 1, "polling stops when hidden");
-
-  // A viewer that stops reporting expires.
   dashboard.setViewer("tab-2", true);
   assert.equal(dashboard.polling(), true);
   await until(() => !dashboard.polling(), 2000);
@@ -908,7 +899,6 @@ test("polls run only while a client shows the dashboard", async () => {
   dashboard.dispose();
   await dashboard.flush();
 });
-
 test("failures keep the last value, back off and notify the agent once", async () => {
   let fail = false;
   const runner = countingRunner(() =>
@@ -919,7 +909,7 @@ test("failures keep the last value, back off and notify the agent once", async (
   const host = fakeHost();
   const dashboard = new DashboardManager(await tempDir(), {
     minIntervalMs: 20,
-    viewerTtlMs: 60_000,
+    viewerTtlMs: 60000,
     runner,
   });
   await dashboard.load();
@@ -941,18 +931,15 @@ test("failures keep the last value, back off and notify the agent once", async (
   assert.doesNotMatch(value?.error ?? "", /abcdef0123456789xyz/, "errors are masked");
   assert.equal(host.notices.length, 1);
   assert.match(host.notices[0] ?? "", /Widget "n" \(N\) failed 5 polls in a row/);
-  // After the 5th failure the wait doubles each time, so polls slow down.
   const calls = runner.calls;
   await new Promise((resolve) => setTimeout(resolve, 150));
   assert.ok(runner.calls - calls <= 2, `backed off: ${runner.calls - calls} more polls`);
-  // Recovery clears the error and re-arms the notice.
   fail = false;
   await until(() => dashboard.state().values.n?.error === undefined, 8000);
   assert.equal(dashboard.state().values.n?.failures, 0);
   dashboard.dispose();
   await dashboard.flush();
 });
-
 test("upsert, push, layout and remove validate and persist", async () => {
   const dir = await tempDir();
   const dashboard = new DashboardManager(dir, {
@@ -1013,7 +1000,6 @@ test("upsert, push, layout and remove validate and persist", async () => {
   await dashboard.remove("tokens");
   await assert.rejects(dashboard.remove("tokens"), /tokens/);
   await dashboard.flush();
-
   const again = new DashboardManager(dir);
   await again.load();
   assert.deepEqual(
@@ -1041,7 +1027,6 @@ test("upsert, push, layout and remove validate and persist", async () => {
   assert.ok(saved.tombstones.includes("tokens"));
   assert.ok(!again.widgets().some((item) => item.id === "tokens"));
 });
-
 test("replace keeps a builtin id with a poll source across a reload", async () => {
   const dir = await tempDir();
   const runner = countingRunner(() => ({
@@ -1065,7 +1050,6 @@ test("replace keeps a builtin id with a poll source across a reload", async () =
   assert.deepEqual(result.view, { kind: "stat", value: "poll value" });
   assert.equal(dashboard.widgets().find((item) => item.id === "context")?.source.type, "poll");
   await dashboard.flush();
-
   const again = new DashboardManager(dir, { runner });
   await again.load();
   const widget = again.widgets().find((item) => item.id === "context");
@@ -1078,7 +1062,6 @@ test("replace keeps a builtin id with a poll source across a reload", async () =
   again.dispose();
   dashboard.dispose();
 });
-
 test("deleting a default widget tombstones it and re-adding the id clears it", async () => {
   const dir = await tempDir();
   const dashboard = new DashboardManager(dir);
@@ -1087,7 +1070,6 @@ test("deleting a default widget tombstones it and re-adding the id clears it", a
   await dashboard.flush();
   let saved = JSON.parse(await readFile(join(dir, "dashboard.json"), "utf8"));
   assert.ok(saved.tombstones.includes("mcp"));
-
   const again = new DashboardManager(dir);
   await again.load();
   assert.ok(!again.widgets().some((item) => item.id === "mcp"));
@@ -1102,7 +1084,6 @@ test("deleting a default widget tombstones it and re-adding the id clears it", a
   await again.flush();
   saved = JSON.parse(await readFile(join(dir, "dashboard.json"), "utf8"));
   assert.ok(!saved.tombstones.includes("mcp"));
-
   const third = new DashboardManager(dir);
   await third.load();
   const widget = third.widgets().find((item) => item.id === "mcp");
@@ -1112,7 +1093,6 @@ test("deleting a default widget tombstones it and re-adding the id clears it", a
   again.dispose();
   dashboard.dispose();
 });
-
 test("a fresh DATA_DIR seeds DEFAULT_DASHBOARD and reset restores it", async () => {
   const dir = await tempDir();
   const dashboard = new DashboardManager(dir);
@@ -1149,7 +1129,6 @@ test("a fresh DATA_DIR seeds DEFAULT_DASHBOARD and reset restores it", async () 
   );
   dashboard.dispose();
 });
-
 test("poll scripts never leave the server and intervals are clamped", async () => {
   const notes: string[] = [];
   const parsed = parseWidget(
@@ -1206,7 +1185,6 @@ test("poll scripts never leave the server and intervals are clamped", async () =
   dashboard.dispose();
   await dashboard.flush();
 });
-
 test("the tools return the first render so the agent can iterate", async () => {
   const dashboard = new DashboardManager(await tempDir(), {
     env: { HCLOUD_TOKEN: "test-hcloud-token-123" },
@@ -1224,7 +1202,6 @@ test("the tools return the first render so the agent can iterate", async () => {
     "dashboard_upsert",
   ]);
   const call = async (name: string, args: unknown) => {
-    // biome-ignore lint/suspicious/noExplicitAny: test harness for tool execute
     const result = await (tools[name] as any).execute(args, {});
     return { text: result.output[0].text as string, isError: result.isError === true };
   };
@@ -1266,7 +1243,6 @@ test("the tools return the first render so the agent can iterate", async () => {
   dashboard.dispose();
   await dashboard.flush();
 });
-
 test("MCP details show tool counts and never the connected label", async () => {
   const inputs = {
     usage: null,

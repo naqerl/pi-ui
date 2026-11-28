@@ -5,20 +5,16 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { register } from "tsx/esm/api";
-
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const unregister = register({ tsconfig: resolve(root, "tsconfig.json") });
-
 const WEB_TOOL_NAMES = ["web_search", "fetch_content", "get_search_content", "source_check"];
 const BILI_HEADER = "x-bili-plugin-conversation";
-
 function usage() {
   console.error(
     "usage: node scripts/bridge-check.mjs [--bili] [--web] [--all] [--conversation-id <id>]",
   );
   console.error("  --all is the default; --bili and --web select one bridge");
 }
-
 function parseArgs(args) {
   const selected = new Set();
   let conversationId;
@@ -42,7 +38,6 @@ function parseArgs(args) {
       return undefined;
     }
   }
-
   const all = selected.size === 0 || selected.has("all");
   return {
     conversationId,
@@ -50,7 +45,6 @@ function parseArgs(args) {
     web: all || selected.has("web"),
   };
 }
-
 function readConversationId(path) {
   try {
     const value = JSON.parse(readFileSync(path, "utf8"));
@@ -60,24 +54,18 @@ function readConversationId(path) {
     if (typeof value.conversationId === "number" && Number.isSafeInteger(value.conversationId)) {
       return String(value.conversationId);
     }
-  } catch {
-    // No durable conversation yet.
-  }
+  } catch {}
   return undefined;
 }
-
 function writeConversationId(path, conversationId) {
   const temporary = `${path}.tmp-${process.pid}`;
   writeFileSync(temporary, `${JSON.stringify({ conversationId })}\n`, "utf8");
   renameSync(temporary, path);
 }
-
 async function checkModels() {
   const { createModelCatalog } = await import(
     new URL("../src/server/models.ts", import.meta.url).href
   );
-  // The catalog logs the selected model to stdout when it boots. Keep stdout for the
-  // report only, and send that operational line to stderr instead.
   const originalLog = console.log;
   console.log = (...args) => console.error(...args);
   try {
@@ -109,13 +97,11 @@ async function checkModels() {
     console.log = originalLog;
   }
 }
-
 async function checkDurable(cwd, dataDir, models) {
   if (models === undefined) return { ok: false };
   const { Harness, createRegistry } = await import("@earendil-works/pi-durable");
   const { openNodeSqliteStorage } = await import("@earendil-works/pi-durable/storage/sqlite/node");
   const { BACKGROUND_CONTEXT } = await import("@earendil-works/chord/context");
-
   const currentPath = join(dataDir, "current.json");
   let storage;
   let harness;
@@ -126,7 +112,6 @@ async function checkDurable(cwd, dataDir, models) {
       { models, registry: createRegistry() },
       BACKGROUND_CONTEXT,
     );
-
     const savedId = readConversationId(currentPath);
     let conversation;
     let resumed = false;
@@ -144,7 +129,6 @@ async function checkDurable(cwd, dataDir, models) {
       );
       writeConversationId(currentPath, String(conversation.id));
     }
-
     const view = await conversation.context(BACKGROUND_CONTEXT);
     return {
       ok: true,
@@ -163,7 +147,6 @@ async function checkDurable(cwd, dataDir, models) {
     }
   }
 }
-
 async function startModelStub() {
   const server = createServer((_request, response) => {
     response.writeHead(200, { "content-type": "application/json" });
@@ -194,7 +177,6 @@ async function startModelStub() {
     close: () => new Promise((resolveClose) => server.close(() => resolveClose())),
   };
 }
-
 async function checkBili(dataDir, conversationId) {
   const currentPath = join(dataDir, "current.json");
   const biliCurrentPath =
@@ -202,7 +184,6 @@ async function checkBili(dataDir, conversationId) {
   if (conversationId !== undefined) writeConversationId(biliCurrentPath, conversationId);
   const id = conversationId ?? readConversationId(currentPath);
   if (id === undefined) return { ok: false, origin: "unavailable", id: "missing", rewritten: 0 };
-
   const { installBillionContextInline } = await import(
     new URL("../src/server/billion-context.ts", import.meta.url).href
   );
@@ -219,7 +200,7 @@ async function checkBili(dataDir, conversationId) {
           max_tokens: 1,
           messages: [{ role: "user", content: "ping" }],
         }),
-        signal: AbortSignal.timeout(5_000),
+        signal: AbortSignal.timeout(5000),
       });
       await response.text();
     } catch (error) {
@@ -228,7 +209,6 @@ async function checkBili(dataDir, conversationId) {
   } finally {
     await stub.close();
   }
-
   const rewritten = bili.observed.filter((entry) => entry.url.startsWith(`${bili.origin}/bili/`));
   const observed = rewritten.at(-1);
   const originOk = observed?.url.startsWith(`${bili.origin}/`) === true;
@@ -236,7 +216,6 @@ async function checkBili(dataDir, conversationId) {
   const manifest = await bili.manifest();
   const status = await bili.status(id);
   const statusOk = registered && status !== undefined;
-
   return {
     ok: originOk && headerOk && manifest !== undefined && statusOk,
     origin: bili.origin,
@@ -245,7 +224,6 @@ async function checkBili(dataDir, conversationId) {
     status: statusOk ? "ok" : "unavailable",
   };
 }
-
 async function checkWeb() {
   const { startMcpRuntime } = await import(
     new URL("../src/server/mcp-runtime.ts", import.meta.url).href
@@ -266,16 +244,13 @@ async function checkWeb() {
     await mcp.close();
   }
 }
-
 function errorMessage(error) {
   return error instanceof Error ? error.message : String(error);
 }
-
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options === undefined) return 1;
   if (options.help === true) return 0;
-
   const cwd = resolve(process.env.PI_CWD?.trim() || process.cwd());
   const configuredDataDir = process.env.DATA_DIR?.trim();
   const temporaryDataDir = configuredDataDir === undefined || configuredDataDir.length === 0;
@@ -290,18 +265,15 @@ async function main() {
   process.env.XDG_CONFIG_HOME = join(dataDir, "bili", "config");
   process.env.XDG_DATA_HOME = join(dataDir, "bili", "data");
   process.env.XDG_STATE_HOME = join(dataDir, "bili", "state");
-
   const report = [];
   let requiredMissing = false;
   let credentialsMissing = false;
-
   try {
     let models;
     if (options.bili) {
       models = await checkModels();
       if (!models.ok || models.credentials === "missing") credentialsMissing = true;
       if (!models.ok) requiredMissing = true;
-
       const durable = await checkDurable(cwd, dataDir, models.runtime);
       if (!durable.ok) requiredMissing = true;
       report.push(
@@ -312,7 +284,6 @@ async function main() {
       report.push(
         `models    provider=${models.provider} model=${models.model} credentials=${models.credentials}`,
       );
-
       const bili = durable.ok
         ? await checkBili(dataDir, options.conversationId)
         : { ok: false, origin: "unavailable", id: "missing", rewritten: 0, status: "unavailable" };
@@ -321,7 +292,6 @@ async function main() {
         `bili      origin=${bili.origin} header=${BILI_HEADER}=${bili.id} rewritten=${bili.rewritten} status=${bili.status}`,
       );
     }
-
     if (options.web) {
       const web = await checkWeb();
       if (!web.ok) requiredMissing = true;
@@ -330,13 +300,11 @@ async function main() {
   } finally {
     if (temporaryDataDir) rmSync(dataDir, { recursive: true, force: true });
   }
-
   process.stdout.write(`${report.join("\n")}\n`);
   if (requiredMissing) return 1;
   if (credentialsMissing) return 2;
   return 0;
 }
-
 try {
   process.exitCode = await main();
 } finally {

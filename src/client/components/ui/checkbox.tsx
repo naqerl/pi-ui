@@ -1,15 +1,12 @@
 import type * as React from "react";
 import { cn } from "../../lib/utils";
-
-/**
- * A shadcn-style checkbox drawn as a toggle button, so it can sit inside a clickable row and
- * keep a plain "Done X" / "Reopen X" name.
- */
 function Checkbox({
   checked,
   className,
   ...props
-}: Omit<React.ComponentProps<"button">, "type"> & { checked: boolean }) {
+}: Omit<React.ComponentProps<"button">, "type"> & {
+  checked: boolean;
+}) {
   return (
     <button
       type="button"
@@ -25,7 +22,6 @@ function Checkbox({
     </button>
   );
 }
-
 function CheckIcon() {
   return (
     <svg
@@ -42,5 +38,4 @@ function CheckIcon() {
     </svg>
   );
 }
-
 export { Checkbox };

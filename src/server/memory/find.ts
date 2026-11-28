@@ -1,14 +1,11 @@
 import { isCli, MemoryStore, rootFromArgs, type TopicRecord, type UsageState } from "./store.js";
-
 const STOP_WORDS = new Set(
   "the a an and or of to in on for with that this it is are was were be been by as at from not no do does did but if then than so we you i my your our their its there these those".split(
     " ",
   ),
 );
-
 export const EXACT_TERM_WEIGHT = 2.2;
 export const PREFIX_TERM_WEIGHT = 0.6;
-
 export function tokenize(text: string): string[] {
   return text
     .toLowerCase()
@@ -17,30 +14,24 @@ export function tokenize(text: string): string[] {
     .map((word) => word.replace(/^[-./:]+|[-./:]+$/g, ""))
     .filter((word) => word.length > 1 && !STOP_WORDS.has(word));
 }
-
 interface SearchDocument {
   readonly topic: TopicRecord;
   readonly tokens: ReadonlyMap<string, number>;
 }
-
 export interface FindResult {
   readonly rel: string;
   readonly title: string;
   readonly updated: string;
   readonly score: number;
   readonly snippet: string;
-  /** Matching term occurrences in the title and body. */
   readonly hits: number;
-  /** The first body line that matched, for the chat chip's provenance list. */
   readonly line: string;
 }
-
 export interface FindOptions {
   readonly limit?: number;
   readonly record?: boolean;
   readonly now?: Date;
 }
-
 function termFrequency(text: string): Map<string, number> {
   const frequencies = new Map<string, number>();
   for (const word of tokenize(text)) {
@@ -48,11 +39,9 @@ function termFrequency(text: string): Map<string, number> {
   }
   return frequencies;
 }
-
 function matchesTerm(word: string, terms: readonly string[]): boolean {
   return terms.some((term) => word.startsWith(term) || term.startsWith(word));
 }
-
 function countHits(text: string, queryTerms: readonly string[]): number {
   let hits = 0;
   for (const word of tokenize(text)) {
@@ -60,7 +49,6 @@ function countHits(text: string, queryTerms: readonly string[]): number {
   }
   return hits;
 }
-
 function firstMatchingLine(
   lines: readonly string[],
   queryTerms: readonly string[],
@@ -70,7 +58,6 @@ function firstMatchingLine(
   }
   return undefined;
 }
-
 function makeSnippet(lines: readonly string[], queryTerms: readonly string[]): string {
   let bestLine = 0;
   let bestScore = -1;
@@ -94,7 +81,6 @@ function makeSnippet(lines: readonly string[], queryTerms: readonly string[]): s
     .join("\n    ")
     .slice(0, 300);
 }
-
 export async function findMemory(
   store: MemoryStore,
   query: string,
@@ -120,11 +106,8 @@ export async function findMemory(
   let usage: UsageState = { version: 1, hits: {} };
   try {
     usage = await store.readUsage();
-  } catch {
-    // a broken usage file must not stop search
-  }
+  } catch {}
   const now = options.now?.getTime() ?? Date.now();
-
   const ranked = documents
     .map((document) => {
       let score = 0;
@@ -133,8 +116,6 @@ export async function findMemory(
         if (exact > 0) {
           score += (1 + Math.log(exact)) * idf(term) * EXACT_TERM_WEIGHT;
         } else {
-          // Prefix matching both ways: `verif` finds `verifier`, and a long query
-          // word still finds its shorter index term.
           for (const [word, count] of document.tokens) {
             if (word.startsWith(term) || term.startsWith(word)) {
               score += (1 + Math.log(count)) * idf(word) * PREFIX_TERM_WEIGHT;
@@ -146,7 +127,7 @@ export async function findMemory(
       }
       if (score <= 0) return undefined;
       const ageDays = document.topic.updated
-        ? Math.max(0, (now - Date.parse(document.topic.updated)) / 86_400_000)
+        ? Math.max(0, (now - Date.parse(document.topic.updated)) / 86400000)
         : 90;
       score *= 1 + 0.25 * Math.exp(-ageDays / 45);
       const hits = usage.hits[document.topic.rel]?.count ?? 0;
@@ -165,14 +146,12 @@ export async function findMemory(
     })
     .filter((result): result is FindResult => result !== undefined)
     .sort((left, right) => right.score - left.score || left.rel.localeCompare(right.rel));
-
   const limited = ranked.slice(0, options.limit ?? 6);
   if (options.record !== false && limited.length > 0) {
     await store.recordUsage(limited.map((hit) => ({ rel: hit.rel, query })));
   }
   return limited;
 }
-
 if (isCli(import.meta.url)) {
   const args = process.argv.slice(2);
   const json = args.includes("--json");

@@ -26,32 +26,27 @@ import {
 import { buildTranscript, IDLE_NUDGE_ENTRY_KIND } from "../src/server/session.js";
 import { parseNotice } from "../src/shared/notices.js";
 import { isQueuedNotice } from "../src/shared/queue.js";
-
 const nothing = { active: false, queued: 0, openTaskIds: [] as string[] };
 const task = (id: string, status: IdleTaskStatus = "open", blockedBy: string[] = []) => ({
   id,
   status,
   blockedBy,
 });
-
 async function temporaryDataDir(): Promise<string> {
   return mkdtemp(join(tmpdir(), "pi-idle-nudge-"));
 }
-
 test("the idle window defaults to twenty minutes and zero disables it", () => {
-  assert.equal(DEFAULT_IDLE_NUDGE_MS, 1_200_000);
+  assert.equal(DEFAULT_IDLE_NUDGE_MS, 1200000);
   assert.equal(idleNudgeMs({}), DEFAULT_IDLE_NUDGE_MS);
   assert.equal(idleNudgeMs({ PI_IDLE_NUDGE_MS: "" }), DEFAULT_IDLE_NUDGE_MS);
-  assert.equal(idleNudgeMs({ PI_IDLE_NUDGE_MS: "2500" }), 2_500);
+  assert.equal(idleNudgeMs({ PI_IDLE_NUDGE_MS: "2500" }), 2500);
   assert.equal(idleNudgeMs({ PI_IDLE_NUDGE_MS: "0" }), 0);
   assert.equal(idleNudgeMs({ PI_IDLE_NUDGE_MS: "soon" }), DEFAULT_IDLE_NUDGE_MS);
   assert.equal(idleNudgeMs({ PI_IDLE_NUDGE_MS: "-1" }), DEFAULT_IDLE_NUDGE_MS);
-
   const disabled = new IdleNudge(0, 0, "");
   assert.equal(disabled.enabled, false);
-  assert.equal(disabled.maybeNudge({ ...nothing, openTaskIds: ["a"] }, 10_000_000), null);
+  assert.equal(disabled.maybeNudge({ ...nothing, openTaskIds: ["a"] }, 10000000), null);
 });
-
 test("the prompt names the count and ids, and only unblocked open tasks count", () => {
   const tasks = [
     task("a1"),
@@ -73,10 +68,9 @@ test("the prompt names the count and ids, and only unblocked open tasks count", 
     summary: "idle · 2 task(s) open: a1, b2",
   });
 });
-
 test("the nudge names stale working tasks and repeats only when the set changes", () => {
   const now = Date.parse("2026-10-31T12:00:00.000Z");
-  const hour = 60 * 60_000;
+  const hour = 60 * 60000;
   const stale = {
     id: "a1",
     title: "Ship the stale badge",
@@ -89,7 +83,7 @@ test("the nudge names stale working tasks and repeats only when the set changes"
     title: "Fresh work",
     status: "open" as const,
     blockedBy: [],
-    lastWorkedAt: new Date(now - 60_000).toISOString(),
+    lastWorkedAt: new Date(now - 60000).toISOString(),
   };
   assert.deepEqual(
     staleWorkedTasks([stale, fresh], now).map((task) => task.id),
@@ -99,8 +93,7 @@ test("the nudge names stale working tasks and repeats only when the set changes"
     staleWorkedTasks([{ ...stale, lastWorkedAt: new Date(now - hour).toISOString() }], now),
     [],
   );
-
-  const nudge = new IdleNudge(1_000, 0, "");
+  const nudge = new IdleNudge(1000, 0, "");
   const text = nudge.maybeNudge(
     { ...nothing, tasks: [stale, fresh], openTaskIds: ["a1", "b2"] },
     now,
@@ -111,26 +104,24 @@ test("the nudge names stale working tasks and repeats only when the set changes"
   );
   assert.match(text ?? "", /confirm it is still being worked on with task_working/);
   assert.equal(parseNotice(text ?? "")?.kind, "idle");
-
   nudge.noteActivity(now + 1);
   assert.equal(
-    nudge.maybeNudge({ ...nothing, tasks: [stale, fresh], openTaskIds: ["a1", "b2"] }, now + 2_000),
+    nudge.maybeNudge({ ...nothing, tasks: [stale, fresh], openTaskIds: ["a1", "b2"] }, now + 2000),
     null,
     "the same set is silenced by the existing hash",
   );
   const changed = nudge.maybeNudge(
     { ...nothing, tasks: [stale, fresh], openTaskIds: ["a1", "b2", "c3"] },
-    now + 3_000,
+    now + 3000,
   );
   assert.match(changed ?? "", /over an hour: a1 — Ship the stale badge\./);
   assert.doesNotMatch(changed ?? "", /b2 —/);
 });
-
 test("a persisted working task is stale only when nothing newer touched it", () => {
   const now = Date.parse("2026-10-31T12:00:00.000Z");
-  const hour = 60 * 60_000;
+  const hour = 60 * 60000;
   const old = new Date(now - 2 * hour).toISOString();
-  const recent = new Date(now - 60_000).toISOString();
+  const recent = new Date(now - 60000).toISOString();
   const touchedRecently = {
     id: "w1",
     title: "Recently tagged",
@@ -155,10 +146,9 @@ test("a persisted working task is stale only when nothing newer touched it", () 
     ["w3"],
   );
 });
-
 test("a released task is not stale-working", () => {
   const now = Date.parse("2026-10-31T12:00:00.000Z");
-  const old = new Date(now - 2 * 60 * 60_000).toISOString();
+  const old = new Date(now - 2 * 60 * 60000).toISOString();
   const released = {
     id: "r1",
     title: "Parked behind capacity",
@@ -166,10 +156,8 @@ test("a released task is not stale-working", () => {
     blockedBy: [],
     releasedAt: old,
     releaseReason: "Waiting for the next build slot",
-    // The release's own attributed call used to land just after the release and revive this.
     lastWorkedAt: new Date(Date.parse(old) + 2).toISOString(),
   };
-
   assert.deepEqual(
     staleWorkedTasks([released], now),
     [],
@@ -177,12 +165,11 @@ test("a released task is not stale-working", () => {
   );
   assert.deepEqual(workingTaskIds([released]), []);
 });
-
 test("an hour-stale working task is actualized and a freshly worked one is not", () => {
   const now = Date.parse("2026-10-31T12:00:00.000Z");
-  const hour = 60 * 60_000;
+  const hour = 60 * 60000;
   const old = new Date(now - 2 * hour).toISOString();
-  const recent = new Date(now - 60_000).toISOString();
+  const recent = new Date(now - 60000).toISOString();
   const stale = {
     id: "w1",
     title: "Long-running badge",
@@ -199,8 +186,7 @@ test("an hour-stale working task is actualized and a freshly worked one is not",
     workingSince: old,
     lastWorkedAt: recent,
   };
-
-  const nudge = new IdleNudge(1_000, 0, "");
+  const nudge = new IdleNudge(1000, 0, "");
   const text = nudge.maybeNudge({ ...nothing, tasks: [stale, fresh] }, now);
   assert.ok(text);
   const actualize = text.split("\n\n").find((part) => part.startsWith("Actualize these tasks"));
@@ -212,7 +198,6 @@ test("an hour-stale working task is actualized and a freshly worked one is not",
   assert.match(actualize, /one-line note/);
   assert.equal(parseNotice(text)?.kind, "idle");
 });
-
 test("a stale working task nudges even when there is no new work", () => {
   const now = Date.parse("2026-10-31T12:00:00.000Z");
   const stale = {
@@ -220,10 +205,9 @@ test("a stale working task nudges even when there is no new work", () => {
     title: "Still marked working",
     status: "working" as const,
     blockedBy: [],
-    workingSince: new Date(now - 2 * 60 * 60_000).toISOString(),
+    workingSince: new Date(now - 2 * 60 * 60000).toISOString(),
   };
-
-  const nudge = new IdleNudge(1_000, 0, "");
+  const nudge = new IdleNudge(1000, 0, "");
   const text = nudge.maybeNudge(
     { ...nothing, openTaskIds: [], workingTaskIds: [], staleTasks: [stale] },
     now,
@@ -234,10 +218,9 @@ test("a stale working task nudges even when there is no new work", () => {
   assert.equal(notice?.kind, "idle");
   assert.deepEqual(notice?.taskIds, ["w1"]);
 });
-
 test("an unchanged new-work and actualize set stays silent", () => {
   const now = Date.parse("2026-10-31T12:00:00.000Z");
-  const hour = 60 * 60_000;
+  const hour = 60 * 60000;
   const open = { id: "o1", title: "New work", status: "open" as const, blockedBy: [] };
   const stale = {
     id: "w1",
@@ -247,34 +230,30 @@ test("an unchanged new-work and actualize set stays silent", () => {
     workingSince: new Date(now - 2 * hour).toISOString(),
   };
   const state = { ...nothing, tasks: [open, stale] };
-
-  const nudge = new IdleNudge(1_000, 0, "");
+  const nudge = new IdleNudge(1000, 0, "");
   const first = nudge.maybeNudge(state, now);
   assert.match(first ?? "", /open: o1/);
   assert.match(first ?? "", /Actualize these tasks/);
   assert.equal(nudge.nudgedHash, taskSetHash(["o1", "w1"]));
-
   nudge.noteActivity(now + 1);
   assert.equal(
-    nudge.maybeNudge(state, now + 2_000),
+    nudge.maybeNudge(state, now + 2000),
     null,
     "the actualize set is part of the nudge hash",
   );
-
   const extra = {
     ...stale,
     id: "w2",
     title: "Another stale task",
     workingSince: new Date(now - 3 * hour).toISOString(),
   };
-  const changed = nudge.maybeNudge({ ...nothing, tasks: [open, stale, extra] }, now + 3_000);
+  const changed = nudge.maybeNudge({ ...nothing, tasks: [open, stale, extra] }, now + 3000);
   assert.match(changed ?? "", /Actualize these tasks/);
   assert.match(changed ?? "", /w2 — Another stale task/);
 });
-
 test("no tasks at all still means no nudge", () => {
-  const nudge = new IdleNudge(1_000, 0, "");
-  assert.equal(nudge.maybeNudge({ ...nothing }, 5_000), null);
+  const nudge = new IdleNudge(1000, 0, "");
+  assert.equal(nudge.maybeNudge({ ...nothing }, 5000), null);
   assert.equal(
     nudge.maybeNudge(
       {
@@ -284,48 +263,40 @@ test("no tasks at all still means no nudge", () => {
           { id: "p1", status: "proposed" },
         ],
       },
-      5_000,
+      5000,
     ),
     null,
   );
 });
-
 test("a task blocked by an open task is not nudged", () => {
   const tasks = [task("simy"), task("fvte", "open", ["simy"])];
   assert.deepEqual(openTaskIds(tasks), ["simy"]);
   assert.deepEqual(waitingOn(tasks), { fvte: ["simy"] });
-
-  const nudge = new IdleNudge(1_000, 0, "");
-  const text = nudge.maybeNudge({ ...nothing, openTaskIds: openTaskIds(tasks) }, 1_000);
+  const nudge = new IdleNudge(1000, 0, "");
+  const text = nudge.maybeNudge({ ...nothing, openTaskIds: openTaskIds(tasks) }, 1000);
   assert.match(text ?? "", /open: simy\./);
   assert.doesNotMatch(text ?? "", /fvte/);
 });
-
 test("a task whose blocker is done is nudged", () => {
   const tasks = [task("simy", "done"), task("fvte", "open", ["simy"])];
   assert.deepEqual(openTaskIds(tasks), ["fvte"]);
   assert.deepEqual(waitingOn(tasks), {});
-
-  const nudge = new IdleNudge(1_000, 0, "");
+  const nudge = new IdleNudge(1000, 0, "");
   assert.equal(
-    nudge.maybeNudge({ ...nothing, openTaskIds: openTaskIds(tasks) }, 1_000),
+    nudge.maybeNudge({ ...nothing, openTaskIds: openTaskIds(tasks) }, 1000),
     idleNudgeText(["fvte"]),
   );
 });
-
 test("all blocked keeps the nudge quiet and armed", () => {
   const tasks = [task("a", "open", ["b"]), task("b", "open", ["a"])];
   assert.deepEqual(openTaskIds(tasks), []);
   assert.deepEqual(waitingOn(tasks), { a: ["b"], b: ["a"] });
-
-  const nudge = new IdleNudge(1_000, 0, "");
-  assert.equal(nudge.maybeNudge({ ...nothing, openTaskIds: openTaskIds(tasks) }, 5_000), null);
+  const nudge = new IdleNudge(1000, 0, "");
+  assert.equal(nudge.maybeNudge({ ...nothing, openTaskIds: openTaskIds(tasks) }, 5000), null);
   assert.equal(nudge.armed, true);
-
   const unblocked = [...tasks, task("c")];
-  assert.ok(nudge.maybeNudge({ ...nothing, openTaskIds: openTaskIds(unblocked) }, 5_001));
+  assert.ok(nudge.maybeNudge({ ...nothing, openTaskIds: openTaskIds(unblocked) }, 5001));
 });
-
 test("the blocked notice names the blockers", () => {
   const tasks = [task("simy"), task("fvte", "open", ["simy"])];
   assert.equal(
@@ -336,30 +307,25 @@ test("the blocked notice names the blockers", () => {
   assert.equal(parsed?.kind, "idle");
   assert.deepEqual(parsed?.taskIds, ["fvte"]);
 });
-
 test("an unknown blocker id does not block", () => {
   const tasks = [task("fvte", "open", ["missing"])];
   assert.deepEqual(openTaskIds(tasks), ["fvte"]);
   assert.deepEqual(waitingOn(tasks), {});
 });
-
 test("a nudge names at most twenty task ids", () => {
   const ids = Array.from({ length: 25 }, (_, index) => `t${index + 1}`);
   const text = idleNudgeText(ids);
   assert.match(text, /t20/);
   assert.doesNotMatch(text, /t21/);
 });
-
 test("an ignored task returns after three silent nudges", async () => {
   const directory = await temporaryDataDir();
   try {
-    const nudge = new IdleNudge(1_000, 0, directory);
+    const nudge = new IdleNudge(1000, 0, directory);
     const firstTasks = ["a1", "a2", "a3", "a4", "a5"].map((id) => task(id));
     assert.equal(openTaskIds(firstTasks).length, 5);
-    const first = nudge.maybeNudge({ ...nothing, tasks: firstTasks }, 1_000);
+    const first = nudge.maybeNudge({ ...nothing, tasks: firstTasks }, 1000);
     for (const id of ["a1", "a2", "a3", "a4", "a5"]) assert.match(first ?? "", new RegExp(id));
-
-    // Three tasks were answered by starting them; two were silently ignored.
     const tasks = [
       task("a1", "working"),
       task("a2", "working"),
@@ -369,255 +335,245 @@ test("an ignored task returns after three silent nudges", async () => {
     ];
     assert.deepEqual(workingTaskIds(tasks), ["a1", "a2", "a3"]);
     assert.deepEqual(openTaskIds(tasks), ["a4", "a5"]);
-
     for (let index = 1; index <= 3; index++) {
-      const at = 1_000 + index * IDLE_STATUS_INTERVAL_MS;
-      nudge.noteActivity(at - 1_000);
+      const at = 1000 + index * IDLE_STATUS_INTERVAL_MS;
+      nudge.noteActivity(at - 1000);
       const text = nudge.maybeNudge({ ...nothing, tasks }, at);
       assert.ok(text, `silent nudge ${index} still asks the working tasks`);
       for (const id of ["a1", "a2", "a3"]) assert.match(text, new RegExp(id));
       assert.doesNotMatch(text, /a4|a5/);
       assert.match(text, /Status check/);
     }
-
     const record = JSON.parse(await readFile(join(directory, "idle-nudge.json"), "utf8")) as {
-      tasks: Record<string, { named: number; lastNamedAt: string; state: string; silent: number }>;
+      tasks: Record<
+        string,
+        {
+          named: number;
+          lastNamedAt: string;
+          state: string;
+          silent: number;
+        }
+      >;
     };
     assert.equal(record.tasks.a1?.named, 4);
     assert.equal(record.tasks.a1?.state, "working");
     assert.equal(
       record.tasks.a1?.lastNamedAt,
-      new Date(3 * IDLE_STATUS_INTERVAL_MS + 1_000).toISOString(),
+      new Date(3 * IDLE_STATUS_INTERVAL_MS + 1000).toISOString(),
     );
     assert.equal(record.tasks.a4?.silent, 3);
-
-    const fourthAt = 1_000 + 4 * IDLE_STATUS_INTERVAL_MS;
-    nudge.noteActivity(fourthAt - 1_000);
+    const fourthAt = 1000 + 4 * IDLE_STATUS_INTERVAL_MS;
+    nudge.noteActivity(fourthAt - 1000);
     const fourth = nudge.maybeNudge({ ...nothing, tasks }, fourthAt);
     assert.match(fourth ?? "", /a4, a5/, "the ignored tasks come back together");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });
-
 test("a single ignored task comes back on the fourth quiet idle window", async () => {
   const directory = await temporaryDataDir();
   try {
-    const nudge = new IdleNudge(1_000, 0, directory);
+    const nudge = new IdleNudge(1000, 0, directory);
     const tasks = [task("a1")];
-    assert.ok(nudge.maybeNudge({ ...nothing, tasks }, 1_000));
-    nudge.noteActivity(2_000);
-
+    assert.ok(nudge.maybeNudge({ ...nothing, tasks }, 1000));
+    nudge.noteActivity(2000);
     for (let index = 1; index <= 3; index++) {
-      const at = 2_000 + index * 1_000;
+      const at = 2000 + index * 1000;
       assert.equal(nudge.maybeNudge({ ...nothing, tasks }, at), null);
       const record = JSON.parse(await readFile(join(directory, "idle-nudge.json"), "utf8")) as {
-        tasks: Record<string, { silent: number }>;
+        tasks: Record<
+          string,
+          {
+            silent: number;
+          }
+        >;
       };
       assert.equal(record.tasks.a1?.silent, index, "each quiet window is remembered");
-      // The timer may poll again immediately; that must not burn another window.
       assert.equal(nudge.maybeNudge({ ...nothing, tasks }, at + 1), null);
     }
-
-    const fourth = nudge.maybeNudge({ ...nothing, tasks }, 6_000);
+    const fourth = nudge.maybeNudge({ ...nothing, tasks }, 6000);
     assert.match(fourth ?? "", /open: a1\./);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });
-
 test("all ignored tasks return after three quiet idle windows", async () => {
   const directory = await temporaryDataDir();
   try {
-    const nudge = new IdleNudge(1_000, 0, directory);
+    const nudge = new IdleNudge(1000, 0, directory);
     const tasks = ["a1", "a2", "a3", "a4", "a5"].map((id) => task(id));
-    const first = nudge.maybeNudge({ ...nothing, tasks }, 1_000);
+    const first = nudge.maybeNudge({ ...nothing, tasks }, 1000);
     assert.match(first ?? "", /a1, a2, a3, a4, a5/);
-    nudge.noteActivity(2_000);
-
+    nudge.noteActivity(2000);
     for (let index = 1; index <= 3; index++) {
-      assert.equal(nudge.maybeNudge({ ...nothing, tasks }, 2_000 + index * 1_000), null);
+      assert.equal(nudge.maybeNudge({ ...nothing, tasks }, 2000 + index * 1000), null);
     }
-    const fourth = nudge.maybeNudge({ ...nothing, tasks }, 6_000);
+    const fourth = nudge.maybeNudge({ ...nothing, tasks }, 6000);
     assert.match(fourth ?? "", /a1, a2, a3, a4, a5/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });
-
 test("only the ids shown in the capped text are remembered as named", async () => {
   const directory = await temporaryDataDir();
   try {
-    const nudge = new IdleNudge(1_000, 0, directory);
+    const nudge = new IdleNudge(1000, 0, directory);
     const tasks = Array.from({ length: 25 }, (_, index) => task(`t${index + 1}`));
-    const first = nudge.maybeNudge({ ...nothing, tasks }, 1_000);
+    const first = nudge.maybeNudge({ ...nothing, tasks }, 1000);
     assert.match(first ?? "", /t20/);
     assert.doesNotMatch(first ?? "", /t21/);
-
     const record = JSON.parse(await readFile(join(directory, "idle-nudge.json"), "utf8")) as {
-      tasks: Record<string, { named: number }>;
+      tasks: Record<
+        string,
+        {
+          named: number;
+        }
+      >;
     };
     assert.equal(record.tasks.t20?.named, 1);
     assert.equal(record.tasks.t21, undefined, "a task the text never named is still new");
-
-    nudge.noteActivity(2_000);
-    const second = nudge.maybeNudge({ ...nothing, tasks }, 3_000);
+    nudge.noteActivity(2000);
+    const second = nudge.maybeNudge({ ...nothing, tasks }, 3000);
     assert.match(second ?? "", /t21, t22, t23, t24, t25/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });
-
 test("a working task is asked for a status at most hourly", () => {
-  const nudge = new IdleNudge(1_000, 0, "");
+  const nudge = new IdleNudge(1000, 0, "");
   const tasks = [task("a1", "working")];
-  const first = nudge.maybeNudge({ ...nothing, tasks }, 1_000);
+  const first = nudge.maybeNudge({ ...nothing, tasks }, 1000);
   assert.match(first ?? "", /Status check for tasks marked working: a1/);
   assert.doesNotMatch(first ?? "", /task\(s\) are open/);
-
-  const tooSoon = 1_000 + IDLE_STATUS_INTERVAL_MS - 1;
-  nudge.noteActivity(tooSoon - 1_000);
+  const tooSoon = 1000 + IDLE_STATUS_INTERVAL_MS - 1;
+  nudge.noteActivity(tooSoon - 1000);
   assert.equal(nudge.maybeNudge({ ...nothing, tasks }, tooSoon), null);
-
-  const hourly = 1_000 + IDLE_STATUS_INTERVAL_MS;
-  nudge.noteActivity(hourly - 1_000);
+  const hourly = 1000 + IDLE_STATUS_INTERVAL_MS;
+  nudge.noteActivity(hourly - 1000);
   assert.match(
     nudge.maybeNudge({ ...nothing, tasks }, hourly) ?? "",
     /Status check for tasks marked working: a1/,
   );
 });
-
 test("an old hash-only record is read and upgraded on the next write", async () => {
   const directory = await temporaryDataDir();
   try {
     const file = join(directory, "idle-nudge.json");
     await writeFile(
       file,
-      JSON.stringify({ hash: taskSetHash(["a1"]), nudgedAt: new Date(1_000).toISOString() }),
+      JSON.stringify({ hash: taskSetHash(["a1"]), nudgedAt: new Date(1000).toISOString() }),
       "utf8",
     );
-    const nudge = new IdleNudge(1_000, 0, directory);
+    const nudge = new IdleNudge(1000, 0, directory);
     assert.equal(nudge.nudgedHash, taskSetHash(["a1"]));
-    assert.equal(nudge.maybeNudge({ ...nothing, openTaskIds: ["a1"] }, 5_000), null);
-
-    assert.ok(nudge.maybeNudge({ ...nothing, openTaskIds: ["a2"] }, 6_000));
+    assert.equal(nudge.maybeNudge({ ...nothing, openTaskIds: ["a1"] }, 5000), null);
+    assert.ok(nudge.maybeNudge({ ...nothing, openTaskIds: ["a2"] }, 6000));
     const record = JSON.parse(await readFile(file, "utf8")) as {
-      tasks: Record<string, { named: number }>;
+      tasks: Record<
+        string,
+        {
+          named: number;
+        }
+      >;
     };
     assert.equal(record.tasks.a2?.named, 1);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });
-
 test("the same task set nudges only once", () => {
-  const nudge = new IdleNudge(1_000, 0, "");
+  const nudge = new IdleNudge(1000, 0, "");
   const work = { ...nothing, openTaskIds: ["a1"] };
-  assert.ok(nudge.maybeNudge(work, 1_000));
-  nudge.noteActivity(2_000);
-  assert.equal(nudge.maybeNudge(work, 3_000), null, "the same task set stays quiet");
+  assert.ok(nudge.maybeNudge(work, 1000));
+  nudge.noteActivity(2000);
+  assert.equal(nudge.maybeNudge(work, 3000), null, "the same task set stays quiet");
 });
-
 test("a new task nudges again", () => {
-  const nudge = new IdleNudge(1_000, 0, "");
-  assert.ok(nudge.maybeNudge({ ...nothing, openTaskIds: ["a1"] }, 1_000));
-  nudge.noteActivity(2_000);
+  const nudge = new IdleNudge(1000, 0, "");
+  assert.ok(nudge.maybeNudge({ ...nothing, openTaskIds: ["a1"] }, 1000));
+  nudge.noteActivity(2000);
   assert.ok(
-    nudge.maybeNudge({ ...nothing, openTaskIds: ["a1", "a2"] }, 3_000),
+    nudge.maybeNudge({ ...nothing, openTaskIds: ["a1", "a2"] }, 3000),
     "a new task changes the set and nudges once",
   );
-  nudge.noteActivity(4_000);
-  assert.equal(nudge.maybeNudge({ ...nothing, openTaskIds: ["a1", "a2"] }, 5_000), null);
+  nudge.noteActivity(4000);
+  assert.equal(nudge.maybeNudge({ ...nothing, openTaskIds: ["a1", "a2"] }, 5000), null);
 });
-
 test("the recorded hash survives a restart", async () => {
   const directory = await temporaryDataDir();
   try {
     const work = { ...nothing, openTaskIds: ["a1", "b2"] };
-    const first = new IdleNudge(1_000, 0, directory);
-    assert.ok(first.maybeNudge(work, 1_000));
+    const first = new IdleNudge(1000, 0, directory);
+    assert.ok(first.maybeNudge(work, 1000));
     const record = JSON.parse(await readFile(join(directory, "idle-nudge.json"), "utf8")) as {
       hash: string;
       nudgedAt: string;
     };
     assert.equal(record.hash, taskSetHash(["b2", "a1"]));
-    assert.equal(record.nudgedAt, new Date(1_000).toISOString());
-
-    const restarted = new IdleNudge(1_000, 0, directory);
+    assert.equal(record.nudgedAt, new Date(1000).toISOString());
+    const restarted = new IdleNudge(1000, 0, directory);
     assert.equal(restarted.nudgedHash, record.hash);
     assert.equal(restarted.nudgedTasks.a1?.named, 1);
-    assert.equal(
-      restarted.maybeNudge(work, 5_000),
-      null,
-      "an unacted task is not repeated at once",
-    );
-
-    restarted.noteActivity(6_000);
-    assert.ok(restarted.maybeNudge({ ...nothing, openTaskIds: ["a1", "c3"] }, 7_000));
+    assert.equal(restarted.maybeNudge(work, 5000), null, "an unacted task is not repeated at once");
+    restarted.noteActivity(6000);
+    assert.ok(restarted.maybeNudge({ ...nothing, openTaskIds: ["a1", "c3"] }, 7000));
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });
-
 test("a missing or corrupt record is tolerated", async () => {
   const directory = await temporaryDataDir();
   try {
-    const missing = new IdleNudge(1_000, 0, directory);
+    const missing = new IdleNudge(1000, 0, directory);
     assert.equal(missing.nudgedHash, undefined);
     await writeFile(join(directory, "idle-nudge.json"), "{not json", "utf8");
-    const corrupt = new IdleNudge(1_000, 0, directory);
+    const corrupt = new IdleNudge(1000, 0, directory);
     assert.equal(corrupt.nudgedHash, undefined);
     await writeFile(
       join(directory, "idle-nudge.json"),
       JSON.stringify({ hash: taskSetHash(["a1"]), nudgedAt: 1e20 }),
       "utf8",
     );
-    const corruptTimestamp = new IdleNudge(1_000, 0, directory);
+    const corruptTimestamp = new IdleNudge(1000, 0, directory);
     assert.equal(corruptTimestamp.nudgedHash, undefined);
     await writeFile(
       join(directory, "idle-nudge.json"),
       JSON.stringify({ hash: taskSetHash(["a1"]), nudgedAt: "not a date" }),
       "utf8",
     );
-    const corruptTimestampText = new IdleNudge(1_000, 0, directory);
+    const corruptTimestampText = new IdleNudge(1000, 0, directory);
     assert.equal(corruptTimestampText.nudgedHash, undefined);
-    assert.ok(corruptTimestampText.maybeNudge({ ...nothing, openTaskIds: ["a1"] }, 1_000));
+    assert.ok(corruptTimestampText.maybeNudge({ ...nothing, openTaskIds: ["a1"] }, 1000));
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });
-
 test("it fires once after the window, then waits for fresh activity and a new task set", () => {
-  const nudge = new IdleNudge(1_000, 0, "");
+  const nudge = new IdleNudge(1000, 0, "");
   const work = { ...nothing, openTaskIds: ["a1"] };
   assert.equal(nudge.maybeNudge(work, 999), null);
-  assert.equal(nudge.maybeNudge(work, 1_000), idleNudgeText(["a1"]));
-  assert.equal(nudge.maybeNudge(work, 20_000), null, "the same idle period does not nudge twice");
-
-  nudge.noteActivity(20_000);
-  assert.equal(nudge.maybeNudge(work, 20_999), null);
-  assert.equal(nudge.maybeNudge(work, 21_000), null, "the same task set stays quiet");
+  assert.equal(nudge.maybeNudge(work, 1000), idleNudgeText(["a1"]));
+  assert.equal(nudge.maybeNudge(work, 20000), null, "the same idle period does not nudge twice");
+  nudge.noteActivity(20000);
+  assert.equal(nudge.maybeNudge(work, 20999), null);
+  assert.equal(nudge.maybeNudge(work, 21000), null, "the same task set stays quiet");
   assert.ok(
-    nudge.maybeNudge({ ...work, openTaskIds: ["a1", "a2"] }, 21_001),
+    nudge.maybeNudge({ ...work, openTaskIds: ["a1", "a2"] }, 21001),
     "a user message, steer or run start re-arms it for a new task set",
   );
 });
-
 test("it never fires while running, queued, or with no open task", () => {
-  const nudge = new IdleNudge(1_000, 0, "");
+  const nudge = new IdleNudge(1000, 0, "");
   const work = { ...nothing, openTaskIds: ["a1"] };
-  assert.equal(nudge.maybeNudge({ ...work, active: true }, 5_000), null);
-  assert.equal(nudge.maybeNudge({ ...work, queued: 1 }, 5_000), null);
-  assert.equal(nudge.maybeNudge({ ...work, openTaskIds: [] }, 5_000), null);
-
-  nudge.noteActivity(5_000);
-  assert.equal(nudge.maybeNudge({ ...work, active: true }, 10_000), null);
-  // The run end starts a fresh window; the active check above did not consume one.
-  nudge.noteActivity(10_000);
-  assert.equal(nudge.maybeNudge(work, 10_999), null);
-  assert.ok(nudge.maybeNudge(work, 11_000), "an idle window starts after the run ends");
+  assert.equal(nudge.maybeNudge({ ...work, active: true }, 5000), null);
+  assert.equal(nudge.maybeNudge({ ...work, queued: 1 }, 5000), null);
+  assert.equal(nudge.maybeNudge({ ...work, openTaskIds: [] }, 5000), null);
+  nudge.noteActivity(5000);
+  assert.equal(nudge.maybeNudge({ ...work, active: true }, 10000), null);
+  nudge.noteActivity(10000);
+  assert.equal(nudge.maybeNudge(work, 10999), null);
+  assert.ok(nudge.maybeNudge(work, 11000), "an idle window starts after the run ends");
 });
-
 test("the nudge is a notice chip with a distinct transcript kind", () => {
   const taskIds = ["a1", "b2"];
   const text = idleNudgeText(taskIds);
@@ -634,7 +590,6 @@ test("the nudge is a notice chip with a distinct transcript kind", () => {
   assert.equal(message?.text, text);
   assert.deepEqual(message?.notice, parseNotice(text));
   assert.notEqual(entries[0]?.kind, "user");
-
   const notice = message?.notice;
   assert.ok(notice !== undefined && !isQueuedNotice(notice));
   const markup = renderToStaticMarkup(createElement(NoticeLine, { message, notice }));
@@ -646,7 +601,6 @@ test("the nudge is a notice chip with a distinct transcript kind", () => {
   assert.match(markup, /class="[^"]*\bbg-surface\/90\b/);
   assert.doesNotMatch(markup, /data-role="user"/);
 });
-
 test("a failed nudge submission retries the same task set", async () => {
   const previous = process.env.PI_IDLE_NUDGE_MS;
   process.env.PI_IDLE_NUDGE_MS = "1000";
@@ -678,7 +632,11 @@ test("a failed nudge submission retries the same task set", async () => {
       submit(
         text: string,
         mode: "queue" | "steer",
-        options?: { entry?: { kind: string } },
+        options?: {
+          entry?: {
+            kind: string;
+          };
+        },
       ): Promise<unknown>;
     };
     const recordPath = join(directory, "idle-nudge.json");
@@ -692,15 +650,17 @@ test("a failed nudge submission retries the same task set", async () => {
       driven.setRunState("idle");
       return {};
     };
-
     driven.idleNudge.noteActivity(0);
     await driven.checkIdleNudge();
     assert.equal(attempts, 1);
     assert.equal(delivered.length, 0);
     assert.equal(driven.idleNudge.nudgedHash, undefined, "the failed hash is forgotten");
     assert.equal(existsSync(recordPath), false, "the failed attempt leaves no record");
-
-    (driven.idleNudge as unknown as { lastActivityAt: number }).lastActivityAt = Date.now() - 1_001;
+    (
+      driven.idleNudge as unknown as {
+        lastActivityAt: number;
+      }
+    ).lastActivityAt = Date.now() - 1001;
     await driven.checkIdleNudge();
     assert.equal(attempts, 2, "the same task set is retried");
     assert.equal(delivered.length, 1);
@@ -712,7 +672,6 @@ test("a failed nudge submission retries the same task set", async () => {
     await rm(directory, { recursive: true, force: true });
   }
 });
-
 test("the nudge's own run re-arms, so a new task set fires again", async () => {
   const previous = process.env.PI_IDLE_NUDGE_MS;
   process.env.PI_IDLE_NUDGE_MS = "1000";
@@ -744,27 +703,36 @@ test("the nudge's own run re-arms, so a new task set fires again", async () => {
       submit(
         text: string,
         mode: "queue" | "steer",
-        options?: { entry?: { kind: string } },
+        options?: {
+          entry?: {
+            kind: string;
+          };
+        },
       ): Promise<unknown>;
     };
-    const seen: { text: string; mode: string; kind: string | undefined }[] = [];
+    const seen: {
+      text: string;
+      mode: string;
+      kind: string | undefined;
+    }[] = [];
     driven.submit = async (text, mode, options) => {
       seen.push({ text, mode, kind: options?.entry?.kind });
       driven.setRunState("running");
       driven.setRunState("idle");
       return {};
     };
-
     driven.idleNudge.noteActivity(0);
     await driven.checkIdleNudge();
     assert.equal(seen.length, 1);
     assert.equal(seen[0]?.mode, "queue");
     assert.equal(seen[0]?.kind, IDLE_NUDGE_ENTRY_KIND);
     assert.equal(driven.idleNudge.armed, true, "the nudge's own run end re-arms");
-
-    // Move the clock past a second window without counting it as new user activity.
     tasks.push("a2");
-    (driven.idleNudge as unknown as { lastActivityAt: number }).lastActivityAt = Date.now() - 1_001;
+    (
+      driven.idleNudge as unknown as {
+        lastActivityAt: number;
+      }
+    ).lastActivityAt = Date.now() - 1001;
     await driven.checkIdleNudge();
     assert.equal(seen.length, 2, "a new task set after the nudge's run fires again");
     assert.match(seen[1]?.text ?? "", /^You have been idle for 20 minutes/);
