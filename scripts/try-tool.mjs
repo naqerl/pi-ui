@@ -2,10 +2,8 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { register } from "tsx/esm/api";
-
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const unregister = register({ tsconfig: resolve(root, "tsconfig.json") });
-
 function usage() {
   console.error(
     "usage: node scripts/try-tool.mjs <tool> [json arguments]\n" +
@@ -13,7 +11,6 @@ function usage() {
       "  tool names are <server>__<tool> (or a bare web tool for the built-in web server)",
   );
 }
-
 async function main() {
   const args = process.argv.slice(2);
   const requested = args[0];
@@ -22,7 +19,6 @@ async function main() {
     process.exitCode = 1;
     return;
   }
-
   let toolArguments = {};
   if (args[1] !== undefined) {
     try {
@@ -37,7 +33,6 @@ async function main() {
       return;
     }
   }
-
   const { mcp } = await import(new URL("../src/server/app-registry.ts", import.meta.url).href).then(
     (module) => module.createAppRegistry(),
   );
@@ -50,7 +45,6 @@ async function main() {
       process.exitCode = 1;
       return;
     }
-
     const result = await tool.execute(
       toolArguments,
       { callId: "try-tool" },
@@ -61,7 +55,6 @@ async function main() {
     await mcp.close();
   }
 }
-
 try {
   await main();
 } finally {

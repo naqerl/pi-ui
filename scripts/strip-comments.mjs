@@ -20,6 +20,8 @@ const SKIP_DIRS = new Set([
   ".expo",
 ]);
 const TS_EXT = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
+const HASH_EXT = new Set([".yml", ".yaml", ".sh", ".bash", ".toml", ".grit"]);
+const HASH_NAMES = new Set(["Dockerfile", "Containerfile"]);
 function walk(dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.isDirectory()) {
@@ -43,8 +45,7 @@ function stripScript(file) {
     true,
     scriptKind(extname(file)),
   );
-  const out = ts.createPrinter({ removeComments: true }).printFile(source);
-  return { text, out };
+  return ts.createPrinter({ removeComments: true }).printFile(source);
 }
 function stripCss(text) {
   let out = "";
@@ -66,20 +67,49 @@ function stripCss(text) {
   }
   return out;
 }
+function stripMarker(text, marker) {
+  const out = [];
+  for (const line of text.split("\n")) {
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith(marker)) continue;
+    let quotes = 0;
+    let cut = -1;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === "\\") {
+        i++;
+        continue;
+      }
+      if (ch === '"' || ch === "'") quotes++;
+      if (quotes % 2 === 0 && line.startsWith(marker, i) && i > 0 && /\s/.test(line[i - 1])) {
+        cut = i;
+        break;
+      }
+    }
+    out.push(cut === -1 ? line : line.slice(0, cut).trimEnd());
+  }
+  return out.join("\n");
+}
 function commentLines(text) {
-  return text.split("\n").filter((line) => /^\s*(\/\/|\/\*)/.test(line)).length;
+  return text.split("\n").filter((line) => /^\s*(\/\/|\/\*|#|--)/.test(line)).length;
 }
 let changed = 0;
 let remaining = 0;
 let scanned = 0;
 for (const file of walk(ROOT)) {
   const ext = extname(file);
+  const base = file.slice(file.lastIndexOf("/") + 1);
   const isScript = TS_EXT.has(ext);
-  if (!isScript && ext !== ".css") continue;
+  const isHash = HASH_EXT.has(ext) || HASH_NAMES.has(base);
+  const isLua = ext === ".lua";
+  if (!isScript && ext !== ".css" && !isHash && !isLua) continue;
   scanned++;
   const original = readFileSync(file, "utf8");
   if (commentLines(original) === 0) continue;
-  const next = isScript ? stripScript(file).out : stripCss(original);
+  let next;
+  if (isScript) next = stripScript(file);
+  else if (ext === ".css") next = stripCss(original);
+  else next = stripMarker(original, isLua ? "--" : "#");
   if (CHECK) {
     const left = commentLines(next);
     if (left > 0) {
