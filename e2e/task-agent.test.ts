@@ -42,7 +42,7 @@ import {
   visibleTaskAgentMessages,
 } from "../src/server/task-agent.js";
 import { TaskStore } from "../src/server/tasks.js";
-import { mergeQueuedNotices } from "../src/shared/queue.js";
+import { mergeQueuedNotices, queuedMessageId } from "../src/shared/queue.js";
 import { runErrorFromUnanswered, runErrorMatchesDismissal } from "../src/shared/run-error.js";
 import { DEFAULT_NEW_TASK_TITLE } from "../src/shared/tasks.js";
 import type { ChatMessage, RunState, StreamRunState, TaskLedger } from "../src/shared/types.js";
@@ -1210,16 +1210,22 @@ async function nextRunState(
 class FakeCancelConversation {
   private calls = 0;
   private readonly waiters = new Map<number, (value: unknown) => void>();
+  readonly submissions: unknown[] = [];
 
-  async submit() {
+  constructor(private readonly firstStatus: "placed" | "queued" = "placed") {}
+
+  async submit(payload: unknown) {
+    this.submissions.push(payload);
     const id = ++this.calls;
     const wait = new Promise((resolve) => this.waiters.set(id, resolve));
     return {
       id,
-      status: async () =>
-        id === 1
-          ? { type: "input", status: "placed", entry: 1 }
-          : { type: "input", status: "queued" },
+      status: async () => {
+        if (id !== 1) return { type: "input", status: "queued" };
+        return this.firstStatus === "queued"
+          ? { type: "input", status: "queued" }
+          : { type: "input", status: "placed", entry: 1 };
+      },
       wait: async () => wait,
       abort: async () => "aborted",
     };
@@ -1287,8 +1293,51 @@ test("a busy plan keeps job notices as chips and merges consecutive ones", async
   assert.equal(groups.length, 1);
   assert.equal(groups[0]?.count, 2);
 
+  // The pending chip and the placed transcript entry must share the same key.
+  const notices = conversation.submissions.slice(1) as Array<{
+    entry?: { data?: { queueKey?: string } };
+  }>;
+  assert.deepEqual(
+    notices.map((payload) => payload.entry?.data?.queueKey),
+    queue.map((item) => item.key),
+  );
+
   conversation.settle(2, { type: "input", status: "done", entry: 2 });
   conversation.settle(3, { type: "input", status: "done", entry: 3 });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+});
+
+test("an idle plan's job notice keeps one chip id when durable queues it", async () => {
+  const conversation = new FakeCancelConversation("queued");
+  const session = new DurableTaskAgentSession(
+    "taskjobstartrace",
+    { abortSubmission: async () => "aborted" } as never,
+    conversation as never,
+  );
+
+  // The session saw idle, but durable queued the notice instead of placing it.
+  await session.submitJobNotice(
+    "[background job j12 finished] j12 exited 0 after 12s: build",
+  );
+  const queued = (await session.snapshot()).queue?.[0];
+  assert.ok(queued);
+  const payload = conversation.submissions[0] as {
+    entry?: { kind?: string; data?: { text?: string; createdAt?: string; queueKey?: string } };
+  };
+  const built = buildTranscript([
+    {
+      id: 104_467,
+      conversationId: 1,
+      kind: JOB_NOTICE_ENTRY_KIND,
+      data: payload.entry?.data,
+    } as unknown as EntryRecord,
+  ]);
+  assert.equal(built.messages.length, 1);
+  assert.equal(built.messages[0]?.id, queuedMessageId(queued));
+  assert.equal(payload.entry?.kind, JOB_NOTICE_ENTRY_KIND);
+  assert.equal(payload.entry?.data?.queueKey, queued.key);
+
+  conversation.settle(1, { type: "input", status: "done", entry: 1 });
   await new Promise((resolve) => setTimeout(resolve, 20));
 });
 
