@@ -31,9 +31,9 @@ The registry is small and explicit:
 - `readSource(name, ctx)` reads one source, or throws for an unknown name.
 
 The builtin sources are registered in that file: `tokens`, `context`, `cache`,
-`mcp`, `mcp_events`, `jobs`, `session` and `task_reopens`. Their previous
-special-case data builders are gone; `read()` is the only way to get their
-payload.
+`mcp`, `mcp_events`, `jobs`, `session`, `task_reopens`, `task_durations` and
+`bots`. Their previous special-case data builders are gone; `read()` is the only
+way to get their payload.
 
 ## Discovery
 
@@ -125,6 +125,25 @@ returned by `GET /api/dashboard` so the page can offer "Reset to default".
 
 `POST /api/dashboard/reset` replaces the board with `DEFAULT_DASHBOARD`, clears
 tombstones and returns the new dashboard state.
+
+## Full screen
+
+Every card carries a maximize control in its header, between the error/stale
+badge and the kebab menu. It is there for every widget kind and source and at
+every width, phone included. Maximizing opens the widget as an overlay over the
+whole viewport: one thin header with the card's title and a single minimize
+control, and the card body below it.
+
+There are three exits: minimize, Escape, and the browser's back button. The
+overlay pushes one history entry marked `piWidgetFullscreen` and leaves the URL
+alone, so Back closes the widget, the `?page=stats` pager state still wins on a
+reload, and a following Back never reopens it.
+
+A sparkline that is expanded fills the space under the header instead of using
+`chart.height`; the same widget keeps its `chart.height` in the card. This is a
+presentation rule of the expanded state only: card geometry, spans and saved
+grid slots are untouched, and the board is exactly where it was when the
+overlay closes.
 
 ## Guards
 

@@ -3,6 +3,7 @@ import { DEFAULT_NEW_TASK_TITLE, isActiveStatus } from "../shared/tasks";
 import type { ChatMessage, MessageMode, Task } from "../shared/types";
 import { ActivityDialog, Composer, TranscriptRows } from "./ChatView";
 import type { TimelineItem } from "./chat-timeline";
+import { composerCommands } from "./composer-commands";
 import { EmptyCaption } from "./EmptyCaption";
 import { NoticeIcon } from "./icons";
 import { cn } from "./lib/utils";
@@ -17,6 +18,7 @@ import {
 import { groupTimeline } from "./timeline-groups";
 import { useStickToBottom } from "./use-stick-to-bottom";
 import { useTaskChat } from "./use-task-chat";
+import { useWide } from "./use-wide";
 import { taskStatusWord } from "./working-state";
 
 export function TaskAgentChat({
@@ -25,7 +27,10 @@ export function TaskAgentChat({
   variant = "pane",
   composerTarget = "local",
   active = true,
+  fullscreen = false,
   onShowPlan,
+  onRemove,
+  onExitFullscreen,
 }: {
   task: Task;
   projects: string[];
@@ -37,8 +42,14 @@ export function TaskAgentChat({
   active?: boolean;
   /** Switch to the Plan tab, where the pending question set lives. */
   onShowPlan?: () => void;
+  /** Delete this task from the composer's `/remove` command. */
+  onRemove?: () => Promise<string | null> | void;
+  /** The tasks page is showing the body at full width; a local composer toggles it back. */
+  fullscreen?: boolean;
+  onExitFullscreen?: () => void;
 }) {
   const done = task.status === "done";
+  const wide = useWide();
   const chat = useTaskChat(task.id, done);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [activityRun, setActivityRun] = useState<string | null | undefined>(undefined);
@@ -100,6 +111,24 @@ export function TaskAgentChat({
     async (text: string, mode?: MessageMode, attachments?: string[]) =>
       sendMessage(text, mode ?? "queue", attachments ?? []),
     [sendMessage],
+  );
+
+  const commands = useMemo(
+    () =>
+      onRemove === undefined
+        ? undefined
+        : composerCommands({
+            task: { id: task.id, title: task.title },
+            desktop: wide,
+            fullscreen,
+            remove: async () => {
+              if (onRemove === undefined) return null;
+              const outcome = await onRemove();
+              return typeof outcome === "string" ? outcome : null;
+            },
+            toggleFullscreen: () => onExitFullscreen?.(),
+          }),
+    [fullscreen, onExitFullscreen, onRemove, task.id, task.title, wide],
   );
 
   const session = useMemo((): TaskDockSession | null => {
@@ -165,6 +194,8 @@ export function TaskAgentChat({
       attachTestId="task-agent-attach"
       inputLabel="Task message"
       placeholder={placeholderIdle}
+      commands={commands}
+      replyKey={`task:${task.id}`}
     />
   );
 
@@ -200,6 +231,7 @@ export function TaskAgentChat({
               running={chat.running && !chat.quiet}
               onCancelQueued={chat.cancelQueued}
               onOpen={openActivity}
+              surfaceKey={`task:${task.id}`}
             />
           )}
         </div>

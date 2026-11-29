@@ -51,7 +51,9 @@ export interface TaskDetailModel {
   state: TaskState;
   trace: TaskTrace | undefined;
   wide: boolean;
-  dockClearance: number;
+  /** The body owns the page width; the details bar's cross leaves the mode. */
+  fullscreen: boolean;
+  onExitFullscreen: () => void;
   /** This task's plan agent currently has a live run. */
   planning: boolean;
   statusPending: boolean;
@@ -106,7 +108,7 @@ export interface TaskDetailModel {
   onStatus: (task: Task, status: Task["status"]) => void;
   onApprove: () => void;
   onDismiss: () => void;
-  onRemove: () => void;
+  onRemove: () => Promise<string | null> | void;
   onLedger?: (ledger: TaskLedger) => void;
 }
 
@@ -726,17 +728,9 @@ export function TaskActionsMenu({
           >
             Remove
           </DropdownMenuItem>
-        ) : proposed ? (
-          <DropdownMenuItem
-            disabled={statusPending}
-            data-testid="task-detail-backlog"
-            onSelect={() => onStatus(task, parked ? "open" : "backlog")}
-          >
-            {backlogLabel}
-          </DropdownMenuItem>
         ) : (
           <>
-            {!done && (
+            {(!done || proposed) && (
               <DropdownMenuItem
                 disabled={statusPending}
                 data-testid="task-detail-backlog"
@@ -745,17 +739,19 @@ export function TaskActionsMenu({
                 {backlogLabel}
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem
-              data-testid="task-detail-status"
-              disabled={openChildren && !done}
-              title={openChildren && !done ? "Finish open subtasks first" : undefined}
-              onSelect={() => {
-                if (openChildren && !done) return;
-                onStatus(task, done ? "open" : "done");
-              }}
-            >
-              {done ? "Reopen…" : "Mark done"}
-            </DropdownMenuItem>
+            {!proposed && (
+              <DropdownMenuItem
+                data-testid="task-detail-status"
+                disabled={openChildren && !done}
+                title={openChildren && !done ? "Finish open subtasks first" : undefined}
+                onSelect={() => {
+                  if (openChildren && !done) return;
+                  onStatus(task, done ? "open" : "done");
+                }}
+              >
+                {done ? "Reopen…" : "Mark done"}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuSeparator />
             <DropdownMenuItem
               variant="destructive"
@@ -847,7 +843,10 @@ function TitleCard({
 
   if (model.wide) {
     return (
-      <header data-testid="task-header" className={cn("col-start-2 col-span-2 min-w-0", STACK_8)}>
+      <header
+        data-testid="task-header"
+        className={cn("min-w-0", STACK_8, !model.fullscreen && "col-start-2 col-span-2")}
+      >
         <SectionBar
           testId="task-details-bar"
           actions={
@@ -869,9 +868,9 @@ function TitleCard({
               <button
                 type="button"
                 className={SECTION_BAR_ICON_BUTTON}
-                data-testid="task-detail-back"
-                aria-label="Close"
-                onClick={model.onClose}
+                data-testid={model.fullscreen ? "task-detail-fullscreen-exit" : "task-detail-back"}
+                aria-label={model.fullscreen ? "Exit full screen" : "Close"}
+                onClick={model.fullscreen ? model.onExitFullscreen : model.onClose}
               >
                 <CloseIcon size={12} />
               </button>
@@ -1157,11 +1156,11 @@ function MobileDetail({ model }: { model: TaskDetailModel }) {
           }}
         >
           <section
-            className="h-full min-w-0 shrink-0 grow-0 basis-full overflow-y-auto overflow-x-hidden safe-bottom"
+            className="h-full min-w-0 shrink-0 grow-0 basis-full overflow-y-auto overflow-x-hidden"
             aria-label="Plan"
             aria-hidden={tab !== "plan"}
             inert={tab !== "plan" || undefined}
-            style={{ paddingBottom: model.dockClearance > 0 ? model.dockClearance : undefined }}
+            style={{ paddingBottom: "var(--dock-clearance, 0px)" }}
           >
             <PlanSections model={model} />
           </section>
@@ -1178,6 +1177,7 @@ function MobileDetail({ model }: { model: TaskDetailModel }) {
               variant="pane"
               composerTarget="dock"
               active={tab === "chat"}
+              onRemove={model.onRemove}
               onShowPlan={() => {
                 setTab("plan");
                 tabs.setPage(TAB_INDEX.plan);

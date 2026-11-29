@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { ChatService } from "../src/server/chat-service.js";
 import { DurableExtensionShim } from "../src/server/durable-extensions.js";
-import { McpEventFeed } from "../src/server/mcp-events.js";
+import { type ExtensionNotice, McpEventFeed } from "../src/server/mcp-events.js";
 import { MCP_OUTAGE_NOTIFY_MS } from "../src/server/mcp-outage-quiet.js";
 import { startMcpRuntime } from "../src/server/mcp-runtime.js";
 import {
@@ -638,6 +638,28 @@ function immediateChat(feed: McpEventFeed) {
       ChatService.prototype.submitMcpEventNotice.call(fake as unknown as ChatService, text),
   };
 }
+
+test("a notice queued before the sink is observed without being submitted", () => {
+  const shim = new DurableExtensionShim();
+  const seen: ExtensionNotice[] = [];
+  const submitted: string[] = [];
+  const queued = statusNotice("cut-1", "failed");
+
+  shim.sendMessage(queued);
+  assert.equal(seen.length, 0, "no observer is attached yet");
+  assert.equal(submitted.length, 0, "no sink is attached yet");
+
+  shim.setObserver((notice) => {
+    seen.push(notice);
+    return true;
+  });
+  assert.equal(seen.length, 1, "attaching the observer replays a queued notice");
+  assert.equal(submitted.length, 0, "observation does not need a chat sink");
+
+  shim.setMessageSink((text) => submitted.push(text));
+  assert.deepEqual(submitted, [queued.content], "the queued notice is still submitted once");
+  assert.equal(seen.length, 1, "the queued notice is not observed twice");
+});
 
 test("the immediate chat path drops JSON and prose status for an untracked id", async () => {
   const feed = new McpEventFeed();
@@ -1372,6 +1394,20 @@ async function declareSubscriptions(
     join(agentDir, "subscriptions.json"),
     JSON.stringify({ version: 1, subscriptions: entries }, null, 2),
   );
+}
+
+/** Make the supervisor testable without waiting for the production 30 s/5 s cadence. */
+function withFastSupervision(t: { after: (fn: () => Promise<void>) => void }): void {
+  const interval = process.env.PI_UI_MCP_SUPERVISE_MS;
+  const retries = process.env.PI_UI_MCP_SUPERVISE_RETRY_MS;
+  process.env.PI_UI_MCP_SUPERVISE_MS = "40";
+  process.env.PI_UI_MCP_SUPERVISE_RETRY_MS = "20,20,20,20,20";
+  t.after(async () => {
+    if (interval === undefined) delete process.env.PI_UI_MCP_SUPERVISE_MS;
+    else process.env.PI_UI_MCP_SUPERVISE_MS = interval;
+    if (retries === undefined) delete process.env.PI_UI_MCP_SUPERVISE_RETRY_MS;
+    else process.env.PI_UI_MCP_SUPERVISE_RETRY_MS = retries;
+  });
 }
 
 test("restores a persisted active subscription from its acknowledged cursor", async (t) => {
@@ -2833,4 +2869,341 @@ test("a declaration with an unpaired surrogate is skipped instead of throwing", 
   // The same malformed component can reach the identity helper from an
   // adapter result; it must stay total rather than throwing a URIError.
   assert.doesNotThrow(() => deriveStableId(loneSurrogate, "hub", {}));
+});
+
+/** Deliver one adapter status frame through the runtime's installed observer. */
+function notifyStatus(
+  runtime: Awaited<ReturnType<typeof startMcpRuntime>>,
+  subscription: Record<string, unknown>,
+): void {
+  const shim = runtime.shim as unknown as { observer?: (value: unknown) => unknown };
+  assert.ok(shim.observer, "the runtime must install its observer");
+  shim.observer({
+    customType: "mcp-events-status",
+    details: { subscriptions: [subscription] },
+  });
+}
+
+test("a cut declared stream reopens at its recorded cursor without replay", async (t) => {
+  const dataDir = await tempDir(t);
+  await withAgentConfig(t, {
+    mcpServers: {
+      stub: { command: process.execPath, args: [resolve("e2e/stub-mcp.mjs")] },
+    },
+    web: { command: process.execPath, disabled: true },
+  });
+  await declareSubscriptions([{ server: "stub", name: "stub-cut", arguments: {} }]);
+
+  const runtime = await startMcpRuntime({ dataDir });
+  const feed = new McpEventFeed(runtime.subscriptionRegistry);
+  await feed.hydrate();
+  runtime.setObserver((notice) => feed.ingest(notice));
+  const stableId = deriveStableId("stub", "stub-cut", {});
+  try {
+    // Two real events land and the cursor is committed before the stream cut.
+    await waitFor(
+      () => feed.findByStableId(stableId)?.cursor === "cut:2",
+      "the second cut event and its cursor",
+    );
+    assert.equal(
+      runtime.subscriptionRegistry?.findByStableId(stableId)?.cursor,
+      "cut:2",
+      "the registry owns the cursor the reopen will use",
+    );
+    const first = runtime.restoredSubscriptions.find((record) => record.stableId === stableId);
+    assert.ok(first);
+    assert.ok(first.id);
+    assert.equal(feed.state.events.filter((event) => event.id.startsWith("cut-")).length, 2);
+
+    // The fixture's notifications/events/terminated is the only trigger: the
+    // runtime must turn that terminal status into a reopen at cut:2.
+    await waitFor(
+      () =>
+        runtime.restoredSubscriptions.some(
+          (record) => record.stableId === stableId && record.id !== first.id,
+        ),
+      "the first reopen after the terminated stream",
+    );
+    const second = runtime.restoredSubscriptions.find((record) => record.stableId === stableId);
+    assert.ok(second);
+    assert.equal(second.cursor, "cut:2", "the clean close keeps the previous cursor");
+
+    // The replacement closes cleanly with no event of its own. Its lifecycle
+    // also comes from the fixture: reopening again must still send cut:2; the
+    // fixture would emit an unexpected event for null.
+    await waitFor(
+      () => feed.findByStableId(stableId)?.cursor === "cut:3",
+      "cut:3 delivered from the reopened stream",
+    );
+
+    const ids = feed.state.events
+      .map((event) => event.id)
+      .filter((id) => id.startsWith("cut-"))
+      .sort();
+    assert.deepEqual(ids, ["cut-1", "cut-2", "cut-3"]);
+    assert.equal(new Set(ids).size, ids.length, "no event was replayed");
+    assert.equal(runtime.subscriptionRegistry?.findByStableId(stableId)?.cursor, "cut:3");
+
+    const rows = runtime.restoredSubscriptions.filter((record) => record.stableId === stableId);
+    assert.equal(rows.length, 1, "the dead adapter id was retired");
+    assert.notEqual(rows[0]?.id, first.id);
+    assert.deepEqual(rows[0]?.arguments, {}, "the reopen kept the declared arguments");
+    const internals = runtime as unknown as {
+      adapterStableIds: Map<string, string>;
+    };
+    assert.equal(
+      internals.adapterStableIds.get(first.id),
+      undefined,
+      "late traffic from the dead id is ignored",
+    );
+  } finally {
+    runtime.setObserver(undefined);
+    await runtime.close();
+  }
+});
+
+test("a declared stream that exhausts its supervised retry budget stays stalled", async (t) => {
+  withFastSupervision(t);
+  const dataDir = await tempDir(t);
+  await withAgentConfig(t, {
+    mcpServers: {
+      stub: { command: process.execPath, args: [resolve("e2e/stub-mcp.mjs")] },
+    },
+    web: { command: process.execPath, disabled: true },
+  });
+  await declareSubscriptions([{ server: "stub", name: "stub-cut", arguments: {} }]);
+
+  const runtime = await startMcpRuntime({ dataDir });
+  const feed = new McpEventFeed(runtime.subscriptionRegistry);
+  await feed.hydrate();
+  const notices: string[] = [];
+  runtime.setObserver((notice) => {
+    feed.ingest(notice);
+  });
+  runtime.setSubmit((text, options) => {
+    if (options.customType === "mcp-recovery" && text.startsWith(MCP_STATUS_HEAD)) {
+      notices.push(text);
+    }
+  });
+  const stableId = deriveStableId("stub", "stub-cut", {});
+  const original = runtime.shim.callTool.bind(runtime.shim);
+  let subscribes = 0;
+  runtime.shim.callTool = async (name, params, signal) => {
+    const action =
+      typeof params === "object" && params !== null
+        ? (params as { action?: unknown }).action
+        : undefined;
+    if (name === "mcp_events" && action === "subscribe") {
+      subscribes += 1;
+      // The boot subscribe is real; every supervised reopen fails so the
+      // five-attempt budget is spent against a server that stays down.
+      if (subscribes > 1) {
+        return {
+          content: [],
+          isError: true,
+          details: { error: "temporary stream cut" },
+        } as never;
+      }
+    }
+    return original(name, params, signal);
+  };
+  try {
+    await waitFor(
+      () => feed.findByStableId(stableId)?.cursor === "cut:2",
+      "the cut stream's recorded cursor",
+    );
+    await waitFor(
+      () =>
+        runtime.subscriptionRegistry?.findByStableId(stableId)?.state === "stalled" &&
+        notices.some((text) => /is stalled/.test(text)),
+      "the exhausted supervised stream to be stalled and announced",
+    );
+    const saved = runtime.subscriptionRegistry?.findByStableId(stableId);
+    assert.equal(saved?.status, "failed");
+    assert.equal(saved?.state, "stalled");
+    assert.equal(saved?.enabled, false);
+    assert.equal(saved?.recoveryFailures, 5, "five failed attempts exhaust the episode");
+    const internals = runtime as unknown as {
+      supervision: Map<string, { attempts: number; terminal: boolean }>;
+    };
+    assert.equal(internals.supervision.get(stableId)?.attempts, 5);
+    assert.equal(internals.supervision.get(stableId)?.terminal, true);
+
+    const stalled = notices.filter((text) => /is stalled/.test(text));
+    assert.equal(stalled.length, 1, "the terminal episode is announced exactly once");
+    assert.match(stalled[0] ?? "", /stub\/stub-cut/);
+    assert.match(stalled[0] ?? "", /temporary stream cut/);
+    assert.match(stalled[0] ?? "", /since /);
+
+    const afterTerminal = subscribes;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(subscribes, afterTerminal, "a stalled episode is not retried");
+    assert.equal(
+      notices.filter((text) => /is stalled/.test(text)).length,
+      1,
+      "later supervisor ticks do not repeat the terminal notice",
+    );
+  } finally {
+    runtime.setObserver(undefined);
+    runtime.setSubmit(undefined);
+    await runtime.close();
+  }
+});
+
+test("reload resets a stalled episode and announces one recovery", async (t) => {
+  withFastSupervision(t);
+  const dataDir = await tempDir(t);
+  await withAgentConfig(t, {
+    mcpServers: {
+      stub: { command: process.execPath, args: [resolve("e2e/stub-mcp.mjs")] },
+    },
+    web: { command: process.execPath, disabled: true },
+  });
+  await declareSubscriptions([{ server: "stub", name: "stub-cut", arguments: {} }]);
+
+  const runtime = await startMcpRuntime({ dataDir });
+  const feed = new McpEventFeed(runtime.subscriptionRegistry);
+  await feed.hydrate();
+  const notices: string[] = [];
+  runtime.setObserver((notice) => {
+    feed.ingest(notice);
+  });
+  runtime.setSubmit((text, options) => {
+    if (options.customType === "mcp-recovery" && text.startsWith(MCP_STATUS_HEAD)) {
+      notices.push(text);
+    }
+  });
+  const stableId = deriveStableId("stub", "stub-cut", {});
+  const original = runtime.shim.callTool.bind(runtime.shim);
+  let subscribes = 0;
+  let failSubscribes = true;
+  runtime.shim.callTool = async (name, params, signal) => {
+    const action =
+      typeof params === "object" && params !== null
+        ? (params as { action?: unknown }).action
+        : undefined;
+    if (name === "mcp_events" && action === "subscribe") {
+      subscribes += 1;
+      if (failSubscribes && subscribes > 1) {
+        return {
+          content: [],
+          isError: true,
+          details: { error: "temporary stream cut" },
+        } as never;
+      }
+    }
+    return original(name, params, signal);
+  };
+  try {
+    await waitFor(
+      () =>
+        runtime.subscriptionRegistry?.findByStableId(stableId)?.state === "stalled" &&
+        notices.some((text) => /is stalled/.test(text)),
+      "the exhausted supervised stream to be stalled and announced",
+    );
+    const beforeReload = subscribes;
+    assert.equal(
+      notices.filter((text) => /is stalled/.test(text)).length,
+      1,
+      "one terminal notice precedes the reset",
+    );
+
+    failSubscribes = false;
+    await runtime.reload("subscriptions");
+    await waitFor(
+      () => notices.some((text) => /is active again/.test(text)),
+      "the first successful reopen after the reset",
+    );
+    assert.ok(subscribes > beforeReload, "the reset allows another attempt");
+    assert.equal(
+      notices.filter((text) => /is stalled/.test(text)).length,
+      1,
+      "the old terminal notice is not repeated",
+    );
+    const recovered = notices.filter((text) => /is active again/.test(text));
+    assert.equal(recovered.length, 1, "recovery is announced exactly once");
+    assert.match(recovered[0] ?? "", /stub\/stub-cut/);
+    assert.equal(
+      runtime.subscriptionRegistry?.findByStableId(stableId)?.state,
+      "active",
+      "the recovered row is no longer stalled",
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(
+      notices.filter((text) => /is active again/.test(text)).length,
+      1,
+      "later healthy ticks do not repeat the recovery",
+    );
+  } finally {
+    runtime.setObserver(undefined);
+    runtime.setSubmit(undefined);
+    await runtime.close();
+  }
+});
+
+test("a declared stream the server no longer knows is dropped instead of retried", async (t) => {
+  const dataDir = await tempDir(t);
+  await withAgentConfig(t, {
+    mcpServers: {
+      stub: { command: process.execPath, args: [resolve("e2e/stub-mcp.mjs")] },
+    },
+    web: { command: process.execPath, disabled: true },
+  });
+  await declareSubscriptions([{ server: "stub", name: "stub-silent", arguments: {} }]);
+
+  const runtime = await startMcpRuntime({ dataDir });
+  runtime.setObserver(() => undefined);
+  const stableId = deriveStableId("stub", "stub-silent", {});
+  const first = runtime.restoredSubscriptions.find((record) => record.stableId === stableId);
+  assert.ok(first);
+  let subscribes = 0;
+  const original = runtime.shim.callTool.bind(runtime.shim);
+  runtime.shim.callTool = async (name, params, signal) => {
+    if (
+      name === "mcp_events" &&
+      typeof params === "object" &&
+      params !== null &&
+      (params as { action?: unknown }).action === "subscribe"
+    ) {
+      subscribes += 1;
+      return {
+        content: [],
+        isError: true,
+        details: { error: "unknown subscription: expired" },
+      } as never;
+    }
+    return original(name, params, signal);
+  };
+  try {
+    // The silent fixture sends no traffic that could clear the reopen timer,
+    // so this terminal status deterministically exercises the drop path.
+    notifyStatus(runtime, {
+      id: first.id,
+      stableId,
+      server: "stub",
+      name: "stub-silent",
+      status: "ended",
+    });
+    await waitFor(
+      () => runtime.isSubscriptionDropped(stableId),
+      "the rejected subscription to be dropped",
+    );
+    assert.equal(subscribes, 1);
+    await waitFor(
+      () => runtime.subscriptionRegistry?.findByStableId(stableId)?.status === "cancelled",
+      "the dropped record to be cancelled",
+    );
+
+    // Long enough for the next 2 s retry. A dropped identity must not try it.
+    await new Promise((resolve) => setTimeout(resolve, 2_200));
+    assert.equal(subscribes, 1, "a rejected subscription is not retried");
+    assert.deepEqual(
+      runtime.restoredSubscriptions.filter((record) => record.stableId === stableId),
+      [],
+    );
+  } finally {
+    runtime.setObserver(undefined);
+    await runtime.close();
+  }
 });

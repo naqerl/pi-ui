@@ -1,4 +1,5 @@
 import {
+  createContext,
   Fragment,
   lazy,
   memo,
@@ -7,6 +8,7 @@ import {
   type RefObject,
   Suspense,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -14,6 +16,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import type { BuiltinJob } from "../shared/dashboard";
 import type { MemoryPathMatch, MemoryReadRange, MemoryToolDetails } from "../shared/memory";
 import { pageIdFromPath, taskDeepLinkFromLocation } from "../shared/pages";
@@ -42,9 +45,18 @@ import {
   type BackgroundJobsKind,
   BackgroundJobsSheet,
 } from "./BackgroundJobs";
+import { ComposerPalette } from "./ComposerPalette";
+import { type ChatReply, composeReplyText, replyExcerpt, splitLeadingQuote } from "./chat-reply";
 import { Button } from "./components/ui/button";
 import { Textarea } from "./components/ui/textarea";
+import {
+  type ComposerCommand,
+  commandQuery,
+  composerCommands,
+  matchCommands,
+} from "./composer-commands";
 import { readPlanTaskDraft, writePlanTaskDraft } from "./composer-preferences";
+import { copyText } from "./copy-text";
 import { DiagramPart } from "./DiagramPart";
 import { EmptyCaption } from "./EmptyCaption";
 import { haptic } from "./haptics";
@@ -55,6 +67,7 @@ import {
   ChevronUpIcon,
   CloseIcon,
   NoticeIcon,
+  ReplyIcon,
   SearchIcon,
 } from "./icons";
 import { DeferredMarkdown, loadMarkdown } from "./lazy-markdown";
@@ -68,7 +81,7 @@ import { RunErrorHeader } from "./RunErrorHeader";
 import { rememberRecentTask } from "./recent-tasks";
 import type { ChatStats } from "./StatsView";
 import { TaskCycleHud } from "./TaskCycleHud";
-import { createTask } from "./task-client";
+import { createTask, removeTask } from "./task-client";
 import {
   TaskDockComposerProvider,
   type TaskDockSession,
@@ -83,13 +96,196 @@ import {
   type TimelineGroup,
 } from "./timeline-groups";
 import type { SendOutcome, TimelineItem } from "./use-chat";
+import { useMessageContextMenu } from "./use-context-menu";
 import { type DockPhase, useDockScan } from "./use-dock-scan";
 import { usePager } from "./use-pager";
 import { type PresenceState, usePresence, useReducedMotion } from "./use-presence";
 import { useStickToBottom } from "./use-stick-to-bottom";
 import { type TaskCycleHint, useTaskCycle } from "./use-task-cycle";
+import { useWide } from "./use-wide";
 import { WorkingIndicator } from "./WorkingIndicator";
 import { workingWord } from "./working-state";
+
+interface ChatReplyStore {
+  replies: Record<string, ChatReply>;
+  setReply: (key: string, reply: ChatReply) => void;
+  clearReply: (key: string) => void;
+}
+
+const ChatReplyContext = createContext<ChatReplyStore | null>(null);
+
+/** One reply per chat surface, above the pager so a page switch leaves it in place. */
+export function ChatReplyProvider({ children }: { children: ReactNode }) {
+  const [replies, setReplies] = useState<Record<string, ChatReply>>({});
+  const setReply = useCallback((key: string, reply: ChatReply) => {
+    setReplies((current) => ({ ...current, [key]: reply }));
+  }, []);
+  const clearReply = useCallback((key: string) => {
+    setReplies((current) => {
+      if (current[key] === undefined) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  }, []);
+  const value = useMemo(() => ({ replies, setReply, clearReply }), [replies, setReply, clearReply]);
+  return <ChatReplyContext.Provider value={value}>{children}</ChatReplyContext.Provider>;
+}
+
+/** The reply held for one surface; a null key has no reply and no way to set one. */
+export function useChatReply(key: string | null) {
+  const store = useContext(ChatReplyContext);
+  const reply = key === null ? null : (store?.replies[key] ?? null);
+  const setReply = useCallback(
+    (entry: ChatReply) => {
+      if (key !== null) store?.setReply(key, entry);
+    },
+    [key, store],
+  );
+  const clearReply = useCallback(() => {
+    if (key !== null) store?.clearReply(key);
+  }, [key, store]);
+  return { reply, setReply, clearReply };
+}
+
+interface MessageActionsMenuProps {
+  point: { x: number; y: number };
+  message: ChatMessage;
+  surfaceKey: string;
+  onClose: () => void;
+}
+
+/** A small portal popover; the action list is the extension point for a future Delete item. */
+function MessageActionsMenu({ point, message, surfaceKey, onClose }: MessageActionsMenuProps) {
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const firstRef = useRef<HTMLButtonElement | null>(null);
+  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const { setReply } = useChatReply(surfaceKey);
+
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (menu === null) return;
+    const box = menu.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const edge = 8;
+    const offsetLeft = viewport?.offsetLeft ?? 0;
+    const offsetTop = viewport?.offsetTop ?? 0;
+    const width = viewport?.width ?? window.innerWidth;
+    const height = viewport?.height ?? window.innerHeight;
+    setPosition({
+      left: Math.max(offsetLeft + edge, Math.min(point.x, offsetLeft + width - box.width - edge)),
+      top: Math.max(offsetTop + edge, Math.min(point.y, offsetTop + height - box.height - edge)),
+    });
+  }, [point]);
+
+  useEffect(() => {
+    firstRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      const menu = menuRef.current;
+      if (menu !== null && event.target instanceof Node && menu.contains(event.target)) return;
+      onClose();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onClose, true);
+    window.addEventListener("resize", onClose);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onClose, true);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [onClose]);
+
+  useEffect(() => {
+    if (copyState === "idle") return;
+    const timer = window.setTimeout(onClose, 1200);
+    return () => window.clearTimeout(timer);
+  }, [copyState, onClose]);
+
+  const actions = [
+    {
+      id: "reply",
+      label: "Reply",
+      testId: "message-menu-reply",
+      run: () => {
+        setReply({
+          messageId: message.id,
+          text: message.text,
+          excerpt: replyExcerpt(message.text),
+        });
+        onClose();
+      },
+    },
+    {
+      id: "copy",
+      label: copyState === "idle" ? "Copy" : copyState === "copied" ? "Copied" : "Copy failed",
+      testId: "message-menu-copy",
+      run: () => {
+        void copyText(message.text).then((ok) => setCopyState(ok ? "copied" : "failed"));
+      },
+    },
+  ];
+
+  return createPortal(
+    <div
+      ref={menuRef}
+      role="menu"
+      data-testid="message-menu"
+      aria-label="Message actions"
+      onContextMenu={(event) => event.preventDefault()}
+      style={{
+        left: position?.left ?? point.x,
+        top: position?.top ?? point.y,
+        visibility: position === null ? "hidden" : undefined,
+      }}
+      className="fixed z-50 flex w-40 flex-col gap-xs rounded-md border border-border bg-surface p-sm text-foreground shadow-lg backdrop-blur-md"
+    >
+      {actions.map((action, index) => (
+        <button
+          key={action.id}
+          ref={index === 0 ? firstRef : undefined}
+          type="button"
+          role="menuitem"
+          data-testid={action.testId}
+          className="w-full rounded-sm px-lg py-md text-left font-mono text-[11px] leading-4 text-foreground hover:bg-foreground/5 focus-visible:bg-foreground/5 focus-visible:outline-none"
+          onClick={action.run}
+        >
+          {action.label}
+        </button>
+      ))}
+    </div>,
+    document.body,
+  );
+}
+
+/** A user message: leading `>` lines paint as a quote block above the body. */
+function UserMessageText({ text }: { text: string }) {
+  const quoted = splitLeadingQuote(text);
+  if (quoted === null) {
+    return <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</div>;
+  }
+  return (
+    <div className="flex flex-col gap-md">
+      <blockquote
+        data-testid="message-quote"
+        className="whitespace-pre-wrap border-l-2 border-foreground/30 pl-xl text-muted-foreground [overflow-wrap:anywhere]"
+      >
+        {quoted.quote}
+      </blockquote>
+      {quoted.body.length > 0 && (
+        <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{quoted.body}</div>
+      )}
+    </div>
+  );
+}
 
 interface ChatViewProps {
   timeline: TimelineItem[];
@@ -233,9 +429,9 @@ function useDelayedFlag(active: boolean, delayMs: number): boolean {
 }
 
 /**
- * The transcript's placeholder while the first snapshot is in flight. It fills the reading
- * area so hydration replaces it in place instead of letting the composer move, and it is
- * only mounted when the transcript has no live rows of its own.
+ * The transcript's single placeholder while the first snapshot is in flight. It is only
+ * mounted when the transcript has no live rows of its own, and the reserved reading area
+ * keeps the composer in place when hydration replaces it with the transcript.
  */
 function TranscriptLoadingCard() {
   return (
@@ -243,14 +439,9 @@ function TranscriptLoadingCard() {
       data-testid="chat-loading"
       role="status"
       aria-live="polite"
-      className="theme-radius flex min-h-40 flex-1 flex-col justify-center gap-xl border border-border bg-surface/90 px-2xl py-2xl shadow-sm backdrop-blur-md"
+      className="theme-radius w-fit max-w-full self-center border border-border bg-surface/90 px-2xl py-xl shadow-sm backdrop-blur-md"
     >
       <span className="font-mono text-xs text-muted-foreground">Loading…</span>
-      <div aria-hidden="true" className="flex flex-col gap-lg">
-        <span className="h-2.5 w-2/3 animate-pulse rounded-sm bg-muted motion-reduce:animate-none" />
-        <span className="h-2.5 w-5/6 animate-pulse rounded-sm bg-muted [animation-delay:120ms] motion-reduce:animate-none" />
-        <span className="h-2.5 w-1/2 animate-pulse rounded-sm bg-muted [animation-delay:240ms] motion-reduce:animate-none" />
-      </div>
     </div>
   );
 }
@@ -432,10 +623,13 @@ export function MessageBubble({
   message,
   onSteer,
   onCancelQueued,
+  surfaceKey = "main",
 }: {
   message: ChatMessage;
   onSteer?: (text: string) => void;
   onCancelQueued?: (id: string) => unknown;
+  /** The composer surface a Reply from this bubble belongs to. */
+  surfaceKey?: string;
 }) {
   if (message.kind === "session-reset") {
     return (
@@ -486,16 +680,43 @@ export function MessageBubble({
     );
   }
 
+  return (
+    <TextMessageBubble
+      message={message}
+      surfaceKey={surfaceKey}
+      {...(onCancelQueued === undefined ? {} : { onCancelQueued })}
+    />
+  );
+}
+
+function TextMessageBubble({
+  message,
+  onCancelQueued,
+  surfaceKey,
+}: {
+  message: ChatMessage;
+  onCancelQueued?: (id: string) => unknown;
+  surfaceKey: string;
+}) {
+  const menu = useMessageContextMenu();
   const mine = message.role === "user";
   const framed = mine || message.isError === true || message.partial === true;
   return (
+    // biome-ignore lint/a11y/useSemanticElements: a message row is the context-menu target and its text must stay selectable.
     <div
+      {...menu.handlers}
       data-message-id={message.id}
       data-role={message.role}
+      data-message-row=""
+      data-press-armed={menu.armed ? "true" : undefined}
       data-pending-steer={message.pendingSteer ? "true" : undefined}
       data-pending-queue={message.pendingQueue ? "true" : undefined}
       data-pending-send={message.pendingSend ? "true" : undefined}
       data-steer-error={message.steerError === undefined ? undefined : "true"}
+      role="button"
+      tabIndex={0}
+      aria-label={`Message from the ${message.role}, menu with Shift+F10`}
+      style={{ WebkitTouchCallout: "none" }}
       className={cn(
         "theme-radius isolate w-fit min-w-0 max-w-[85%] bg-surface px-xl py-lg text-sm leading-relaxed [overflow-wrap:anywhere]",
         mine ? "ml-auto" : "mr-auto",
@@ -506,6 +727,7 @@ export function MessageBubble({
         message.isError && "border-destructive text-destructive",
         message.partial && "border-dashed",
         message.partial && !message.isError && "border-muted-foreground/70",
+        menu.armed && "bg-muted",
       )}
     >
       {message.pendingQueue && (
@@ -566,12 +788,18 @@ export function MessageBubble({
         </div>
       )}
       {mine
-        ? message.text.length > 0 && (
-            <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{message.text}</div>
-          )
+        ? message.text.length > 0 && <UserMessageText text={message.text} />
         : message.text.length > 0 && <AssistantReply message={message} />}
       <MessageParts parts={message.parts} />
       <MessageTime timestamp={message.timestamp} />
+      {menu.menu !== null && (
+        <MessageActionsMenu
+          point={menu.menu}
+          message={message}
+          surfaceKey={surfaceKey}
+          onClose={menu.close}
+        />
+      )}
     </div>
   );
 }
@@ -1270,6 +1498,11 @@ export function Composer({
   planDraft = false,
   dockSwap = true,
   dockPhase = "settled",
+  commands,
+  fullscreen = false,
+  onExitFullscreen,
+  runControls = true,
+  replyKey = null,
 }: {
   tasksPage: boolean;
   /** When set, @project suggestions work even if this is not the create-task composer. */
@@ -1304,6 +1537,16 @@ export function Composer({
   dockSwap?: boolean;
   /** The top-line sweep phase; the action lanes share the cell's third slot. */
   dockPhase?: DockPhase;
+  /** Slash commands drawn as ghost text in the composer's own space. */
+  commands?: ComposerCommand[];
+  /** The tasks page is showing the open task's body at full width. */
+  fullscreen?: boolean;
+  /** Escape in the dock leaves full screen instead of touching the draft. */
+  onExitFullscreen?: () => void;
+  /** Stop/steer need a transport that can interrupt; bots hide them rather than no-op. */
+  runControls?: boolean;
+  /** The surface whose reply bar sits above this composer's textarea. */
+  replyKey?: string | null;
   /** A successful Retry consumes the exact draft that was restored for its failed row. */
   clearDraft?: {
     key: string;
@@ -1312,6 +1555,7 @@ export function Composer({
     request: number;
   } | null;
 }) {
+  const reply = useChatReply(replyKey);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const key = draftKey ?? "default";
   const value = drafts[key] ?? "";
@@ -1323,6 +1567,12 @@ export function Composer({
   const [caret, setCaret] = useState<number | null>(null);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [commandIndex, setCommandIndex] = useState(0);
+  const [commandIndexQuery, setCommandIndexQuery] = useState<string | null>(null);
+  const [commandDismissed, setCommandDismissed] = useState<string | null>(null);
+  const [commandError, setCommandError] = useState<string | null>(null);
+  const paletteRef = useRef<HTMLDivElement>(null);
+  const commandPaletteOpen = useRef(false);
   const [backlog, setBacklog] = useState(false);
   const backlogPress = useRef<{ timer: number; x: number; y: number } | null>(null);
   const suppressAddClick = useRef(false);
@@ -1333,6 +1583,23 @@ export function Composer({
   const suggestions = mention === null ? [] : projectSuggestions(projects, mention.query);
   const suggesting = mention !== null && dismissedAt !== mention.start && suggestions.length > 0;
   const active = suggesting ? Math.min(activeIndex, suggestions.length - 1) : -1;
+  const query = commands === undefined ? null : commandQuery(value);
+  const commandMatches = useMemo(
+    () => (commands === undefined || query === null ? null : matchCommands(commands, query)),
+    [commands, query],
+  );
+  const commandOpen =
+    query !== null &&
+    commandMatches !== null &&
+    commandMatches.matches.length > 0 &&
+    commandDismissed !== query;
+  const commandActive =
+    commandOpen && commandMatches !== null
+      ? commandIndexQuery === query
+        ? Math.min(Math.max(commandIndex, 0), commandMatches.matches.length - 1)
+        : commandMatches.index
+      : -1;
+  const shownError = error ?? commandError;
   const attachments = useAttachments();
   const attachmentsRef = useRef(attachments.items);
   attachmentsRef.current = attachments.items;
@@ -1347,8 +1614,13 @@ export function Composer({
   const rowWidthRef = useRef<number | null>(null);
 
   const hasText = value.trim().length > 0;
+  const steering = running && runControls;
   // A task still needs a title; a chat message can be images alone.
-  const canSend = !uploading && !failed && (hasText || (!tasksPage && readyIds.length > 0));
+  const canSend =
+    !uploading &&
+    !failed &&
+    (!running || runControls) &&
+    (hasText || (!tasksPage && readyIds.length > 0));
 
   // Retrying from the failed row clears only the draft it restored; text typed since wins.
   // Match the draft key and the raw submitted text, not a parsed title or another target.
@@ -1469,6 +1741,32 @@ export function Composer({
     if (element.value.length === 0) element.setSelectionRange(0, 0);
   }, [value, resizeTextarea]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: value and matches drive the autosize and palette growth
+  useLayoutEffect(() => {
+    const element = textareaRef.current;
+    const wasOpen = commandPaletteOpen.current;
+    commandPaletteOpen.current = commandOpen;
+    resizeTextarea();
+    if (!commandOpen || commandActive < 0) {
+      // The overlay can make the composer taller than its text; restore the text height.
+      if (wasOpen && element !== null) {
+        element.style.height = "";
+        resizeTextarea();
+      }
+      return;
+    }
+    const overlay = paletteRef.current;
+    if (element === null || overlay === null) return;
+    const style = getComputedStyle(element);
+    const borderY =
+      (Number.parseFloat(style.borderTopWidth) || 0) +
+      (Number.parseFloat(style.borderBottomWidth) || 0);
+    const needed = overlay.scrollHeight + borderY;
+    const current = Number.parseFloat(element.style.height) || 0;
+    if (needed > current) element.style.height = `${needed}px`;
+    element.style.overflowY = "hidden";
+  }, [commandActive, commandMatches, commandOpen, resizeTextarea, value]);
+
   useEffect(() => {
     const row = rowRef.current;
     if (!row) return;
@@ -1503,6 +1801,8 @@ export function Composer({
     if (!canSend) return;
     const element = textareaRef.current;
     const text = value;
+    const held = reply.reply;
+    const outgoing = held === null ? text : composeReplyText(held.excerpt, text);
     const ids = readyIds;
     const sentKeys = attachments.items.map((item) => item.key);
     const parsed = tasksPage ? parseProjectToken(text, projects) : null;
@@ -1529,7 +1829,7 @@ export function Composer({
         { key, text },
       );
     } else {
-      sent = await send(text, mode, ids);
+      sent = await send(outgoing, mode, ids);
     }
     if (!sent) {
       // A draft typed while the request was pending wins over the rejected text.
@@ -1545,7 +1845,26 @@ export function Composer({
       return;
     }
     haptic();
+    reply.clearReply();
     if (backlog) setBacklog(false);
+  };
+
+  const runCommand = async (command: ComposerCommand) => {
+    if (command.unavailable !== null) return;
+    const outcome = await command.run();
+    if (outcome !== null) {
+      setCommandError(outcome);
+      return;
+    }
+    setCommandError(null);
+    draftRevision.current += 1;
+    setValue("");
+    const element = textareaRef.current;
+    if (element === null) return;
+    element.value = "";
+    resizeTextarea();
+    element.focus({ preventScroll: true });
+    element.setSelectionRange(0, 0);
   };
 
   const accept = (name: string) => {
@@ -1569,7 +1888,7 @@ export function Composer({
       data-testid="composer-form"
       onSubmit={(event) => {
         event.preventDefault();
-        void submit(running ? "steer" : "queue");
+        void submit(steering ? "steer" : "queue");
       }}
       onDragOver={(event) => {
         if (![...event.dataTransfer.types].includes("Files")) return;
@@ -1593,14 +1912,36 @@ export function Composer({
           onAccept={(item) => accept(item.name)}
         />
       )}
-      {error !== null && (
+      {reply.reply !== null && (
+        <div
+          data-testid="composer-reply"
+          className="flex items-center gap-lg border-b border-border/70 px-xl py-sm"
+        >
+          <ReplyIcon size={14} className="shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate font-mono text-[11px] leading-4 text-muted-foreground">
+            {reply.reply.excerpt}
+          </span>
+          <button
+            type="button"
+            aria-label="Cancel reply"
+            data-testid="composer-reply-cancel"
+            className="grid size-5 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+            onClick={() => {
+              reply.clearReply();
+            }}
+          >
+            <CloseIcon size={12} />
+          </button>
+        </div>
+      )}
+      {shownError !== null && (
         <p
           id="composer-error"
           role="alert"
           data-testid="composer-error"
           className="px-xl pt-md font-mono text-[11px] leading-4 text-destructive"
         >
-          {error}
+          {shownError}
         </p>
       )}
       <AttachmentStrip items={attachments.items} onRemove={removeAttachment} />
@@ -1619,96 +1960,144 @@ export function Composer({
             <PlusIcon />
           </Button>
         </div>
-        <Textarea
-          ref={textareaRef}
-          data-testid={inputTestId}
-          aria-invalid={error !== null ? true : undefined}
-          aria-errormessage={error !== null ? "composer-error" : undefined}
-          aria-label={inputLabel ?? (tasksPage ? "New task" : "Message")}
-          rows={1}
-          className={cn("bg-transparent", backlog && "placeholder:text-muted-foreground/60")}
-          value={value}
-          aria-autocomplete={mentions ? "list" : undefined}
-          aria-controls={suggesting ? "project-suggestions" : undefined}
-          aria-activedescendant={suggesting ? `project-suggestion-${active}` : undefined}
-          onSelect={(event) => {
-            if (mentions) setCaret(event.currentTarget.selectionStart);
-          }}
-          onBlur={() => setCaret(null)}
-          placeholder={
-            placeholder ?? (tasksPage ? (backlog ? "New backlog task" : "New task") : "Message pi")
-          }
-          onChange={(event) => {
-            draftRevision.current += 1;
-            setValue(event.target.value);
-            if (mentions) {
-              setCaret(event.target.selectionStart);
-              setActiveIndex(0);
-              setDismissedAt(null);
+        <div className="relative min-w-0 flex-1">
+          <Textarea
+            ref={textareaRef}
+            data-testid={inputTestId}
+            aria-invalid={shownError !== null ? true : undefined}
+            aria-errormessage={shownError !== null ? "composer-error" : undefined}
+            aria-label={inputLabel ?? (tasksPage ? "New task" : "Message")}
+            rows={1}
+            className={cn("bg-transparent", backlog && "placeholder:text-muted-foreground/60")}
+            value={value}
+            aria-autocomplete={mentions ? "list" : undefined}
+            aria-controls={suggesting ? "project-suggestions" : undefined}
+            aria-activedescendant={suggesting ? `project-suggestion-${active}` : undefined}
+            onSelect={(event) => {
+              if (mentions) setCaret(event.currentTarget.selectionStart);
+            }}
+            onBlur={() => setCaret(null)}
+            placeholder={
+              placeholder ??
+              (tasksPage ? (backlog ? "New backlog task" : "New task") : "Message pi")
             }
-            if (error !== null) onDismissError();
-          }}
-          onPaste={(event) => {
-            const files = [...event.clipboardData.files].filter((file) =>
-              file.type.startsWith("image/"),
-            );
-            if (files.length === 0) return;
-            event.preventDefault();
-            addAttachments(files);
-          }}
-          onKeyDown={(event) => {
-            if (suggesting && !event.nativeEvent.isComposing) {
-              const count = suggestions.length;
-              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                event.preventDefault();
-                setActiveIndex((active + (event.key === "ArrowDown" ? 1 : count - 1)) % count);
-                return;
+            onChange={(event) => {
+              draftRevision.current += 1;
+              setValue(event.target.value);
+              setCommandDismissed(null);
+              setCommandIndexQuery(null);
+              if (commandError !== null) setCommandError(null);
+              if (mentions) {
+                setCaret(event.target.selectionStart);
+                setActiveIndex(0);
+                setDismissedAt(null);
               }
-              if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
-                event.preventDefault();
-                const item = suggestions[active];
-                if (item !== undefined) accept(item.name);
-                return;
-              }
-              if (event.key === "Escape") {
-                event.preventDefault();
-                event.stopPropagation();
-                setDismissedAt(mention?.start ?? null);
-                return;
-              }
-            }
-            // ArrowUp in an empty composer takes back the newest steer the run has not reached.
-            if (
-              event.key === "ArrowUp" &&
-              unsendSteer !== undefined &&
-              value.length === 0 &&
-              attachments.items.length === 0 &&
-              !event.shiftKey &&
-              !event.altKey &&
-              !event.metaKey &&
-              !event.ctrlKey &&
-              !event.nativeEvent.isComposing
-            ) {
+              if (error !== null) onDismissError();
+            }}
+            onPaste={(event) => {
+              const files = [...event.clipboardData.files].filter((file) =>
+                file.type.startsWith("image/"),
+              );
+              if (files.length === 0) return;
               event.preventDefault();
-              void unsendSteer().then((steer) => {
-                if (steer === null) return;
-                draftRevision.current += 1;
-                setValue(steer.text);
-                if (steer.attachments !== undefined) attachments.restore(steer.attachments);
-                const element = textareaRef.current;
-                if (element === null) return;
-                requestAnimationFrame(() =>
-                  element.setSelectionRange(steer.text.length, steer.text.length),
-                );
-              });
-              return;
-            }
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              void submit(running ? "steer" : "queue");
-            }
-          }}
-        />
+              addAttachments(files);
+            }}
+            onKeyDown={(event) => {
+              if (commandOpen && commandMatches !== null && !event.nativeEvent.isComposing) {
+                const count = commandMatches.matches.length;
+                if (event.key === "Tab" || event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  const step =
+                    event.key === "ArrowUp" || (event.key === "Tab" && event.shiftKey) ? -1 : 1;
+                  const next = (commandActive + step + count) % count;
+                  setCommandIndex(next);
+                  setCommandIndexQuery(query);
+                  return;
+                }
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  const selected: ComposerCommand | undefined =
+                    commandMatches.matches[commandActive]?.command;
+                  if (selected !== undefined && selected.unavailable === null) {
+                    void runCommand(selected);
+                  }
+                  return;
+                }
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setCommandDismissed(query);
+                  return;
+                }
+              }
+              if (suggesting && !event.nativeEvent.isComposing) {
+                const count = suggestions.length;
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  setActiveIndex((active + (event.key === "ArrowDown" ? 1 : count - 1)) % count);
+                  return;
+                }
+                if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
+                  event.preventDefault();
+                  const item = suggestions[active];
+                  if (item !== undefined) accept(item.name);
+                  return;
+                }
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setDismissedAt(mention?.start ?? null);
+                  return;
+                }
+              }
+              // The palette and the mentions above own Escape first; only then does it leave
+              // full screen, so one press never dismisses two surfaces.
+              if (event.key === "Escape" && fullscreen) {
+                event.preventDefault();
+                onExitFullscreen?.();
+                return;
+              }
+              // ArrowUp in an empty composer takes back the newest steer the run has not reached.
+              if (
+                event.key === "ArrowUp" &&
+                unsendSteer !== undefined &&
+                value.length === 0 &&
+                attachments.items.length === 0 &&
+                !event.shiftKey &&
+                !event.altKey &&
+                !event.metaKey &&
+                !event.ctrlKey &&
+                !event.nativeEvent.isComposing
+              ) {
+                event.preventDefault();
+                void unsendSteer().then((steer) => {
+                  if (steer === null) return;
+                  draftRevision.current += 1;
+                  setValue(steer.text);
+                  if (steer.attachments !== undefined) attachments.restore(steer.attachments);
+                  const element = textareaRef.current;
+                  if (element === null) return;
+                  requestAnimationFrame(() =>
+                    element.setSelectionRange(steer.text.length, steer.text.length),
+                  );
+                });
+                return;
+              }
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                void submit(steering ? "steer" : "queue");
+              }
+            }}
+          />
+          {commandOpen && query !== null && commandMatches !== null && (
+            <ComposerPalette
+              ref={paletteRef}
+              value={value}
+              matches={commandMatches.matches}
+              active={commandActive}
+            />
+          )}
+        </div>
         <div className="dock-stack h-9 w-9 shrink-0 items-stretch">
           <DockAction present={tasksPage} phase={dockPhase} order={3} swap={dockSwap}>
             <Button
@@ -1743,7 +2132,7 @@ export function Composer({
             </Button>
           </DockAction>
           <DockAction
-            present={!tasksPage && running && !hasText && attachments.items.length === 0}
+            present={!tasksPage && steering && !hasText && attachments.items.length === 0}
             phase={dockPhase}
             order={3}
             swap={dockSwap}
@@ -1764,7 +2153,7 @@ export function Composer({
             </Button>
           </DockAction>
           <DockAction
-            present={!tasksPage && running && (hasText || attachments.items.length > 0)}
+            present={!tasksPage && steering && (hasText || attachments.items.length > 0)}
             phase={dockPhase}
             order={3}
             swap={dockSwap}
@@ -1782,7 +2171,7 @@ export function Composer({
               <SendIcon />
             </Button>
           </DockAction>
-          <DockAction present={!tasksPage && !running} phase={dockPhase} order={3} swap={dockSwap}>
+          <DockAction present={!tasksPage && !steering} phase={dockPhase} order={3} swap={dockSwap}>
             <Button
               type="submit"
               variant="ghost"
@@ -1858,6 +2247,7 @@ export function TranscriptRows({
   onSteer,
   onCancelQueued,
   onOpen,
+  surfaceKey = "main",
 }: {
   groups: TimelineGroup[];
   timeline: TimelineItem[];
@@ -1865,6 +2255,7 @@ export function TranscriptRows({
   onSteer?: (text: string) => void;
   onCancelQueued?: (id: string) => unknown;
   onOpen?: (run: string, trigger: HTMLButtonElement) => void;
+  surfaceKey?: string;
 }) {
   const liveKey = useMemo(
     () => liveActivityGroupKey(timeline, groups, running),
@@ -1878,6 +2269,7 @@ export function TranscriptRows({
             <MemoMessageBubble
               key={group.key}
               message={group.message}
+              surfaceKey={surfaceKey}
               {...(onSteer === undefined ? {} : { onSteer })}
               {...(onCancelQueued === undefined ? {} : { onCancelQueued })}
             />
@@ -1929,6 +2321,7 @@ export function ChatView({
 }: ChatViewProps) {
   useViewportHeight();
   const pager = usePager(PAGES.length, pageFromLocation());
+  const wide = useWide();
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const [jobsSheet, setJobsSheet] = useState<BackgroundJobsKind | null>(null);
   const closeJobsSheet = useCallback(() => {
@@ -2023,6 +2416,7 @@ export function ChatView({
   // The detail TasksView reports as open. It clears on close, so a new burst starts from
   // the most recent ring entry instead of advancing from a detail that is no longer up.
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
   const ledgerTasksRef = useRef(tasks);
   ledgerTasksRef.current = tasks;
   const [cycleHint, setCycleHint] = useState<TaskCycleHint | null>(null);
@@ -2064,6 +2458,44 @@ export function ChatView({
     },
     [resetTaskCycle],
   );
+  const commandTaskId = tasksPage
+    ? wantTaskDock
+      ? (taskDock?.taskId ?? openTaskId)
+      : openTaskId
+    : null;
+  const commandTask = useMemo(() => {
+    const task =
+      commandTaskId === null ? undefined : shownTasks.find((item) => item.id === commandTaskId);
+    return task === undefined ? null : { id: task.id, title: task.title };
+  }, [commandTaskId, shownTasks]);
+  const removeOpenTask = useCallback(
+    async (id: string) => {
+      const outcome = await removeTask(id);
+      if (!outcome.ok) return outcome.error;
+      applyTasks(outcome.ledger);
+      setOpenTaskId(null);
+      resetTaskCycle();
+      return null;
+    },
+    [applyTasks, resetTaskCycle],
+  );
+  const commands = useMemo(
+    () =>
+      composerCommands({
+        task: commandTask,
+        desktop: wide,
+        fullscreen,
+        remove: removeOpenTask,
+        toggleFullscreen: () => setFullscreen((current) => !current),
+      }),
+    [commandTask, fullscreen, removeOpenTask, wide],
+  );
+
+  // Full screen only exists over an open detail on the wide tasks page. A task change
+  // alone keeps it, so Ctrl+Tab shows the next body at the same width.
+  useEffect(() => {
+    if (openTaskId === null || pager.page !== TASKS_PAGE || !wide) setFullscreen(false);
+  }, [openTaskId, pager.page, wide]);
 
   useEffect(() => {
     return () => {
@@ -2190,57 +2622,28 @@ export function ChatView({
   const showTranscriptLoading = useDelayedFlag(hydrating, TRANSCRIPT_LOADING_DELAY_MS);
   const footerRef = useRef<HTMLDivElement | null>(null);
   const composerBodyRef = useRef<HTMLDivElement | null>(null);
-  const [dockClearance, setDockClearance] = useState(0);
-  const [dockFloor, setDockFloor] = useState(0);
+  const shellRef = useRef<HTMLDivElement | null>(null);
 
+  // The plan overlay folds the composer body to zero height, so the dock is just
+  // the top line. The plan pane reads that box through a custom property on the
+  // shell both surfaces share; a state write per ResizeObserver frame would
+  // re-render the mounted stats page, task list and transcript on every toggle.
   useLayoutEffect(() => {
+    const shell = shellRef.current;
+    if (shell === null) return;
     if (!dockOverlay) {
-      setDockClearance(0);
+      shell.style.setProperty("--dock-clearance", "0px");
       return;
     }
     const footer = footerRef.current;
     if (footer === null) return;
-    const measure = () => setDockClearance(footer.getBoundingClientRect().height);
+    const measure = () => {
+      shell.style.setProperty("--dock-clearance", `${footer.getBoundingClientRect().height}px`);
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(footer, { box: "border-box" });
     return () => observer.disconnect();
-  }, [dockOverlay]);
-
-  // The plan overlay folds the composer body to zero height, which would also
-  // shrink the dock's own box by the body's height. Keep the dock at the height
-  // the create surface measures: the collapsed body still reports its content
-  // height through scrollHeight, so the body's box can stay out of the layout
-  // without the bar moving.
-  useLayoutEffect(() => {
-    if (!dockOverlay) {
-      setDockFloor(0);
-      return;
-    }
-    const footer = footerRef.current;
-    const body = composerBodyRef.current;
-    if (footer === null || body === null) return;
-    const footerHeight = footer.getBoundingClientRect().height;
-    const bodyHeight = body.getBoundingClientRect().height;
-    setDockFloor(footerHeight - bodyHeight + body.scrollHeight);
-  }, [dockOverlay]);
-
-  // The plan overlay folds the composer body to zero height, but the dock is
-  // measured as one box on the create/list surface. Leaving the overlay must
-  // hand the body its full height back on the swap frame itself, not 220 ms
-  // later, or the dock reads 48 px short while the action lanes sweep.
-  const wasDockOverlay = useRef(dockOverlay);
-  useLayoutEffect(() => {
-    const leftOverlay = wasDockOverlay.current && !dockOverlay;
-    wasDockOverlay.current = dockOverlay;
-    if (!leftOverlay) return;
-    const body = composerBodyRef.current;
-    if (body === null) return;
-    body.style.transition = "none";
-    // Resolve the restored height while the transition is suppressed. Restoring
-    // the property afterwards changes no value, so no animation starts late.
-    void body.getBoundingClientRect();
-    body.style.transition = "";
   }, [dockOverlay]);
 
   useEffect(() => {
@@ -2545,6 +2948,7 @@ export function ChatView({
 
   const content = (
     <div
+      ref={shellRef}
       className="chat-shell min-h-0"
       data-testid="chat-shell"
       data-dock-overlay={dockOverlay ? "true" : undefined}
@@ -2604,21 +3008,13 @@ export function ChatView({
                   data-hydrating={hydrating ? "true" : undefined}
                   className={cn(
                     "mx-auto flex w-full max-w-[72ch] flex-col gap-2xl px-2xl",
-                    hydrating && "min-h-full",
+                    hydrating && "min-h-full justify-center",
                   )}
                   style={{
                     paddingTop: TRANSCRIPT_END_GAP,
                     paddingBottom: TRANSCRIPT_END_GAP,
                   }}
                 >
-                  {!ready && !showTranscriptLoading && (
-                    <p
-                      data-testid="chat-loading"
-                      className="theme-radius w-fit self-center border border-border bg-surface/90 px-xl py-md font-mono text-xs text-muted-foreground shadow-sm backdrop-blur-md"
-                    >
-                      Loading…
-                    </p>
-                  )}
                   {showTranscriptLoading && <TranscriptLoadingCard />}
                   {history?.hasEarlier === true && (
                     <EarlierMessages
@@ -2634,6 +3030,7 @@ export function ChatView({
                     onSteer={steerNotice}
                     onCancelQueued={cancelQueued}
                     onOpen={openActivity}
+                    surfaceKey="main"
                   />
                 </div>
               </main>
@@ -2650,13 +3047,14 @@ export function ChatView({
                   planning={planning}
                   activity={taskActivity}
                   ready={ready}
-                  footerClearance={dockOverlay ? dockClearance : 0}
                   onLedger={applyTasks}
                   selection={taskSelection}
                   onOpenTask={rememberOpenedTask}
                   onTaskDetailChange={handleTaskDetailChange}
                   onComposerMode={setComposerMode}
                   createFailures={createFailures}
+                  fullscreen={fullscreen}
+                  onFullscreenChange={setFullscreen}
                 />
               </Suspense>
             </section>
@@ -2700,7 +3098,6 @@ export function ChatView({
             data-testid="composer-dock"
             data-transitioning={pager.dragging || pageAnimating ? "true" : undefined}
             className="float-footer relative z-20 theme-radius"
-            style={{ minHeight: dockOverlay && dockFloor > 0 ? dockFloor : undefined }}
           >
             <div data-testid="composer-slide">
               <div className="ink-line flex items-center gap-xl border-b py-md pr-md pl-2xl">
@@ -2809,6 +3206,18 @@ export function ChatView({
                   attachTestId={wantTaskDock ? "task-agent-attach" : undefined}
                   inputLabel={wantTaskDock ? "Task message" : undefined}
                   placeholder={taskPlaceholder}
+                  commands={commands}
+                  fullscreen={fullscreen}
+                  onExitFullscreen={() => setFullscreen(false)}
+                  replyKey={
+                    wantTaskDock
+                      ? taskDock !== null
+                        ? `task:${taskDock.taskId}`
+                        : null
+                      : tasksPage
+                        ? null
+                        : "main"
+                  }
                 />
               </div>
             </div>
@@ -2840,14 +3249,16 @@ export function ChatView({
   );
 
   return (
-    <TaskLinkProvider tasks={shownTasks} openTask={openTaskFromChat}>
-      <TaskDockComposerProvider
-        onSession={setTaskDock}
-        onStatus={setTaskSurfaceStatus}
-        onRunError={setTaskRunError}
-      >
-        {content}
-      </TaskDockComposerProvider>
-    </TaskLinkProvider>
+    <ChatReplyProvider>
+      <TaskLinkProvider tasks={shownTasks} openTask={openTaskFromChat}>
+        <TaskDockComposerProvider
+          onSession={setTaskDock}
+          onStatus={setTaskSurfaceStatus}
+          onRunError={setTaskRunError}
+        >
+          {content}
+        </TaskDockComposerProvider>
+      </TaskLinkProvider>
+    </ChatReplyProvider>
   );
 }

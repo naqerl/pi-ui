@@ -24,6 +24,7 @@ import {
   type ToolSlot,
   UserEntry,
 } from "@earendil-works/pi-durable";
+import { annotateProviderLoopGuard, isProviderLoopGuard } from "../shared/loop-guard.js";
 import { parseMemoryToolDetails } from "../shared/memory.js";
 import {
   boundMcpEventBatch,
@@ -44,6 +45,7 @@ import {
   reconcileRunState,
 } from "../shared/run-health.js";
 import { steerDropReason, steerFromInboxItem } from "../shared/steers.js";
+import { leftWorking } from "../shared/tasks.js";
 import {
   type ChatMessage,
   type ContextUsage,
@@ -67,6 +69,7 @@ import {
   type StreamTextDelta,
   type StreamToolEnd,
   type StreamToolStart,
+  type Task,
   type ToolActivity,
   type TranscriptHistory,
 } from "../shared/types.js";
@@ -83,7 +86,7 @@ import {
   workingTaskIds,
 } from "./idle-nudge.js";
 import { NoticeCoalescer } from "./mcp-event-policy.js";
-import type { McpEventFeed } from "./mcp-events.js";
+import { type McpEventFeed, unattributedStatusKey } from "./mcp-events.js";
 import { MCP_OUTAGE_NOTIFY_MS } from "./mcp-outage-quiet.js";
 import { registerMcpQueueMerger, unregisterMcpQueueMerger } from "./mcp-queue-merge.js";
 import { MEDIA_TYPES, MediaError, type MediaStore } from "./media.js";
@@ -220,12 +223,14 @@ function mcpStatusNotice(
   eventFeed: McpEventFeed | undefined,
   text: string,
   knownIdentities?: Array<{ stableId: string }>,
+  fallbackId?: string,
 ): { noticeId: string; key: string; label: string } {
   const identities = knownIdentities ?? eventFeed?.statusIdentities(text) ?? [];
   // The durable id is the chip identity, so a reconnect keeps updating one row
   // even when the adapter mints a new connection id. A batch still names the
-  // subscription its first status belongs to.
-  const stableId = identities[0]?.stableId;
+  // subscription its first status belongs to; unattributed prose falls back to
+  // its server key before a random id.
+  const stableId = identities[0]?.stableId ?? fallbackId;
   return {
     noticeId: stableId === undefined ? `mcp/status#${randomUUID()}` : `mcp/status#${stableId}`,
     key: "mcp/status",
@@ -620,6 +625,8 @@ export class ChatService {
   private toolsRevision = 0;
   private eventFeed: McpEventFeed | undefined;
   private taskActivity: TaskActivityTracker | undefined;
+  /** The statuses of the last published ledger, so a task that left working forgets its row. */
+  private taskLedgerStatuses: Record<string, string> = {};
   private readonly mcpNotices = new NoticeCoalescer();
   /** Events shown by each open notice window, so an update carries the full text. */
   private readonly mcpNoticeEvents = new Map<string, unknown[]>();
@@ -888,6 +895,8 @@ export class ChatService {
       ...(activity === undefined ? {} : { activity }),
     });
     if (text === null) return;
+    // An empty composition is never a prompt; no entry, so no chip can render.
+    if (text.length === 0) return;
     this.checkingIdleNudge = true;
     const createdAt = new Date().toISOString();
     try {
@@ -1115,6 +1124,18 @@ export class ChatService {
   setTaskActivity(tracker: TaskActivityTracker): void {
     this.taskActivity = tracker;
     if (this.runState === "running") tracker.runStarted();
+  }
+
+  /**
+   * Follow the ledger's statuses so a task that stopped working forgets its idle-nudge
+   * row at once. Boot calls this once and every publish calls it beside the activity
+   * tracker; the nudge still reads the ledger itself at decision time.
+   */
+  observeTaskLedger(tasks: readonly Task[]): void {
+    const previous = this.taskLedgerStatuses;
+    this.taskLedgerStatuses = Object.fromEntries(tasks.map((task) => [task.id, task.status]));
+    const left = leftWorking(previous, tasks);
+    if (left.length > 0) this.idleNudge.forgetTasks(left);
   }
 
   mcpEventsState(): McpEventsState {
@@ -2691,7 +2712,8 @@ export class ChatService {
         this.armMcpOutageTimer(stableId);
       }
     }
-    const notice = mcpStatusNotice(this.eventFeed, text, identities);
+    const fallbackId = identities.length === 0 ? unattributedStatusKey(text) : undefined;
+    const notice = mcpStatusNotice(this.eventFeed, text, identities, fallbackId);
     const at = new Date().toISOString();
     const entry = await appendMcpNotice(this.conversation, {
       noticeId: notice.noticeId,
@@ -3635,10 +3657,15 @@ export class ChatService {
       cost: number(message.usage?.cost?.total),
     });
     if (message.stopReason === "error") {
-      const errorText =
+      const rawErrorText =
         typeof message.errorMessage === "string" && message.errorMessage.length > 0
           ? message.errorMessage
           : "model error";
+      // pi-ui owns the explanation: the provider's loop guard points at a settings
+      // menu this app does not have, and never says how to continue the chat.
+      const errorText = isProviderLoopGuard(rawErrorText)
+        ? annotateProviderLoopGuard(rawErrorText)
+        : rawErrorText;
       tracker.runFailed("error", errorText);
       // The failed attempt pi-durable commits before retrying is not a finished
       // run; only a failure with no retry in flight is the turn's outcome.

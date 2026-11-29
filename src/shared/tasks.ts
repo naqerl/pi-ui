@@ -9,6 +9,16 @@ export const TASK_ATTACHMENTS_MAX = 12;
 /** Placeholder title for a task created from the plus button, until the first message or the task agent names it. */
 export const DEFAULT_NEW_TASK_TITLE = "New task";
 
+/** Placeholder title for an agent-proposed draft, until its plan agent names it. */
+export function proposedDraftTitle(id: string): string {
+  return `Proposed ${id}`;
+}
+
+/** True when a title is still the placeholder an agent-proposed draft starts with. */
+export function isProposedDraftTitle(title: string): boolean {
+  return /^Proposed [abcdefghijkmnopqrstuvwxyz23456789]{4,8}$/.test(title);
+}
+
 export function descendantIds(tasks: readonly Task[], id: string): Set<string> {
   const children = new Map<string, string[]>();
   for (const task of tasks) {
@@ -54,8 +64,8 @@ export function isPendingStatus(status: string): boolean {
 }
 
 /**
- * True when the task's last ledger transition was a release back to open. A released task is
- * open work, but it is not working: its old activity stamps must not revive the badge.
+ * True when the task's last ledger transition was a release back to open. The idle nudge treats
+ * a released task as parked: the release's old activity stamps and naming row must not revive it.
  */
 export function isReleasedTask(task: {
   status: string;
@@ -65,6 +75,19 @@ export function isReleasedTask(task: {
   return (
     task.status === "open" && (task.releasedAt !== undefined || task.releaseReason !== undefined)
   );
+}
+
+/**
+ * The ids whose published status was `working` and whose current ledger status is not.
+ * A release, a closure and a reopen all invalidate the nudge's naming row for the task.
+ */
+export function leftWorking(
+  previous: Readonly<Record<string, string>>,
+  tasks: readonly Task[],
+): string[] {
+  return tasks
+    .filter((task) => previous[task.id] === "working" && task.status !== "working")
+    .map((task) => task.id);
 }
 
 /** Pending tasks in `blockedBy`. A done, backlog or proposed dependency does not gate. */

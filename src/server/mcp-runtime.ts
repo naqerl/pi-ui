@@ -26,6 +26,13 @@ import {
 import { checkEventNotifications } from "./mcp-event-check.js";
 import { type ExtensionNotice, polledEventCursor, RESTORE_GRACE_MS } from "./mcp-events.js";
 import {
+  MCP_SUPERVISE_DEFAULT_MS,
+  MCP_SUPERVISE_MAX_ATTEMPTS,
+  MCP_SUPERVISE_RETRY_DELAYS_MS,
+  positiveDurationMs,
+  superviseRetryDelays,
+} from "./mcp-retry-budget.js";
+import {
   type DeclaredSubscription,
   readSubscriptionConfig,
   removeSubscriptionConfigEntry,
@@ -211,6 +218,8 @@ interface ProtocolConnection {
   readonly client: Client;
   readonly transport: Transport;
   readonly controller: AbortController;
+  /** The mediated view handed to extensions; one per live transport. */
+  connection?: ProtocolServerConnection;
 }
 
 const adapterModule = (await import(ADAPTER_ENTRY)) as AdapterModule;
@@ -463,9 +472,38 @@ function webAccessServer(agentDir: string): HostManagedMcpServer | undefined {
 }
 
 const LIVE_ADAPTER_STATUS = new Set(["opening", "active", "reconnecting"]);
+/** Only `active` is the adapter's assertion that it owns a working stream. */
+const ACTIVE_ADAPTER_STATUS = "active";
+/** `opening`/`reconnecting` are the adapter's own retries against a server that may stay down. */
+const ADAPTER_RETRY_STATUS = new Set(["opening", "reconnecting"]);
+/** A declared stream that ended is reopened; a cancellation is not. */
+const TERMINAL_SUBSCRIPTION_STATUS = new Set(["ended", "failed", "stopped"]);
+/** Bounded reopens: 1s, 2s, 5s, then 15s for the final attempts. */
+const SUBSCRIPTION_REOPEN_DELAYS_MS = [1_000, 2_000, 5_000, 15_000] as const;
+const MAX_SUBSCRIPTION_REOPEN_ATTEMPTS = 5;
+/** Let a restored stream's first event batch land before its boot stream is stopped. */
+const MCP_SUPERVISE_BOOT_GRACE_MS = 1_000;
+
+/** A missing stream is not transient: the declaration itself cannot be opened. */
+function isMissingSubscriptionError(error: unknown): boolean {
+  if (isUnknownSubscriptionError(error)) return true;
+  const text = errorText(error);
+  if (/-32023\b/.test(text)) return true;
+  return /(?:not in|missing from)\s+the\s+server\s+catalog|(?:event|stream)\s+[^\n]*\b(?:unknown|not found)\b/i.test(
+    text,
+  );
+}
 
 function isLiveAdapterStatus(value: unknown): boolean {
   return typeof value === "string" && LIVE_ADAPTER_STATUS.has(value);
+}
+
+function isActiveAdapterStatus(value: unknown): boolean {
+  return value === ACTIVE_ADAPTER_STATUS;
+}
+
+function isAdapterRetryStatus(value: unknown): boolean {
+  return typeof value === "string" && ADAPTER_RETRY_STATUS.has(value);
 }
 
 /** The membership line an agent subscribe declares, without any cursor/health. */
@@ -914,6 +952,18 @@ export interface McpRuntimeOptions {
 
 export interface RestoredMcpSubscription extends McpSubscriptionRecord {
   readonly id: string;
+}
+
+interface SubscriptionSupervision {
+  attempts: number;
+  readonly since: string;
+  lastReason?: string;
+  timer?: NodeJS.Timeout;
+  inFlight: boolean;
+  terminal: boolean;
+  noticeOutstanding: boolean;
+  /** When the adapter's own opening/reconnecting row was first seen for this episode. */
+  adapterRetrySince?: number;
 }
 
 interface RestoreProbe {
@@ -1497,6 +1547,13 @@ export class McpRuntime {
   private registry: Parameters<DurableExtensionShim["install"]>[0] | undefined;
   private readonly channels = new Map<string, McpServerChannel>();
   private readonly protocolConnections = new Set<ProtocolConnection>();
+  /**
+   * One mediated connection per server. Reopening a stream must reuse the
+   * transport it already has: a second stdio child is a different server
+   * process, so everything the server kept per connection (event flags,
+   * per-connection cursors) would silently start over.
+   */
+  private readonly protocolConnectionByServer = new Map<string, ProtocolConnection>();
   private readonly subscriptionStore: McpSubscriptionRegistry | undefined;
   /** New subscription id → the persisted entry it was restored from. */
   private readonly restored = new Map<string, McpSubscriptionRecord>();
@@ -1508,6 +1565,14 @@ export class McpRuntime {
   private readonly adapterStableIds = new Map<string, string>();
   /** Declared stable ids that currently have a live adapter stream. */
   private readonly declaredLive = new Set<string>();
+  /** Pending cursor reopen per durable subscription. */
+  private readonly reopenTimers = new Map<string, NodeJS.Timeout>();
+  private readonly reopenAttempts = new Map<string, number>();
+  private readonly reopenInFlight = new Set<string>();
+  /** A terminal status that arrived while its replacement was being opened. */
+  private readonly terminalDuringReopen = new Set<string>();
+  /** Adapter ids whose status already said terminal; late frames cannot revive them. */
+  private readonly deadAdapterIds = new Map<string, Set<string>>();
   /** Brand-new declarations must skip the probe on every retry until they open. */
   private readonly skipProbeRestores = new Set<string>();
   /** Unknown unsubscribe ids already logged, so a retry does not spam. */
@@ -1523,6 +1588,15 @@ export class McpRuntime {
   /** Called after a declaration write or reload so the server can broadcast. */
   private subscriptionConfigListener: (() => void) | undefined;
   private readonly restoring = new Set<string>();
+  /** True for the whole restore pass, including its config read and probes. */
+  private restoringAll = false;
+  /** One supervision episode per stable id, kept in-process until boot/reload. */
+  private readonly supervision = new Map<string, SubscriptionSupervision>();
+  private supervisionTimer: NodeJS.Timeout | undefined;
+  private supervisionIntervalMs = MCP_SUPERVISE_DEFAULT_MS;
+  private supervisionRetryDelaysMs: readonly number[] = MCP_SUPERVISE_RETRY_DELAYS_MS;
+  private supervisionTickInFlight = false;
+  private supervisionEpoch = 0;
   /** Stable ids that already announced the backlog they did not replay. */
   private readonly restoreGaps = new Set<string>();
   /** Direct fallback streams, used only when the mcp_events tool is not registered. */
@@ -1652,6 +1726,7 @@ export class McpRuntime {
     await Promise.all([...runtime.channels.values()].map((channel) => channel.initialize()));
 
     await runtime.restoreSubscriptions();
+    runtime.startSubscriptionSupervisor();
     return runtime;
   }
 
@@ -1820,11 +1895,15 @@ export class McpRuntime {
    * Stop the dead adapter stream and subscribe again at the hub cursor. The
    * normal path is the mcp_events tool, so the extension keeps owning the
    * replacement stream. A direct protocol session is used only when that tool
-   * is not registered.
+   * is not registered. The supervisor passes `stopFirst: true` because an
+   * `opening`/`reconnecting` adapter row may be a half-open retry that would
+   * otherwise duplicate the stream the supervision attempt subscribes.
    */
   async reopenSubscription(
     record: McpSubscriptionRecord,
     cursor: string | null | undefined,
+    canAdopt?: () => boolean,
+    options: { readonly stopFirst?: boolean } = {},
   ): Promise<{
     id?: string;
     generation?: string;
@@ -1846,7 +1925,11 @@ export class McpRuntime {
       cursor === null || cursor === undefined ? fallback : hasPosition(cursor) ? cursor : null;
     logStartFromNow(record, sent);
     if (this.toolNames.includes("mcp_events")) {
-      if (record.id !== null && record.id !== undefined && record.id.length > 0) {
+      // The supervisor acts only after its grace window, so an adapter row for
+      // this declaration is either absent or a half-open retry; stopping it
+      // first is what prevents a duplicate stream. A `stopFirst: false` caller
+      // has already stopped the previous generation itself.
+      if (options.stopFirst !== false && typeof record.id === "string" && record.id.length > 0) {
         await this.shim
           .callTool("mcp_events", { action: "unsubscribe", subscription_id: record.id })
           .catch(() => {});
@@ -1870,15 +1953,98 @@ export class McpRuntime {
         details !== undefined && isRecord(details.subscription) ? details.subscription : {};
       const id = typeof raw.id === "string" ? raw.id : (record.id ?? undefined);
       const generation = await this.generationFor(record.server, id);
-      return {
+      const reopened = {
         ...(id === undefined ? {} : { id }),
         ...(generation === undefined ? {} : { generation }),
         cursor: positionCursor(raw.cursor, sent),
         status: typeof raw.status === "string" ? raw.status : "active",
         ...(typeof raw.endReason === "string" ? { endReason: raw.endReason } : {}),
       };
+      if (canAdopt !== undefined && !canAdopt()) {
+        await this.abandonReopenedSubscription(id);
+        throw new Error("reopen superseded before adoption");
+      }
+      this.adoptReopenedSubscription(record, reopened);
+      return reopened;
     }
-    return this.reopenDirect(record, sent);
+    const reopened = await this.reopenDirect(record, sent);
+    if (canAdopt !== undefined && !canAdopt()) {
+      await this.abandonReopenedSubscription(reopened.id);
+      throw new Error("reopen superseded before adoption");
+    }
+    this.adoptReopenedSubscription(record, reopened);
+    return reopened;
+  }
+
+  /** Close a replacement stream that a reload made stale before it was adopted. */
+  private async abandonReopenedSubscription(id: string | undefined): Promise<void> {
+    if (id === undefined) return;
+    if (this.toolNames.includes("mcp_events")) {
+      await this.shim
+        .callTool("mcp_events", { action: "unsubscribe", subscription_id: id })
+        .catch(() => {});
+      return;
+    }
+    const direct = this.directSubscriptions.get(id);
+    if (direct === undefined) return;
+    await direct.cancel(id).catch(() => {});
+    direct.close();
+    this.directSubscriptions.delete(id);
+  }
+
+  /**
+   * Persist the stream the reopen produced and retire the dead adapter id.
+   * Without this a replacement kept the old id in `restored`/`adapterStableIds`
+   * and late traffic from the old stream could cancel the new reopen timer.
+   */
+  private adoptReopenedSubscription(
+    record: McpSubscriptionRecord,
+    reopened: {
+      readonly id?: string;
+      readonly generation?: string;
+      readonly cursor: string | null;
+      readonly status: string;
+      readonly endReason?: string;
+    },
+  ): void {
+    const stableId = recordStableId(record);
+    this.declaredLive.add(stableId);
+    // The replacement's subscribe call runs while the old stream can still
+    // report its clean close. Capture that before reviving the stable id, or
+    // the next reopen loses the only evidence it needs to re-arm.
+    if (this.reopenInFlight.has(stableId) && this.deadAdapterIds.has(stableId)) {
+      this.terminalDuringReopen.add(stableId);
+    }
+    this.reviveAdapter(stableId);
+    if (reopened.id === undefined) return;
+    this.claimAdapterId(stableId, reopened.id);
+    // An event can arrive while the subscribe call is in flight. The feed has
+    // already written that newer position and delivered set; adopting the
+    // response blindly would let the next reopen replay it.
+    const saved = this.subscriptionStore?.findByStableId(stableId);
+    const advanced =
+      saved !== undefined && hasPosition(saved.cursor) && saved.cursor !== record.cursor;
+    const cursor = advanced && saved !== undefined ? saved.cursor : reopened.cursor;
+    const status = advanced && saved !== undefined ? saved.status : reopened.status;
+    const updated: McpSubscriptionRecord = {
+      ...record,
+      stableId,
+      id: reopened.id,
+      cursor,
+      status,
+      enabled: subscriptionEnabled(status),
+      endReason: reopened.endReason,
+      ...(saved?.deliveredEventIds === undefined
+        ? {}
+        : { deliveredEventIds: saved.deliveredEventIds }),
+      ...(saved?.lastEventAt === undefined ? {} : { lastEventAt: saved.lastEventAt }),
+      ...(saved?.lastHeartbeatAt === undefined ? {} : { lastHeartbeatAt: saved.lastHeartbeatAt }),
+      ...(saved?.lastPollAt === undefined ? {} : { lastPollAt: saved.lastPollAt }),
+      updatedAt: new Date().toISOString(),
+      ...(reopened.generation === undefined ? {} : { generation: reopened.generation }),
+    };
+    this.restored.set(reopened.id, updated);
+    void this.subscriptionStore?.record(updated).catch(() => {});
   }
 
   private async reopenDirect(
@@ -2051,27 +2217,877 @@ export class McpRuntime {
   /** Observes MCP event batches and mcp_events tool results. Never includes secrets. */
   setObserver(observer: Parameters<DurableExtensionShim["setObserver"]>[0]): void {
     this.observer = observer;
-    this.shim.setObserver(
-      observer === undefined
-        ? undefined
-        : (notice) => {
-            // The shim's registerTool wrapper sees only model/tool calls. Restore
-            // and watchdog subscribes use callTool() and never reach this path.
-            const enriched = withDeclaredTitle(notice, this.subscriptionConfig?.entries ?? []);
-            void this.noteToolResult(enriched);
-            return observer(enriched);
-          },
-    );
-    if (observer === undefined) return;
-    // Restore runs before the feed exists. Replay its subscribe results now so
-    // /api/state has the real subscription ids and stored cursors immediately.
+    if (observer === undefined) {
+      this.shim.setObserver(undefined);
+      return;
+    }
+    // Restore runs before the feed exists. Replay its subscribe results first so
+    // the feed knows the adapter ids before the queued event batches arrive.
     for (const notice of this.pendingNotices.splice(0)) {
       try {
+        this.observeSubscriptionNotices(notice);
         observer(notice);
       } catch (error) {
         console.error("[mcp] restored subscription notice failed", error);
       }
     }
+    // The shim may already hold notices from a stream that delivered during
+    // boot. Installing the observer replays them, so the feed sees those
+    // events even when no submit sink is attached yet.
+    this.shim.setObserver((notice) => {
+      // The shim's registerTool wrapper sees only model/tool calls. Restore
+      // and watchdog subscribes use callTool() and never reach this path.
+      const enriched = withDeclaredTitle(notice, this.subscriptionConfig?.entries ?? []);
+      void this.noteToolResult(enriched);
+      this.observeSubscriptionNotices(enriched);
+      return observer(enriched);
+    });
+  }
+
+  /**
+   * A declared stream that ends is reopened at the cursor the registry already
+   * owns. The extension keeps its own retry schedule for transient transport
+   * errors; this scheduler covers the terminal status it reports after giving
+   * up, and is bounded so a dead server cannot create a reconnect storm.
+   */
+  private observeSubscriptionNotices(notice: ExtensionNotice): void {
+    const details = isRecord(notice.details) ? notice.details : undefined;
+    if (notice.customType === "mcp-events-traffic") {
+      const id =
+        details !== undefined && typeof details.subscription_id === "string"
+          ? details.subscription_id
+          : undefined;
+      const stableId = id === undefined ? undefined : this.stableIdForAdapterId(id);
+      if (stableId !== undefined && !this.adapterIsDead(stableId, id))
+        this.clearSubscriptionReopen(stableId);
+      return;
+    }
+    if (notice.customType === "mcp-events") {
+      if (details === undefined || !Array.isArray(details.events)) return;
+      for (const item of details.events) {
+        const id =
+          isRecord(item) && typeof item.subscription_id === "string"
+            ? item.subscription_id
+            : undefined;
+        const stableId = id === undefined ? undefined : this.stableIdForAdapterId(id);
+        if (stableId !== undefined && !this.adapterIsDead(stableId, id))
+          this.clearSubscriptionReopen(stableId);
+      }
+      return;
+    }
+    if (notice.customType === "mcp-events-tool") {
+      const args = details !== undefined && isRecord(details.args) ? details.args : undefined;
+      const result = details !== undefined && isRecord(details.result) ? details.result : undefined;
+      const subscription = isRecord(result?.subscription) ? result.subscription : undefined;
+      if (args?.action !== "subscribe" || subscription === undefined) return;
+      if (details !== undefined && details.isError === true) return;
+      if (result !== undefined && result.isError === true) return;
+      const stableId = this.stableIdForStatus(subscription);
+      if (stableId !== undefined) {
+        this.reviveAdapter(stableId);
+        this.clearSubscriptionReopen(stableId);
+      }
+      return;
+    }
+    if (notice.customType !== "mcp-events-status" && notice.customType !== "mcp-ui-status") return;
+    for (const item of this.statusItems(details)) {
+      const status = typeof item.status === "string" ? item.status : undefined;
+      const stableId = this.stableIdForStatus(item);
+      if (status === undefined || stableId === undefined) continue;
+      if (TERMINAL_SUBSCRIPTION_STATUS.has(status)) {
+        if (!this.isDeclaredStableId(stableId)) continue;
+        this.markAdapterDead(stableId, item);
+        this.scheduleSubscriptionReopen(stableId);
+      } else if (status === "active" || status === "opening") {
+        this.reviveAdapter(stableId);
+        this.clearSubscriptionReopen(stableId);
+      }
+    }
+  }
+
+  /** Remember that a terminal status spoke for these adapter ids. */
+  private markAdapterDead(stableId: string, item: Record<string, unknown>): void {
+    const ids: string[] = [];
+    for (const value of [item.id, item.subscription_id]) {
+      if (typeof value === "string" && value.length > 0 && value !== stableId) ids.push(value);
+    }
+    // A status that names no generation (only server/name) cannot identify
+    // which stream it speaks for; do not retire a live id on that evidence.
+    if (ids.length === 0) return;
+    let dead = this.deadAdapterIds.get(stableId);
+    if (dead === undefined) {
+      dead = new Set<string>();
+      this.deadAdapterIds.set(stableId, dead);
+    }
+    for (const id of ids) dead.add(id);
+  }
+
+  private adapterIsDead(stableId: string, id: string | undefined): boolean {
+    return id !== undefined && this.deadAdapterIds.get(stableId)?.has(id) === true;
+  }
+
+  private reviveAdapter(stableId: string): void {
+    this.deadAdapterIds.delete(stableId);
+  }
+
+  private statusItems(details: Record<string, unknown> | undefined): Record<string, unknown>[] {
+    if (details === undefined) return [];
+    if (Array.isArray(details.subscriptions)) return details.subscriptions.filter(isRecord);
+    // The prose status channel carries one subscription in its details.
+    if (typeof details.status === "string") return [details];
+    return [];
+  }
+
+  private stableIdForAdapterId(id: string): string | undefined {
+    const mapped = this.adapterStableIds.get(id);
+    if (mapped !== undefined) return mapped;
+    const restored = this.restored.get(id);
+    return restored === undefined ? undefined : recordStableId(restored);
+  }
+
+  /**
+   * Resolve a status row without letting an id that the runtime no longer owns
+   * speak for the durable subscription. A stale generation must not clear or
+   * replace the replacement stream's timer.
+   */
+  private stableIdForStatus(item: Record<string, unknown>): string | undefined {
+    const adapterIds: string[] = [];
+    for (const value of [item.id, item.subscription_id]) {
+      if (typeof value !== "string" || value.length === 0) continue;
+      adapterIds.push(value);
+      const mapped = this.stableIdForAdapterId(value);
+      if (mapped !== undefined) return mapped;
+      // A status may name the stable id itself, or a live id recorded before
+      // the adapter map was hydrated.
+      if (this.isDeclaredStableId(value)) return value;
+    }
+    if (adapterIds.length > 0) return undefined;
+    if (typeof item.stableId === "string" && item.stableId.length > 0) return item.stableId;
+    const server = typeof item.server === "string" ? item.server : undefined;
+    const name = typeof item.name === "string" ? item.name : undefined;
+    if (server === undefined || name === undefined) return undefined;
+    for (const record of this.restored.values()) {
+      if (record.server === server && record.name === name) return recordStableId(record);
+    }
+    for (const record of this.pendingRestore.values()) {
+      if (record.server === server && record.name === name) return recordStableId(record);
+    }
+    const entry = this.subscriptionConfig?.entries.find(
+      (candidate) => candidate.server === server && candidate.name === name,
+    );
+    return entry === undefined
+      ? undefined
+      : deriveStableId(entry.server, entry.name, entry.arguments);
+  }
+
+  private isDeclaredStableId(stableId: string): boolean {
+    return (this.subscriptionConfig?.entries ?? []).some(
+      (entry) => deriveStableId(entry.server, entry.name, entry.arguments) === stableId,
+    );
+  }
+
+  private recordForStableId(stableId: string): McpSubscriptionRecord | undefined {
+    const saved = this.subscriptionStore?.findByStableId(stableId);
+    if (saved?.status === "cancelled") return undefined;
+    let restored: McpSubscriptionRecord | undefined;
+    for (const record of this.restored.values()) {
+      if (recordStableId(record) === stableId) {
+        restored = record;
+        break;
+      }
+    }
+    if (restored === undefined) {
+      for (const record of this.pendingRestore.values()) {
+        if (recordStableId(record) === stableId) {
+          restored = record;
+          break;
+        }
+      }
+    }
+    const entry = this.subscriptionConfig?.entries.find(
+      (candidate) =>
+        deriveStableId(candidate.server, candidate.name, candidate.arguments) === stableId,
+    );
+    if (saved === undefined && restored === undefined && entry === undefined) return undefined;
+    const base = saved ?? restored;
+    const cursor = hasPosition(saved?.cursor)
+      ? saved.cursor
+      : hasPosition(restored?.cursor)
+        ? restored.cursor
+        : null;
+    return {
+      server: base?.server ?? entry?.server ?? "",
+      name: base?.name ?? entry?.name ?? "",
+      stableId,
+      arguments: base?.arguments ?? entry?.arguments ?? {},
+      cursor,
+      status: base?.status ?? "active",
+      ...(restored?.id === undefined && saved?.id === undefined
+        ? {}
+        : { id: restored?.id ?? saved?.id }),
+      ...(restored?.title === undefined && saved?.title === undefined
+        ? {}
+        : { title: restored?.title ?? saved?.title }),
+      ...(saved?.deliveredEventIds === undefined && restored?.deliveredEventIds === undefined
+        ? {}
+        : { deliveredEventIds: saved?.deliveredEventIds ?? restored?.deliveredEventIds }),
+      ...(saved?.lastEventAt === undefined && restored?.lastEventAt === undefined
+        ? {}
+        : { lastEventAt: saved?.lastEventAt ?? restored?.lastEventAt }),
+      ...(saved?.lastHeartbeatAt === undefined && restored?.lastHeartbeatAt === undefined
+        ? {}
+        : { lastHeartbeatAt: saved?.lastHeartbeatAt ?? restored?.lastHeartbeatAt }),
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  /**
+   * The replacement id is the only id for this durable subscription now. Drop
+   * the old adapter id from both maps so late traffic from the dead stream
+   * cannot clear the new stream's reopen timer.
+   */
+  private claimAdapterId(stableId: string, id: string): void {
+    for (const [other, mapped] of [...this.adapterStableIds]) {
+      if (mapped === stableId && other !== id) this.adapterStableIds.delete(other);
+    }
+    for (const [other, record] of [...this.restored]) {
+      if (recordStableId(record) === stableId && other !== id) this.restored.delete(other);
+    }
+    this.adapterStableIds.set(id, stableId);
+  }
+
+  private scheduleSubscriptionReopen(stableId: string): void {
+    if (this.closed || this.dropped.has(stableId)) return;
+    // The supervisor owns supervised ids until its episode ends; letting the
+    // transient terminal-status ladder race it would break the one-attempt rule.
+    if (this.supervision.has(stableId)) return;
+    if (!this.isDeclaredStableId(stableId)) return;
+    if (this.reopenTimers.has(stableId)) return;
+    const attempt = this.reopenAttempts.get(stableId) ?? 0;
+    if (attempt >= MAX_SUBSCRIPTION_REOPEN_ATTEMPTS) return;
+    const index = Math.min(attempt, SUBSCRIPTION_REOPEN_DELAYS_MS.length - 1);
+    const delay = SUBSCRIPTION_REOPEN_DELAYS_MS[index] ?? 15_000;
+    const timer = setTimeout(() => {
+      this.reopenTimers.delete(stableId);
+      void this.runSubscriptionReopen(stableId);
+    }, delay);
+    timer.unref();
+    this.reopenTimers.set(stableId, timer);
+  }
+
+  private clearSubscriptionReopen(stableId: string): void {
+    const timer = this.reopenTimers.get(stableId);
+    if (timer !== undefined) clearTimeout(timer);
+    this.reopenTimers.delete(stableId);
+    this.reopenAttempts.delete(stableId);
+  }
+
+  private clearPendingRestore(stableId: string): void {
+    for (const [key, record] of [...this.pendingRestore]) {
+      if (recordStableId(record) === stableId) {
+        this.pendingRestore.delete(key);
+        this.skipProbeRestores.delete(key);
+      }
+    }
+  }
+
+  private async runSubscriptionReopen(stableId: string): Promise<void> {
+    if (this.closed || this.dropped.has(stableId)) return;
+    if (this.supervision.has(stableId)) return;
+    if (!this.isDeclaredStableId(stableId) || this.reopenInFlight.has(stableId)) return;
+    const record = this.recordForStableId(stableId);
+    if (record === undefined) return;
+    this.reopenInFlight.add(stableId);
+    this.terminalDuringReopen.delete(stableId);
+    // The terminal status that triggered this attempt is being acted on now;
+    // only a close reported while the subscribe is in flight may re-arm it.
+    this.reviveAdapter(stableId);
+    try {
+      // Passing no cursor lets reopenSubscription use the registry's newest
+      // position, which is the authority the feed already delivered.
+      const reopened = await this.reopenSubscription(record, undefined);
+      // An unsubscribe status for the dead stream can arrive while the
+      // replacement is opening and arm a timer of its own.
+      this.clearSubscriptionReopen(stableId);
+      // A clean close reports a terminal status too. If it already arrived
+      // while the subscribe was in flight the timer is gone, so arm the next
+      // attempt from the adopted status; a later notice no-ops on the timer.
+      const closed =
+        TERMINAL_SUBSCRIPTION_STATUS.has(reopened.status) ||
+        this.terminalDuringReopen.delete(stableId);
+      if (closed) this.scheduleSubscriptionReopen(stableId);
+      console.log(
+        `mcp: reopened subscription ${record.server}/${record.name} at ${
+          reopened.cursor ?? "null"
+        }`,
+      );
+    } catch (error) {
+      if (isUnknownSubscriptionError(error)) {
+        await this.dropSubscription(record, stableId, errorText(error));
+        return;
+      }
+      const attempt = (this.reopenAttempts.get(stableId) ?? 0) + 1;
+      this.reopenAttempts.set(stableId, attempt);
+      if (attempt < MAX_SUBSCRIPTION_REOPEN_ATTEMPTS) {
+        this.scheduleSubscriptionReopen(stableId);
+      } else {
+        console.warn(
+          `mcp: could not reopen subscription ${record.server}/${record.name} after ${attempt} attempts: ${errorText(error)}`,
+        );
+      }
+    } finally {
+      this.terminalDuringReopen.delete(stableId);
+      this.reopenInFlight.delete(stableId);
+    }
+  }
+
+  private async dropSubscription(
+    record: McpSubscriptionRecord,
+    stableId: string,
+    reason: string,
+    key = recordKey(record),
+  ): Promise<void> {
+    this.clearSubscriptionReopen(stableId);
+    this.reviveAdapter(stableId);
+    this.dropped.add(key);
+    this.dropped.add(stableId);
+    this.declaredLive.delete(stableId);
+    this.pendingRestore.delete(key);
+    this.skipProbeRestores.delete(key);
+    for (const [id, mapped] of [...this.adapterStableIds]) {
+      if (mapped === stableId) this.adapterStableIds.delete(id);
+    }
+    for (const [id, restored] of [...this.restored]) {
+      if (recordStableId(restored) === stableId) this.restored.delete(id);
+    }
+    await this.subscriptionStore?.cancel(stableId).catch(() => {});
+    this.liveIdCancelled?.(stableId);
+    console.warn(`mcp: dropped subscription ${record.server}/${record.name}: ${reason}`);
+  }
+
+  /**
+   * Watch declared streams against the adapter's own live list. The adapter can
+   * silently forget a subscription (for example after a session shutdown), so
+   * the declaration file is the membership truth and `mcp_events list` is the
+   * liveness truth. Every reopen goes through `reopenSubscription`, which uses
+   * the mediated connection the adapter already owns for that server.
+   */
+  startSubscriptionSupervisor(): void {
+    if (this.closed || this.supervisionTimer !== undefined) return;
+    this.supervisionIntervalMs =
+      positiveDurationMs(process.env.PI_UI_MCP_SUPERVISE_MS) ?? MCP_SUPERVISE_DEFAULT_MS;
+    this.supervisionRetryDelaysMs = superviseRetryDelays();
+    const timer = setInterval(() => {
+      void this.superviseSubscriptions();
+    }, this.supervisionIntervalMs);
+    timer.unref();
+    this.supervisionTimer = timer;
+  }
+
+  /** One comparison pass. Exposed so tests can drive it without real timers. */
+  async superviseSubscriptions(): Promise<void> {
+    if (
+      this.closed ||
+      this.supervisionTickInFlight ||
+      this.restoringAll ||
+      this.restoring.size > 0 ||
+      this.reloading !== undefined
+    ) {
+      return;
+    }
+    // Without the events tool there is no truth to compare against. Skipping
+    // must not spend an attempt: the next tick can still supervise.
+    if (!this.toolNames.includes("mcp_events")) return;
+    const config = this.subscriptionConfig;
+    if (config === undefined || config.error !== undefined || config.entries.length === 0) return;
+    const declared = new Set(
+      config.entries.map((entry) => deriveStableId(entry.server, entry.name, entry.arguments)),
+    );
+    for (const [stableId, state] of [...this.supervision]) {
+      if (declared.has(stableId)) continue;
+      if (state.timer !== undefined) clearTimeout(state.timer);
+      this.supervision.delete(stableId);
+    }
+    this.supervisionTickInFlight = true;
+    const epoch = this.supervisionEpoch;
+    try {
+      let result: AgentToolResult;
+      try {
+        result = await this.shim.callTool("mcp_events", { action: "list" });
+      } catch {
+        return;
+      }
+      if (
+        this.closed ||
+        result.isError === true ||
+        epoch !== this.supervisionEpoch ||
+        this.restoringAll ||
+        this.reloading !== undefined
+      ) {
+        return;
+      }
+      const details = isRecord(result.details) ? result.details : undefined;
+      if (details === undefined) return;
+      const listed = details.subscriptions;
+      if (!Array.isArray(listed)) return;
+      const rows = listed.filter(isRecord);
+      const configured = new Set(this.currentNames);
+      for (const entry of config.entries) {
+        const stableId = deriveStableId(entry.server, entry.name, entry.arguments);
+        if (this.dropped.has(stableId) || !configured.has(entry.server)) continue;
+        const row = this.supervisionRow(entry, stableId, rows);
+        const state = this.supervision.get(stableId);
+        if (row !== undefined && isActiveAdapterStatus(row.status)) {
+          if (state?.noticeOutstanding === true) {
+            this.emitSupervisionRecovery(entry, stableId, state, {
+              ...(typeof row.id === "string" ? { id: row.id } : {}),
+              ...(typeof row.cursor === "string" || row.cursor === null
+                ? { cursor: row.cursor }
+                : {}),
+              ...(typeof row.status === "string" ? { status: row.status } : {}),
+            });
+            state.noticeOutstanding = false;
+          }
+          if (state !== undefined) {
+            if (state.timer !== undefined) {
+              clearTimeout(state.timer);
+              state.timer = undefined;
+            }
+            // `active` is authoritative health and ends the episode. A pending
+            // attempt still owns the row until it settles, so it is not deleted.
+            if (!state.inFlight) {
+              this.clearSubscriptionReopen(stableId);
+              this.supervision.delete(stableId);
+            }
+          }
+          continue;
+        }
+        if (row !== undefined && isAdapterRetryStatus(row.status)) {
+          // The adapter is retrying the cut stream itself. That is not health: a
+          // server that stays down leaves the row `opening`/`reconnecting`
+          // forever, so the supervisor must still spend its own bounded budget.
+          // One supervision interval of grace lets the adapter's retry land, and
+          // the attempt counter survives these ticks instead of restarting.
+          if (state?.terminal === true) continue;
+          const episode =
+            state ??
+            ({
+              attempts: 0,
+              since: new Date().toISOString(),
+              inFlight: false,
+              terminal: false,
+              noticeOutstanding: false,
+            } satisfies SubscriptionSupervision);
+          if (state === undefined) {
+            this.clearSubscriptionReopen(stableId);
+            this.supervision.set(stableId, episode);
+          }
+          if (episode.inFlight || episode.timer !== undefined) continue;
+          if (episode.attempts === 0) {
+            episode.adapterRetrySince ??= Date.now();
+            if (Date.now() - episode.adapterRetrySince < this.supervisionIntervalMs) continue;
+          }
+          this.clearSubscriptionReopen(stableId);
+          this.scheduleSupervisionAttempt(stableId, episode);
+          continue;
+        }
+        if (state?.inFlight === true || state?.terminal === true || state?.timer !== undefined) {
+          continue;
+        }
+        const episode =
+          state ??
+          ({
+            attempts: 0,
+            since: new Date().toISOString(),
+            inFlight: false,
+            terminal: false,
+            noticeOutstanding: false,
+          } satisfies SubscriptionSupervision);
+        // Once an episode owns this stable id, its bounded schedule replaces the
+        // transient terminal-status ladder so the two cannot race.
+        this.clearSubscriptionReopen(stableId);
+        this.supervision.set(stableId, episode);
+        this.scheduleSupervisionAttempt(stableId, episode);
+      }
+    } finally {
+      this.supervisionTickInFlight = false;
+    }
+  }
+
+  private resetSupervisionEpisodes(): void {
+    this.supervisionEpoch += 1;
+    for (const [stableId, state] of this.supervision) {
+      if (state.timer !== undefined) clearTimeout(state.timer);
+      this.clearSubscriptionReopen(stableId);
+      state.timer = undefined;
+      state.attempts = 0;
+      state.lastReason = undefined;
+      state.terminal = false;
+      state.adapterRetrySince = undefined;
+      // An outstanding terminal notice belongs to the episode that reload is
+      // resetting. The next healthy reopen is still exactly one recovery.
+    }
+  }
+
+  private supervisionRow(
+    entry: DeclaredSubscription,
+    stableId: string,
+    rows: readonly Record<string, unknown>[],
+  ): Record<string, unknown> | undefined {
+    const sameName = (this.subscriptionConfig?.entries ?? []).filter(
+      (candidate) => candidate.server === entry.server && candidate.name === entry.name,
+    ).length;
+    const matches = rows.filter((row) => {
+      const rowStableId =
+        typeof row.stableId === "string"
+          ? row.stableId
+          : typeof row.stable_id === "string"
+            ? row.stable_id
+            : undefined;
+      if (rowStableId === stableId) return true;
+      const id = typeof row.id === "string" ? row.id : undefined;
+      if (id !== undefined && this.adapterStableIds.get(id) === stableId) return true;
+      if (row.server !== entry.server || row.name !== entry.name) return false;
+      if (isRecord(row.arguments)) {
+        return deriveStableId(entry.server, entry.name, row.arguments) === stableId;
+      }
+      // Older list rows omit arguments. When the name is unambiguous that is
+      // still the same declaration; a second argument set would not be.
+      return sameName === 1;
+    });
+    return matches.find((row) => isLiveAdapterStatus(row.status)) ?? matches[0];
+  }
+
+  private canAdoptSupervised(
+    epoch: number,
+    stableId: string,
+    state: SubscriptionSupervision,
+  ): boolean {
+    return (
+      !this.closed &&
+      epoch === this.supervisionEpoch &&
+      this.supervision.get(stableId) === state &&
+      this.isDeclaredStableId(stableId)
+    );
+  }
+
+  /** The declaration this stable id belongs to, when it is still configured. */
+  private declaredFor(stableId: string): DeclaredSubscription | undefined {
+    return (this.subscriptionConfig?.entries ?? []).find(
+      (candidate) =>
+        deriveStableId(candidate.server, candidate.name, candidate.arguments) === stableId,
+    );
+  }
+
+  /**
+   * The adapter's current row for a declaration. A tick can see a declaration
+   * dead and the adapter can finish its own reconnect while the supervision
+   * backoff runs; subscribing over an active row would leave two streams
+   * owning one declaration. The row's cursor is also fresher than the durable
+   * record when the boot stream has delivered events but the feed has not yet
+   * persisted its batch.
+   */
+  private async supervisedRow(stableId: string): Promise<Record<string, unknown> | undefined> {
+    const entry = this.declaredFor(stableId);
+    if (entry === undefined || !this.toolNames.includes("mcp_events")) return undefined;
+    try {
+      const result = await this.shim.callTool("mcp_events", { action: "list" });
+      if (result.isError === true) return undefined;
+      const details = isRecord(result.details) ? result.details : undefined;
+      const listed = details?.subscriptions;
+      if (!Array.isArray(listed)) return undefined;
+      return this.supervisionRow(entry, stableId, listed.filter(isRecord));
+    } catch {
+      return undefined;
+    }
+  }
+
+  private scheduleSupervisionAttempt(stableId: string, state: SubscriptionSupervision): void {
+    if (this.closed || state.terminal || state.timer !== undefined) return;
+    if (state.attempts >= MCP_SUPERVISE_MAX_ATTEMPTS) return;
+    const index = Math.min(state.attempts, this.supervisionRetryDelaysMs.length - 1);
+    const delay = this.supervisionRetryDelaysMs[index] ?? 60_000;
+    const epoch = this.supervisionEpoch;
+    const timer = setTimeout(() => {
+      state.timer = undefined;
+      void this.runSupervisionAttempt(stableId, state, epoch);
+    }, delay);
+    timer.unref();
+    state.timer = timer;
+  }
+
+  private async runSupervisionAttempt(
+    stableId: string,
+    state: SubscriptionSupervision,
+    epoch: number,
+  ): Promise<void> {
+    if (this.closed || epoch !== this.supervisionEpoch) return;
+    if (this.supervision.get(stableId) !== state) return;
+    if (state.terminal || state.inFlight) return;
+    if (this.dropped.has(stableId) || !this.isDeclaredStableId(stableId)) return;
+    // An unavailable events tool is not evidence against the stream. Return
+    // without counting; the next supervisor tick schedules the same attempt.
+    if (!this.toolNames.includes("mcp_events")) return;
+    if (this.restoringAll || this.restoring.size > 0 || this.reloading !== undefined) {
+      return;
+    }
+    // Re-check liveness immediately before subscribing: an active row means the
+    // adapter finished its own reconnect for this declaration, and a second
+    // subscribe on top of it would duplicate the stream this runtime owns. The
+    // row may have advanced its cursor even when the durable record still says
+    // null; reopening from that stale record would start the replacement at
+    // now and lose the events the boot stream already delivered.
+    const liveRow = await this.supervisedRow(stableId);
+    if (liveRow !== undefined && isActiveAdapterStatus(liveRow.status)) return;
+    // That await can span a reload or a close, so the guards that make this
+    // attempt still ours are read again before the adapter is touched.
+    if (this.closed || epoch !== this.supervisionEpoch) return;
+    if (this.supervision.get(stableId) !== state) return;
+    if (state.terminal || state.inFlight) return;
+    if (this.dropped.has(stableId) || !this.isDeclaredStableId(stableId)) return;
+    const record = this.recordForStableId(stableId);
+    if (record === undefined) return;
+    // A restored stream starts with no position until its first event batch is
+    // persisted. Stopping it before then would unsubscribe the only stream that
+    // can still deliver those events and reopen from `now`, so give the boot
+    // subscribe a bounded window to settle its position first.
+    if (!hasPosition(record.cursor)) {
+      const waitedMs = Date.now() - Date.parse(state.since);
+      const settleMs = Math.max(this.supervisionIntervalMs, MCP_SUPERVISE_BOOT_GRACE_MS);
+      if (!Number.isFinite(waitedMs) || waitedMs < settleMs) return;
+    }
+    const key = recordKey(record);
+    if (this.restoring.has(key) || this.reopenInFlight.has(stableId)) return;
+    this.clearSubscriptionReopen(stableId);
+    state.inFlight = true;
+    this.restoring.add(key);
+    this.reopenInFlight.add(stableId);
+    this.terminalDuringReopen.delete(stableId);
+    this.reviveAdapter(stableId);
+    try {
+      const adapterCursor =
+        !hasPosition(record.cursor) &&
+        typeof liveRow?.cursor === "string" &&
+        hasPosition(liveRow.cursor)
+          ? liveRow.cursor
+          : undefined;
+      const reopened = await this.reopenSubscription(
+        record,
+        adapterCursor,
+        () => this.canAdoptSupervised(epoch, stableId, state),
+        { stopFirst: true },
+      );
+      if (epoch !== this.supervisionEpoch || this.closed) return;
+      if (
+        TERMINAL_SUBSCRIPTION_STATUS.has(reopened.status) ||
+        this.terminalDuringReopen.delete(stableId)
+      ) {
+        await this.recordSupervisionFailure(
+          record,
+          stableId,
+          state,
+          reopened.endReason ?? `subscription reported ${reopened.status}`,
+          epoch,
+        );
+        return;
+      }
+      state.attempts = 0;
+      state.terminal = false;
+      state.lastReason = undefined;
+      await this.markSupervisionRecovered(record, stableId, reopened);
+      if (state.noticeOutstanding) {
+        this.emitSupervisionRecovery(record, stableId, state, {
+          id: reopened.id,
+          cursor: reopened.cursor,
+          status: reopened.status,
+        });
+        state.noticeOutstanding = false;
+      }
+      console.log(
+        `mcp: supervised subscription ${record.server}/${record.name} at ${
+          reopened.cursor ?? "null"
+        }`,
+      );
+    } catch (error) {
+      if (!this.canAdoptSupervised(epoch, stableId, state)) return;
+      await this.recordSupervisionFailure(record, stableId, state, errorText(error), epoch);
+    } finally {
+      state.inFlight = false;
+      this.restoring.delete(key);
+      this.reopenInFlight.delete(stableId);
+      this.terminalDuringReopen.delete(stableId);
+      if (
+        !state.terminal &&
+        !state.noticeOutstanding &&
+        state.timer === undefined &&
+        state.attempts === 0 &&
+        this.supervision.get(stableId) === state
+      ) {
+        this.supervision.delete(stableId);
+      }
+    }
+  }
+
+  private async recordSupervisionFailure(
+    record: McpSubscriptionRecord,
+    stableId: string,
+    state: SubscriptionSupervision,
+    reason: string,
+    epoch: number,
+  ): Promise<void> {
+    if (epoch !== this.supervisionEpoch) return;
+    state.attempts += 1;
+    state.lastReason = reason;
+    if (state.attempts < MCP_SUPERVISE_MAX_ATTEMPTS && !isMissingSubscriptionError(reason)) {
+      this.scheduleSupervisionAttempt(stableId, state);
+      return;
+    }
+    state.terminal = true;
+    if (state.timer !== undefined) clearTimeout(state.timer);
+    state.timer = undefined;
+    await this.markSupervisionStalled(record, stableId, state, reason);
+    if (!state.noticeOutstanding) {
+      this.emitSupervisionTerminal(record, stableId, state, reason);
+      state.noticeOutstanding = true;
+    }
+    console.warn(
+      `mcp: supervised subscription ${record.server}/${record.name} is stalled after ${state.attempts} attempt(s): ${reason}`,
+    );
+  }
+
+  private async markSupervisionStalled(
+    record: McpSubscriptionRecord,
+    stableId: string,
+    state: SubscriptionSupervision,
+    reason: string,
+  ): Promise<void> {
+    const saved = this.subscriptionStore?.findByStableId(stableId);
+    const updatedAt = new Date().toISOString();
+    const stalled: McpSubscriptionRecord = {
+      ...(saved ?? record),
+      stableId,
+      cursor: saved?.cursor ?? record.cursor,
+      status: "failed",
+      state: "stalled",
+      enabled: false,
+      recoveryFailures: state.attempts,
+      recoveryPending: false,
+      lastError: reason,
+      lastErrorAt: updatedAt,
+      endReason: reason,
+      updatedAt,
+    };
+    this.declaredLive.delete(stableId);
+    this.clearPendingRestore(stableId);
+    for (const [id, entry] of [...this.restored]) {
+      if (recordStableId(entry) === stableId) this.restored.set(id, { ...entry, ...stalled });
+    }
+    await this.subscriptionStore?.record(stalled).catch(() => {});
+  }
+
+  private async markSupervisionRecovered(
+    record: McpSubscriptionRecord,
+    stableId: string,
+    reopened: { id?: string; cursor: string | null; status: string },
+  ): Promise<void> {
+    const saved = this.subscriptionStore?.findByStableId(stableId);
+    const recovered: McpSubscriptionRecord = {
+      ...(saved ?? record),
+      stableId,
+      ...(reopened.id === undefined ? {} : { id: reopened.id }),
+      cursor: saved?.cursor ?? reopened.cursor,
+      status: reopened.status,
+      state: "active",
+      enabled: true,
+      recoveryFailures: 0,
+      recoveryPending: false,
+      lastError: undefined,
+      lastErrorAt: undefined,
+      endReason: undefined,
+      updatedAt: new Date().toISOString(),
+    };
+    this.clearPendingRestore(stableId);
+    for (const [id, entry] of [...this.restored]) {
+      if (recordStableId(entry) === stableId) this.restored.set(id, { ...entry, ...recovered });
+    }
+    await this.subscriptionStore?.record(recovered).catch(() => {});
+  }
+
+  private emitSupervisionTerminal(
+    record: McpSubscriptionRecord,
+    stableId: string,
+    state: SubscriptionSupervision,
+    reason: string,
+  ): void {
+    const id = this.supervisionAdapterId(record, stableId);
+    const text = `${record.server}/${record.name} is stalled: ${reason} (since ${state.since})`;
+    this.notifyChannel(text, {
+      server: record.server,
+      name: record.name,
+      stableId,
+      reason,
+      since: state.since,
+      subscriptions: [
+        {
+          ...(id === undefined ? {} : { id }),
+          stableId,
+          server: record.server,
+          name: record.name,
+          status: "failed",
+          state: "stalled",
+          reason,
+          since: state.since,
+        },
+      ],
+    });
+  }
+
+  private emitSupervisionRecovery(
+    entry: Pick<McpSubscriptionRecord, "server" | "name">,
+    stableId: string,
+    state: SubscriptionSupervision,
+    reopened: { id?: string; cursor?: string | null; status?: string },
+  ): void {
+    const id = reopened.id ?? this.supervisionAdapterId(entry, stableId);
+    const text = `${entry.server}/${entry.name} is active again at ${
+      reopened.cursor ?? "now"
+    } (recovered after stall since ${state.since})`;
+    this.notifyChannel(text, {
+      server: entry.server,
+      name: entry.name,
+      stableId,
+      cursor: reopened.cursor ?? null,
+      since: state.since,
+      recovered: true,
+      subscriptions: [
+        {
+          ...(id === undefined ? {} : { id }),
+          stableId,
+          server: entry.server,
+          name: entry.name,
+          status: "active",
+          state: "active",
+          cursor: reopened.cursor ?? null,
+          since: state.since,
+        },
+      ],
+    });
+  }
+
+  private supervisionAdapterId(
+    record: Pick<McpSubscriptionRecord, "server" | "name"> & { readonly id?: string | null },
+    stableId: string,
+  ): string | undefined {
+    const saved = this.subscriptionStore?.findByStableId(stableId);
+    if (typeof saved?.id === "string" && saved.id.length > 0) return saved.id;
+    if (typeof record.id === "string" && record.id.length > 0) return record.id;
+    for (const [id, entry] of this.restored) {
+      if (recordStableId(entry) === stableId) return id;
+    }
+    for (const [id, mapped] of this.adapterStableIds) {
+      if (mapped === stableId) return id;
+    }
+    return undefined;
   }
 
   /** Broadcast after a declaration write, once the feed exists. */
@@ -2158,7 +3174,7 @@ export class McpRuntime {
       typeof value.stableId === "string" && value.stableId.length > 0
         ? value.stableId
         : deriveStableId(server, name, isRecord(value.arguments) ? value.arguments : {});
-    this.adapterStableIds.set(value.id, stableId);
+    this.claimAdapterId(stableId, value.id);
   }
 
   private async writeDeclaration(write: () => Promise<boolean>): Promise<void> {
@@ -2182,6 +3198,17 @@ export class McpRuntime {
    * the server answers.
    */
   async restoreSubscriptions(): Promise<RestoredMcpSubscription[]> {
+    if (this.restoringAll) return this.restoredSubscriptions;
+    this.restoringAll = true;
+    try {
+      return await this.restoreSubscriptionsInner();
+    } finally {
+      this.restoringAll = false;
+    }
+  }
+
+  private async restoreSubscriptionsInner(): Promise<RestoredMcpSubscription[]> {
+    this.resetSupervisionEpisodes();
     const config = await this.refreshSubscriptionConfig();
     if (config.error !== undefined) {
       console.warn(`mcp: ${config.error}; live event streams kept`);
@@ -2371,14 +3398,7 @@ export class McpRuntime {
     key: string,
     reason: string,
   ): Promise<void> {
-    const stableId = recordStableId(record);
-    this.dropped.add(key);
-    this.dropped.add(stableId);
-    this.declaredLive.delete(stableId);
-    this.pendingRestore.delete(key);
-    this.skipProbeRestores.delete(key);
-    await this.subscriptionStore?.cancel(stableId).catch(() => {});
-    console.warn(`mcp: dropped restored subscription ${record.server}/${record.name}: ${reason}`);
+    await this.dropSubscription(record, recordStableId(record), reason, key);
   }
 
   /**
@@ -2496,9 +3516,9 @@ export class McpRuntime {
         enabled: subscriptionEnabled(subscription.status),
         updatedAt: new Date().toISOString(),
       };
+      this.claimAdapterId(stableId, subscription.id);
       this.restored.set(subscription.id, restored);
       this.declaredLive.add(stableId);
-      this.adapterStableIds.set(subscription.id, stableId);
       this.pendingRestore.delete(key);
       this.skipProbeRestores.delete(key);
       console.log(
@@ -2542,7 +3562,16 @@ export class McpRuntime {
   private async restorePendingFor(server: string): Promise<void> {
     for (const record of [...this.pendingRestore.values()]) {
       if (record.server !== server) continue;
-      if (this.isSubscriptionDropped(recordStableId(record))) {
+      const stableId = recordStableId(record);
+      const supervised = this.supervision.get(stableId);
+      if (supervised !== undefined) {
+        // The supervisor owns this declaration. A terminal episode may never
+        // be revived by a boot-deferred restore; a live episode will reopen it
+        // on its own bounded schedule.
+        if (supervised.terminal) this.clearPendingRestore(stableId);
+        continue;
+      }
+      if (this.isSubscriptionDropped(stableId)) {
         this.pendingRestore.delete(recordKey(record));
         continue;
       }
@@ -2584,6 +3613,9 @@ export class McpRuntime {
     await Promise.allSettled(
       connections.map(async (connection) => {
         if (!this.protocolConnections.delete(connection)) return;
+        if (this.protocolConnectionByServer.get(name) === connection) {
+          this.protocolConnectionByServer.delete(name);
+        }
         connection.controller.abort();
         await connection.client.close().catch(() => {});
         await connection.transport.close().catch(() => {});
@@ -2844,6 +3876,19 @@ export class McpRuntime {
     if (this.closed) throw new Error("MCP runtime is closed");
     const definition = this.servers[name];
     if (definition === undefined) throw new Error(`Unknown MCP server: ${name}`);
+    const cached = this.protocolConnectionByServer.get(name);
+    if (
+      cached !== undefined &&
+      cached.connection !== undefined &&
+      this.protocolConnections.has(cached)
+    ) {
+      // The extension asks for a connection again after it stopped the last
+      // stream for this server. Hand back the live one so the reopen reaches
+      // the same server process instead of a fresh child.
+      this.markConnected(name);
+      cached.connection.lastUsedAt = Date.now();
+      return { connection: cached.connection, signal: cached.controller.signal };
+    }
     const controller = new AbortController();
     let transport: Transport;
     try {
@@ -2882,9 +3927,15 @@ export class McpRuntime {
     setTimeout(() => {
       void this.restorePendingFor(name);
     }, 0).unref?.();
-    const entry = { server: name, client, transport, controller };
+    const entry: ProtocolConnection = { server: name, client, transport, controller };
     this.protocolConnections.add(entry);
+    const forget = (): void => {
+      if (this.protocolConnectionByServer.get(name) === entry) {
+        this.protocolConnectionByServer.delete(name);
+      }
+    };
     const watched = watchStaleSession(transport, () => {
+      forget();
       if (!this.protocolConnections.delete(entry)) return;
       controller.abort();
       void client.close().catch(() => {});
@@ -2910,12 +3961,26 @@ export class McpRuntime {
       lastUsedAt: Date.now(),
       requestMetadata: () => undefined,
     };
+    entry.connection = connection;
+    this.protocolConnectionByServer.set(name, entry);
     return { connection, signal: controller.signal };
   }
 
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    if (this.supervisionTimer !== undefined) {
+      clearInterval(this.supervisionTimer);
+      this.supervisionTimer = undefined;
+    }
+    for (const state of this.supervision.values()) {
+      if (state.timer !== undefined) clearTimeout(state.timer);
+    }
+    this.supervision.clear();
+    for (const timer of this.reopenTimers.values()) clearTimeout(timer);
+    this.reopenTimers.clear();
+    this.terminalDuringReopen.clear();
+    this.deadAdapterIds.clear();
     await this.shim.dispatch("session_shutdown").catch(() => {});
     for (const session of this.pollSessions.values()) session.close();
     this.pollSessions.clear();
@@ -2928,6 +3993,7 @@ export class McpRuntime {
       }),
     );
     this.protocolConnections.clear();
+    this.protocolConnectionByServer.clear();
     for (const connection of new Set(this.directSubscriptions.values())) connection.close();
     this.directSubscriptions.clear();
     await Promise.allSettled([...this.channels.values()].map((channel) => channel.close()));
