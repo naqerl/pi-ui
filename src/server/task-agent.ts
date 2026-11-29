@@ -1748,7 +1748,7 @@ export class DurableTaskAgentSession implements TaskAgentSession {
           requestId: `queue:${key}`,
           entry: {
             kind: JOB_NOTICE_ENTRY_KIND,
-            data: { text, createdAt },
+            data: { text, createdAt, queueKey: key },
           },
         },
         SESSION_CONTEXT,

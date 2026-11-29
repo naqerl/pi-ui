@@ -37,11 +37,6 @@ const rawBubbles = (browser: Page) =>
       ).length,
   );
 
-const jobNotice = (browser: Page) =>
-  browser.evaluate(
-    () => document.querySelector('[data-testid="chat-notice"][data-notice-kind="job"]') !== null,
-  );
-
 type ChatState = {
   run?: string;
   messages?: Array<{
@@ -60,7 +55,7 @@ describe("notice policy against one shared app", { serial: true }, () => {
     await browser.unrouteAll();
   });
 
-  test("a finished job shows only on the activity page with its details", async ({
+  test("a finished job shows one chat chip and keeps its activity row", async ({
     app,
     browser,
     screen,
@@ -70,6 +65,18 @@ describe("notice policy against one shared app", { serial: true }, () => {
     const marker = `notice-output-${Date.now()}`;
     await screen.getByRole("textbox", "Message").fill(`JOBSTART sleep 1; echo ${marker}; exit 4`);
     await screen.getByRole("button", "Send").tap();
+
+    const jobChips = async () =>
+      (await notices(browser)).filter(
+        (notice) => notice.kind === "job" && notice.summary.includes(marker),
+      );
+    await expect.poll(async () => (await jobChips()).length, { timeout: 25_000 }).toBe(1);
+    expect(await rawBubbles(browser)).toBe(0);
+
+    // The durable chip is exactly one row after a reload, not a second copy from the snapshot.
+    await browser.reload();
+    await expect.poll(async () => (await jobChips()).length, { timeout: 10_000 }).toBe(1);
+    expect((await jobChips())[0]?.summary).toContain("failed ✗ exit 4");
 
     await app.open("/activity");
     await expect
@@ -82,12 +89,6 @@ describe("notice policy against one shared app", { serial: true }, () => {
       )
       .toBe(true);
 
-    // The result never becomes a chat notice or a user message.
-    await app.open("/");
-    await expect.poll(() => jobNotice(browser), { timeout: 10_000 }).toBe(false);
-    expect(await rawBubbles(browser)).toBe(0);
-
-    await app.open("/activity");
     await expect
       .poll(async () => (await jobRows(browser)).some((summary) => summary.includes(marker)), {
         timeout: 10_000,

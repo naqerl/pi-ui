@@ -7,13 +7,26 @@ import {
   ToolResultEntry,
   UserEntry,
 } from "@earendil-works/pi-durable";
+import { buildChatTimeline } from "../src/client/chat-timeline.js";
 import {
   buildTranscript,
   INTERRUPTED_RUN_RESTART_NOTE,
   TranscriptBuilder,
 } from "../src/server/session.js";
+import type { QueuedMessage } from "../src/shared/types.js";
 
 const diagramId = "abcdefghij";
+
+/** A finished job result, in the shape the server records for the model and the chat. */
+const JOB_NOTICE = [
+  "[background job j12 finished] j12 exited 0 after 12s: build",
+  "Command: npm run build",
+  "Last output:",
+  "```",
+  "built in 3.21s",
+  "```",
+  "Read more with job_output id=j12.",
+].join("\n");
 
 /** An MCP status notice the parser recognises: a head line plus its JSON payload. */
 function mcpStatus(status: string): string {
@@ -253,4 +266,76 @@ test("a reset hides everything the transcript showed before it", () => {
     transcript.messages.some((message) => message.kind === "session-reset"),
     true,
   );
+});
+
+test("a job notice shows one chat chip and keeps its activity row", () => {
+  const transcript = buildTranscript([
+    {
+      id: 1,
+      kind: "ui.job-notice",
+      data: { text: JOB_NOTICE, createdAt: "2026-10-30T10:00:12.000Z" },
+    },
+    {
+      id: 2,
+      kind: UserEntry.kind,
+      model: [{ role: "user", content: JOB_NOTICE, timestamp: 1_790_000_012_000 }],
+    },
+  ] as unknown as EntryRecord[]);
+
+  const chips = transcript.messages.filter((message) => message.notice?.kind === "job");
+  assert.deepEqual(
+    chips.map((message) => [message.id, message.role]),
+    [
+      ["m-1", "system"],
+      ["m-2", "system"],
+    ],
+  );
+  assert.equal(
+    chips.every((message) => message.notice?.kind === "job" && message.notice.id === "j12"),
+    true,
+  );
+  assert.equal(
+    transcript.messages.every((message) => message.text.includes("[background job j12")),
+    true,
+  );
+  assert.deepEqual(
+    transcript.activity.filter((item) => item.kind === "job").map((item) => item.id),
+    ["j-1", "j-2"],
+  );
+});
+
+test("a placed job notice keeps its queued chip id so the pending copy retires", () => {
+  const key = "job-q2";
+  const transcript = buildTranscript([
+    {
+      id: 7,
+      kind: "ui.job-notice",
+      data: { text: JOB_NOTICE, createdAt: "2026-10-30T10:00:12.000Z", queueKey: key },
+    },
+  ] as unknown as EntryRecord[]);
+  assert.equal(transcript.messages[0]?.id, `m-${key}`);
+
+  const queued: QueuedMessage = {
+    id: "8",
+    key,
+    text: JOB_NOTICE,
+    createdAt: "2026-10-30T10:00:12.000Z",
+    notice: { kind: "ui.job-notice", label: "Background job", glyph: "job" },
+  };
+  const timeline = buildChatTimeline({
+    messages: transcript.messages,
+    activity: transcript.activity,
+    liveTools: [],
+    draftText: "",
+    draftThinking: "",
+    draftThinkingAt: null,
+    steers: [],
+    queue: [queued],
+    optimistic: [],
+  });
+  const chips = timeline.filter(
+    (item) => item.kind === "message" && item.message.notice?.kind === "job",
+  );
+  assert.equal(chips.length, 1);
+  assert.equal(chips[0]?.kind === "message" ? chips[0].message.id : null, `m-${key}`);
 });

@@ -2755,13 +2755,23 @@ export class ChatService {
   }
 
   /**
-   * Records a job result the agent is not told about and shows it to open clients.
-   * It belongs to the activity page, so this never touches the chat draft.
+   * Records a job result the agent is not told about and shows its chip and activity row.
+   * The chip enters the chat at the point the result was recorded; the activity page keeps
+   * the same row every other job result has.
    */
   async recordNotice(text: string): Promise<void> {
-    const activity = await appendJobNotice(this.conversation, text);
-    if (activity === undefined) return;
-    this.hub.broadcast({ event: "activity", data: { activity } satisfies StreamActivity });
+    const built = await appendJobNotice(this.conversation, text);
+    if (built === undefined) return;
+    const frames: SseFrame[] = [];
+    const message = built.messages[0];
+    if (message !== undefined) {
+      frames.push({ event: "notice", data: { message } satisfies StreamNotice });
+    }
+    const activity = built.activity[0];
+    if (activity !== undefined) {
+      frames.push({ event: "activity", data: { activity } satisfies StreamActivity });
+    }
+    if (frames.length > 0) this.hub.broadcast(frames);
   }
 
   /**
@@ -3218,6 +3228,7 @@ export class ChatService {
           event.entry.kind === STEER_ENTRY_KIND ||
           event.entry.kind === QUEUE_ENTRY_KIND ||
           event.entry.kind === MCP_NOTICE_ENTRY_KIND ||
+          event.entry.kind === JOB_NOTICE_ENTRY_KIND ||
           event.entry.kind === DELEGATE_NOTICE_ENTRY_KIND ||
           // legacy: read-only, existing transcripts only
           event.entry.kind === MEMORY_DELTA_ENTRY_KIND ||
@@ -3352,13 +3363,17 @@ export class ChatService {
 
       case "entry_appended":
         if (event.entry.kind === JOB_NOTICE_ENTRY_KIND) {
-          const activity = buildTranscript([event.entry]).activity[0];
-          if (activity !== undefined) {
-            this.hub.broadcast({
-              event: "activity",
-              data: { activity } satisfies StreamActivity,
-            });
+          const built = buildTranscript([event.entry]);
+          const frames: SseFrame[] = [];
+          const message = built.messages[0];
+          if (message !== undefined) {
+            frames.push({ event: "notice", data: { message } satisfies StreamNotice });
           }
+          const activity = built.activity[0];
+          if (activity !== undefined) {
+            frames.push({ event: "activity", data: { activity } satisfies StreamActivity });
+          }
+          if (frames.length > 0) this.hub.broadcast(frames);
           return;
         }
         if (event.entry.kind === STEER_ENTRY_KIND) {
