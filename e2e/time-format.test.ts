@@ -19,6 +19,7 @@ import {
   toIsoTimestamp,
 } from "../src/shared/time.js";
 import type { ChatMessage, ToolActivity } from "../src/shared/types.js";
+
 const ISO = "2026-01-15T12:34:56.000Z";
 function inZone<T>(zone: string, run: () => T): T {
   const previous = process.env.TZ;
@@ -109,10 +110,12 @@ test("formatTime always renders hh:mm, even when the instant has seconds", () =>
     "18:04",
   );
   const withSecondsOption = (): string => {
-    return formatTime(ISO, { seconds: true });
+    return (formatTime as (value: typeof ISO, extra: { seconds: boolean }) => string)(ISO, {
+      seconds: true,
+    });
   };
   const withSecondsFlag = (): string => {
-    return formatTime(ISO, true);
+    return (formatTime as (value: typeof ISO, extra: boolean) => string)(ISO, true);
   };
   assert.equal(inZone("UTC", withSecondsOption), "12:34");
   assert.equal(inZone("UTC", withSecondsFlag), "12:34");

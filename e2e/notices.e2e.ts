@@ -1,5 +1,6 @@
 import { beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+
 type Page = {
   evaluate: <T, A = undefined>(fn: (arg: A) => T | Promise<T>, arg?: A) => Promise<T>;
 };
@@ -53,7 +54,7 @@ describe("notice policy against one shared app", { serial: true }, () => {
   beforeEach(async ({ browser }) => {
     await browser.unrouteAll();
   });
-  test("a finished job shows only on the activity page with its details", async ({
+  test("a finished job shows a chat chip and its activity row", async ({
     app,
     browser,
     screen,
@@ -74,8 +75,31 @@ describe("notice policy against one shared app", { serial: true }, () => {
       )
       .toBe(true);
     await app.open("/");
-    await expect.poll(() => jobNotice(browser), { timeout: 10000 }).toBe(false);
+    await expect.poll(() => jobNotice(browser), { timeout: 10000 }).toBe(true);
     expect(await rawBubbles(browser)).toBe(0);
+    const jobChips = await notices(browser);
+    expect(jobChips.filter((notice) => notice.kind === "job")).toHaveLength(1);
+    const chip = jobChips.find((notice) => notice.kind === "job");
+    expect(chip?.role).toBe("system");
+    expect(chip?.summary ?? "").toContain(marker);
+    expect(chip?.summary ?? "").toContain("failed ✗ exit 4");
+    const state: ChatState = await chatState(browser);
+    expect(
+      (state.messages ?? []).filter(
+        (message) => message.notice?.kind === "job" && (message.text ?? "").includes(marker),
+      ),
+    ).toHaveLength(1);
+    await browser.evaluate(() => {
+      document
+        .querySelector<HTMLElement>('[data-testid="chat-notice"][data-notice-kind="job"]')
+        ?.click();
+      return null;
+    });
+    await expect.poll(() => dialogText(browser)).not.toBeNull();
+    const chipDialog = await dialogText(browser);
+    expect(chipDialog).toMatch(/Exit code\s*4/);
+    expect(chipDialog).toMatch(new RegExp(`Command\\s*sleep 1; echo ${marker}; exit 4`));
+    expect(chipDialog).toMatch(new RegExp(`Last output[\\s\\S]*${marker}`));
     await app.open("/activity");
     await expect
       .poll(async () => (await jobRows(browser)).some((summary) => summary.includes(marker)), {
