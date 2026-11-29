@@ -1,5 +1,4 @@
 import type { ActivityItem, TokenSpend } from "../shared/types";
-
 const ARGUMENT_KEYS = [
   "command",
   "path",
@@ -12,11 +11,9 @@ const ARGUMENT_KEYS = [
   "prompt",
   "text",
 ];
-
 function oneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
-
 export function firstMeaningfulArgument(argumentsText: string): string {
   const fallback = oneLine(argumentsText);
   let parsed: unknown;
@@ -44,27 +41,18 @@ export function firstMeaningfulArgument(argumentsText: string): string {
   }
   return "";
 }
-
 export function activityLabel(activity: ActivityItem): string {
   if (activity.kind === "thinking") return "thinking";
   if (activity.kind === "job") return activity.notice.summary;
   const argument = firstMeaningfulArgument(activity.arguments);
   return argument.length > 0 ? `${activity.name} · ${argument}` : activity.name;
 }
-
 export function formatDuration(durationMs: number | undefined): string {
   if (durationMs === undefined) return "?";
-  if (durationMs < 60_000) return `${(durationMs / 1_000).toFixed(1)}s`;
-  const totalSeconds = Math.round(durationMs / 1_000);
+  if (durationMs < 60000) return `${(durationMs / 1000).toFixed(1)}s`;
+  const totalSeconds = Math.round(durationMs / 1000);
   return `${Math.floor(totalSeconds / 60)}m ${totalSeconds % 60}s`;
 }
-
-/**
- * How long one activity row took. A completed tool records its own execution time; a completed
- * thinking block only has the instant its message was stored, so it runs from the previous row
- * in the same activity group. A row that is still running has no duration yet, and a row without
- * usable timing information keeps its current markup.
- */
 export function rowDurationMs(
   activity: ActivityItem,
   previous: ActivityItem | undefined,
@@ -82,7 +70,6 @@ export function rowDurationMs(
   if (!Number.isFinite(end) || !Number.isFinite(start)) return undefined;
   return Math.max(0, end - start);
 }
-
 export function activityStatus(activity: ActivityItem): string {
   if (activity.kind === "thinking") return "ok";
   if (activity.kind === "job") {
@@ -93,7 +80,6 @@ export function activityStatus(activity: ActivityItem): string {
   if (activity.pending) return "running";
   return activity.isError ? "failed" : "ok";
 }
-
 export function activitySummary(activity: ActivityItem, includeDuration = true): string {
   if (activity.kind === "thinking") {
     return `${activity.name} · ${activity.text.length} chars`;
@@ -103,13 +89,10 @@ export function activitySummary(activity: ActivityItem, includeDuration = true):
   if (!includeDuration) return `${activity.name} · ${activityStatus(activity)}`;
   return `${activity.name} · ${formatDuration(activity.durationMs)} · ${activityStatus(activity)}`;
 }
-
-/**
- * A row's span. A completed tool's timestamp is when its result arrived, so its start is
- * derived once from the duration the result records; a live row's timestamp is already its
- * start. That keeps one item's start stable when the live copy is replaced by its result.
- */
-function activityWindow(item: ActivityItem): { start: number; end: number } | null {
+function activityWindow(item: ActivityItem): {
+  start: number;
+  end: number;
+} | null {
   const stamp = Date.parse(item.timestamp);
   if (!Number.isFinite(stamp)) return null;
   if (item.kind !== "tool" || item.pending === true) return { start: stamp, end: stamp };
@@ -118,8 +101,6 @@ function activityWindow(item: ActivityItem): { start: number; end: number } | nu
   }
   return { start: stamp - Math.max(0, item.durationMs), end: stamp };
 }
-
-/** Earliest start a group can derive from its rows, before any live anchor is applied. */
 export function groupStartMs(items: ActivityItem[]): number | undefined {
   let start = Number.POSITIVE_INFINITY;
   for (const item of items) {
@@ -128,7 +109,6 @@ export function groupStartMs(items: ActivityItem[]): number | undefined {
   }
   return Number.isFinite(start) ? start : undefined;
 }
-
 function groupWallMs(
   items: ActivityItem[],
   running: boolean,
@@ -149,7 +129,6 @@ function groupWallMs(
   const finish = running ? Math.max(end, now) : end;
   return Math.max(0, finish - start);
 }
-
 function formatTokens(count: number): string {
   const value = Math.max(0, Math.round(count));
   if (value < 1000) return String(value);
@@ -157,7 +136,6 @@ function formatTokens(count: number): string {
   const rounded = thousands >= 10 ? Math.round(thousands) : Math.round(thousands * 10) / 10;
   return `${rounded}k`;
 }
-
 function sumSpend(items: ActivityItem[], extra: TokenSpend | undefined): TokenSpend | undefined {
   let input = 0;
   let output = 0;
@@ -175,11 +153,6 @@ function sumSpend(items: ActivityItem[], extra: TokenSpend | undefined): TokenSp
   }
   return seen ? { input, output } : undefined;
 }
-
-/**
- * The pieces of a run's summary line: tool calls, tokens, and time. Thinking blocks are counted
- * in the group but not named here; `/activity` still lists them.
- */
 export function groupSummaryParts(
   items: ActivityItem[],
   running: boolean,
@@ -198,7 +171,6 @@ export function groupSummaryParts(
   parts.push(formatDuration(groupWallMs(items, running, now, startedAt)));
   return parts;
 }
-
 export function groupSummary(
   items: ActivityItem[],
   running: boolean,

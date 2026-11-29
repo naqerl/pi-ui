@@ -8,7 +8,6 @@ import { TaskActivityTracker } from "../src/server/task-activity.js";
 import { attributeTools, TASK_ID_PARAM, withTaskParam } from "../src/server/task-attribution.js";
 import { taskState } from "../src/shared/task-status.js";
 import type { Task } from "../src/shared/types.js";
-
 function fakeTool(seen: unknown[], extra: Partial<ToolRegistration> = {}): ToolRegistration {
   return {
     name: "read",
@@ -27,7 +26,6 @@ function fakeTool(seen: unknown[], extra: Partial<ToolRegistration> = {}): ToolR
     ...extra,
   } as unknown as ToolRegistration;
 }
-
 function task(id: string, patch: Partial<Task> = {}): Task {
   return {
     id,
@@ -41,18 +39,21 @@ function task(id: string, patch: Partial<Task> = {}): Task {
     ...patch,
   };
 }
-
 test("no tool advertises piuiTaskId, and a legacy tag is ignored and warned once", async () => {
   const seen: unknown[] = [];
   const tool = withTaskParam(fakeTool(seen));
   const schema = tool.parameters as unknown as {
-    properties: Record<string, { type: string }>;
+    properties: Record<
+      string,
+      {
+        type: string;
+      }
+    >;
     required: string[];
   };
   assert.equal(TASK_ID_PARAM in schema.properties, false, "the tag is not offered to the model");
   assert.deepEqual(schema.required, ["path"], "the tool's own schema is unchanged");
   assert.equal(tool.deferred, true, "other registration fields survive");
-
   const warnings: string[] = [];
   const warn = console.warn;
   console.warn = (...args: unknown[]) => {
@@ -68,13 +69,20 @@ test("no tool advertises piuiTaskId, and a legacy tag is ignored and warned once
   assert.deepEqual(seen, [{ path: "a" }, { path: "c" }, { path: "b" }]);
   assert.deepEqual(warnings, ["[tasks] ignoring piuiTaskId; attribution follows the working task"]);
 });
-
 test("prepareArguments runs without the legacy tag", () => {
   const tool = withTaskParam(
     fakeTool([], {
       prepareArguments(args: unknown) {
         assert.equal(TASK_ID_PARAM in (args as object), false);
-        return { path: String((args as { file: string }).file) };
+        return {
+          path: String(
+            (
+              args as {
+                file: string;
+              }
+            ).file,
+          ),
+        };
       },
     } as Partial<ToolRegistration>),
   );
@@ -82,7 +90,6 @@ test("prepareArguments runs without the legacy tag", () => {
     path: "x",
   });
 });
-
 test("a registry installs every extension's tools without the legacy tag", () => {
   const installed: ToolRegistration[][] = [];
   const registry = {
@@ -91,18 +98,21 @@ test("a registry installs every extension's tools without the legacy tag", () =>
     },
   } as unknown as Registry<ToolRegistration>;
   attributeTools(registry).install({ name: "mcp", tools: [fakeTool([])] } as never);
-  const params = installed[0]?.[0]?.parameters as unknown as { properties: object } | undefined;
+  const params = installed[0]?.[0]?.parameters as unknown as
+    | {
+        properties: object;
+      }
+    | undefined;
   const props = params?.properties ?? {};
   assert.equal(TASK_ID_PARAM in props, false);
 });
-
 test("a call made while one task is working is charged to it", () => {
   let now = Date.parse("2026-10-31T12:00:00.000Z");
   const tracker = new TaskActivityTracker(undefined, () => now);
   tracker.observeLedger([task("a", { status: "working" }), task("b")]);
   tracker.runStarted();
   assert.equal(tracker.toolStarted("bash", { command: "ls" }), "a");
-  now += 60_000;
+  now += 60000;
   tracker.toolEnded("a");
   assert.equal(tracker.toolStarted("read", { path: "x" }), "a");
   tracker.modelCall({
@@ -113,7 +123,7 @@ test("a call made while one task is working is charged to it", () => {
   let view = tracker.view();
   assert.equal(view.running, true);
   assert.equal(view.traces.a?.lastRun?.outcome, "running");
-  assert.equal(view.traces.a?.measured.activeMs, 60_000, "the live run counts already");
+  assert.equal(view.traces.a?.measured.activeMs, 60000, "the live run counts already");
   assert.equal(view.traces.a?.measured.calls, 2);
   assert.equal(view.traces.a?.measured.tokens, 1000);
   assert.equal(view.traces.a?.measured.cost, 0.02);
@@ -129,16 +139,14 @@ test("a call made while one task is working is charged to it", () => {
     ["created", "run-start", "run-end"],
   );
 });
-
 test("calls are charged to nobody without exactly one working task", () => {
   let now = Date.parse("2026-10-31T12:00:00.000Z");
   const tracker = new TaskActivityTracker(undefined, () => now);
   tracker.observeLedger([task("a"), task("b")]);
   tracker.runStarted();
-  // An old tag is ignored: it no longer decides attribution.
   assert.equal(tracker.toolStarted("bash", { command: "ls", [TASK_ID_PARAM]: "a" }), undefined);
   tracker.modelCall({ toolCalls: [{ arguments: { [TASK_ID_PARAM]: "a" } }], tokens: 100, cost: 1 });
-  now += 1_000;
+  now += 1000;
   tracker.observeLedger([task("a", { status: "working" }), task("b", { status: "working" })]);
   assert.equal(tracker.toolStarted("bash", { command: "ls" }), undefined);
   tracker.modelCall({ toolCalls: [{ arguments: {} }], tokens: 200, cost: 2 });
@@ -151,7 +159,6 @@ test("calls are charged to nobody without exactly one working task", () => {
   }
   tracker.runEnded();
 });
-
 test("an attributed call is handed to the ledger recorder at start and end", () => {
   let now = Date.parse("2026-10-31T12:00:00.000Z");
   const seen: Array<[string, number]> = [];
@@ -163,7 +170,7 @@ test("an attributed call is handed to the ledger recorder at start and end", () 
   tracker.observeLedger([task("a", { status: "working" })]);
   tracker.runStarted();
   assert.equal(tracker.toolStarted("bash", {}), "a");
-  now += 1_000;
+  now += 1000;
   tracker.toolEnded("a");
   tracker.observeLedger([task("a")]);
   assert.equal(tracker.toolStarted("read", { path: "untagged" }), undefined);
@@ -172,7 +179,6 @@ test("an attributed call is handed to the ledger recorder at start and end", () 
     ["a", Date.parse("2026-10-31T12:00:01.000Z")],
   ]);
 });
-
 test("a working task keeps its measured time after it closes", () => {
   let now = Date.parse("2026-10-31T12:00:00.000Z");
   const tracker = new TaskActivityTracker(undefined, () => now);
@@ -181,22 +187,21 @@ test("a working task keeps its measured time after it closes", () => {
   tracker.runStarted();
   const taskId = tracker.toolStarted("bash", { command: "npm run build" });
   assert.equal(taskId, "a");
-  now += 25 * 60_000;
+  now += 25 * 60000;
   let view = tracker.view();
   assert.equal(taskState(tasks, tasks[0] as Task, view), "working", "still inside a call");
-  assert.equal(view.traces.a?.measured.activeMs, 25 * 60_000);
+  assert.equal(view.traces.a?.measured.activeMs, 25 * 60000);
   tracker.toolEnded(taskId);
-  now += 15 * 60_000;
+  now += 15 * 60000;
   view = tracker.view();
-  assert.equal(view.traces.a?.measured.activeMs, 25 * 60_000, "silence after the call is not work");
+  assert.equal(view.traces.a?.measured.activeMs, 25 * 60000, "silence after the call is not work");
   tracker.runEnded();
   tracker.observeLedger([task("a", { status: "done" })]);
   view = tracker.view();
   assert.equal(view.traces.a?.lastRun?.outcome, "ok");
   assert.equal(view.traces.a?.measured.calls, 1, "closing a task keeps its accounting");
-  assert.equal(view.traces.a?.measured.activeMs, 25 * 60_000);
+  assert.equal(view.traces.a?.measured.activeMs, 25 * 60000);
 });
-
 test("a failed run marks the tasks it touched, and the ledger adds status history", () => {
   const tracker = new TaskActivityTracker(undefined);
   tracker.observeLedger([task("a", { status: "working" }), task("b", { status: "proposed" })]);
@@ -209,7 +214,6 @@ test("a failed run marks the tasks it touched, and the ledger adds status histor
   assert.equal(trace?.lastRun?.outcome, "error");
   assert.equal(trace?.lastRun?.reason, "rate limited");
   assert.equal(trace?.history.at(-1)?.text, "Run failed: rate limited");
-
   tracker.observeLedger([task("a", { blockedBy: ["b"] }), task("b")]);
   tracker.observeLedger([task("a", { status: "done" }), task("b")]);
   const view = tracker.view();
@@ -221,7 +225,6 @@ test("a failed run marks the tasks it touched, and the ledger adds status histor
   tracker.observeLedger([task("b")]);
   assert.equal(tracker.view().traces.a, undefined, "removed tasks drop their trace");
 });
-
 test("a run that was live when pi-ui stopped loads as interrupted", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-ui-activity-"));
   try {

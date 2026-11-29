@@ -11,22 +11,17 @@ import { createMemoryTools } from "../src/server/memory/tools.js";
 import { createOperatorTools } from "../src/server/operator-tools.js";
 import { createReloadTool } from "../src/server/reload-tools.js";
 import { createTaskTools } from "../src/server/task-tools.js";
-
 type JsonSchema = Record<string, unknown>;
-
 export interface ProviderSchemaRule {
   readonly name: string;
   readonly message: string;
-  /** Returns true when the rule rejects this schema node. */
   readonly matches: (node: JsonSchema, root: JsonSchema) => boolean;
 }
-
 function resolveJsonPointer(root: JsonSchema, ref: string): unknown {
   if (!ref.startsWith("#")) return undefined;
   const pointer = ref.slice(1);
   if (pointer === "") return root;
   if (!pointer.startsWith("/")) return undefined;
-
   let node: unknown = root;
   for (const raw of pointer.slice(1).split("/")) {
     let key: string;
@@ -41,36 +36,30 @@ function resolveJsonPointer(root: JsonSchema, ref: string): unknown {
   }
   return node;
 }
-
 export const PROVIDER_SCHEMA_RULES: readonly ProviderSchemaRule[] = [
   {
-    // OpenAI function schemas accept one item schema; Type.Tuple serialises the array form.
     name: "items-array",
     message:
       "`items` must be one schema, not a tuple array (use Type.Array with minItems/maxItems)",
     matches: (node) => Array.isArray(node.items),
   },
   {
-    // OpenAI rejects `items: false` because an array must declare an item schema.
     name: "items-false",
     message: "`items: false` is not accepted by the model provider",
     matches: (node) => node.items === false,
   },
   {
-    // OpenAI resolves refs only inside the submitted document; external refs are refused.
     name: "unresolved-ref",
     message: "`$ref` does not resolve inside this schema document",
     matches: (node, root) =>
       typeof node.$ref === "string" && resolveJsonPointer(root, node.$ref) === undefined,
   },
   {
-    // OpenAI wants a nullable union as anyOf: [..., {type: "null"}], not type: [..., "null"].
     name: "nullable-type-array",
     message: '`type` must not be an array containing "null" (use anyOf with {"type":"null"})',
     matches: (node) => Array.isArray(node.type) && node.type.includes("null"),
   },
 ];
-
 function findSchemaViolations(toolName: string, schema: JsonSchema): string[] {
   const violations: string[] = [];
   const visit = (node: unknown, path: string): void => {
@@ -79,7 +68,6 @@ function findSchemaViolations(toolName: string, schema: JsonSchema): string[] {
       return;
     }
     if (typeof node !== "object" || node === null) return;
-
     const record = node as JsonSchema;
     for (const rule of PROVIDER_SCHEMA_RULES) {
       if (rule.matches(record, schema)) violations.push(`${toolName} at ${path}: ${rule.message}`);
@@ -89,8 +77,6 @@ function findSchemaViolations(toolName: string, schema: JsonSchema): string[] {
   visit(schema, "$");
   return violations;
 }
-
-/** The static tools app-registry installs; MCP tools are discovered per deployment. */
 function collectAgentTools(): ToolRegistration[] {
   const unused = {} as never;
   return [
@@ -106,7 +92,6 @@ function collectAgentTools(): ToolRegistration[] {
     createReloadTool({ mcp: async () => ({ ok: true, details: {} }) }),
   ];
 }
-
 test("propose_task takes exactly a prompt, a project and attachments", () => {
   const tool = collectAgentTools().find((item) => item.name === "propose_task");
   assert.ok(tool);
@@ -122,7 +107,6 @@ test("propose_task takes exactly a prompt, a project and attachments", () => {
   assert.deepEqual(schema.required, ["prompt"]);
   assert.deepEqual(findSchemaViolations("propose_task", schema), []);
 });
-
 test("task_depends takes one task id and a plain array of dependency ids", () => {
   const tool = collectAgentTools().find((item) => item.name === "task_depends");
   assert.ok(tool);
@@ -139,7 +123,6 @@ test("task_depends takes one task id and a plain array of dependency ids", () =>
   assert.equal(Array.isArray(items), false);
   assert.deepEqual(findSchemaViolations("task_depends", schema), []);
 });
-
 const REQUIRED_APP_TOOLS = [
   "read",
   "write",
@@ -179,15 +162,12 @@ const REQUIRED_APP_TOOLS = [
   "memory_dream",
   "memory_status",
 ] as const;
-
 test("every agent tool schema is provider-safe", () => {
   const tools = collectAgentTools();
   const names = new Set(tools.map((tool) => tool.name));
-
   for (const name of REQUIRED_APP_TOOLS) {
     assert.ok(names.has(name), `the collected registry is missing ${name}`);
   }
-
   for (const tool of tools) {
     const schema = tool.parameters as unknown as JsonSchema;
     assert.equal(
@@ -195,7 +175,6 @@ test("every agent tool schema is provider-safe", () => {
       "object",
       `${tool.name}: the top-level parameters schema must have type "object"`,
     );
-
     const violations = findSchemaViolations(tool.name, schema);
     assert.deepEqual(
       violations,

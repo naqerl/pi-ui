@@ -8,9 +8,7 @@ import {
   WORKING_WINDOW_MS,
 } from "../src/shared/task-status.js";
 import type { Task, TaskActivity, TaskTrace } from "../src/shared/types.js";
-
 const NOW = "2026-10-31T12:00:00.000Z";
-
 function task(id: string, patch: Partial<Task> = {}): Task {
   return {
     id,
@@ -24,7 +22,6 @@ function task(id: string, patch: Partial<Task> = {}): Task {
     ...patch,
   };
 }
-
 function trace(patch: Partial<TaskTrace> = {}): TaskTrace {
   return {
     lastActivityAt: null,
@@ -34,11 +31,9 @@ function trace(patch: Partial<TaskTrace> = {}): TaskTrace {
     ...patch,
   };
 }
-
 function activity(patch: Partial<TaskActivity> = {}): TaskActivity {
   return { now: NOW, running: false, runId: null, traces: {}, ...patch };
 }
-
 test("ledger facts: proposed and done win over anything measured", () => {
   const live = activity({
     running: true,
@@ -52,11 +47,10 @@ test("ledger facts: proposed and done win over anything measured", () => {
   assert.equal(taskState(tasks, tasks[0] as Task, live), "proposed");
   assert.equal(taskState(tasks, tasks[1] as Task, live), "done");
 });
-
 test("working follows a live run until it reaches a terminal outcome", () => {
   const a = task("a");
-  const recent = new Date(Date.parse(NOW) - 60_000).toISOString();
-  const stale = new Date(Date.parse(NOW) - 6 * 60 * 60_000).toISOString();
+  const recent = new Date(Date.parse(NOW) - 60000).toISOString();
+  const stale = new Date(Date.parse(NOW) - 6 * 60 * 60000).toISOString();
   const running = { id: "r1", outcome: "running" as const, at: recent };
   assert.equal(
     taskState(
@@ -70,7 +64,6 @@ test("working follows a live run until it reaches a terminal outcome", () => {
     ),
     "working",
   );
-  // Same trace, but the run is over: not working, and nothing failed, so ready.
   assert.equal(
     taskState(
       [a],
@@ -81,7 +74,6 @@ test("working follows a live run until it reaches a terminal outcome", () => {
     ),
     "ready",
   );
-  // A live run with no recent tool call keeps working; only a terminal outcome clears it.
   assert.equal(
     taskState(
       [a],
@@ -94,7 +86,6 @@ test("working follows a live run until it reaches a terminal outcome", () => {
     ),
     "working",
   );
-  // Another run is live; this task was touched by an older one.
   assert.equal(
     taskState(
       [a],
@@ -107,10 +98,8 @@ test("working follows a live run until it reaches a terminal outcome", () => {
     ),
     "ready",
   );
-  // Without any activity view there is nothing to measure.
   assert.equal(taskState([a], a, undefined), "ready");
 });
-
 test("failed follows the run that last touched the task, and a new run clears it", () => {
   const a = task("a");
   const failed = activity({
@@ -137,7 +126,6 @@ test("failed follows the run that last touched the task, and a new run clears it
   });
   assert.equal(taskState([a], a, retried), "working");
 });
-
 test("blocked only by open blockers, and a failed run outranks a blocker", () => {
   const blocker = task("b");
   const a = task("a", { blockedBy: ["b"] });
@@ -153,7 +141,6 @@ test("blocked only by open blockers, and a failed run outranks a blocker", () =>
   });
   assert.equal(taskState([a, blocker], a, failed), "failed");
 });
-
 test("a parent with some finished subtasks is partial and counts its children", () => {
   const parent = task("p");
   const one = task("c1", { parentId: "p", status: "done" });
@@ -164,48 +151,42 @@ test("a parent with some finished subtasks is partial and counts its children", 
   assert.deepEqual(subtaskCount(tasks, "p"), { done: 1, total: 3 });
   assert.equal(taskState([parent, two, three], parent, activity()), "ready");
 });
-
 test("a tagged task keeps working after the run, and is stale after an hour", () => {
   const at = Date.parse(NOW);
-  const worked = new Date(at - 2 * 60 * 60_000).toISOString();
+  const worked = new Date(at - 2 * 60 * 60000).toISOString();
   const a = task("a", { lastWorkedAt: worked });
   assert.equal(taskState([a], a, undefined), "working", "the ledger keeps the badge");
   assert.equal(taskState([a], a, activity()), "working", "an idle view keeps it too");
   assert.equal(isStaleWorking(a, activity()), true);
   assert.equal(isStaleWorking(a, activity({ now: worked })), false, "not yet an hour old");
-
-  const recent = task("a", { lastWorkedAt: new Date(at - 60_000).toISOString() });
+  const recent = task("a", { lastWorkedAt: new Date(at - 60000).toISOString() });
   assert.equal(isStaleWorking(recent, activity()), false);
   const traced = activity({
     traces: {
-      a: trace({ lastActivityAt: new Date(at - 60_000).toISOString() }),
+      a: trace({ lastActivityAt: new Date(at - 60000).toISOString() }),
     },
   });
   assert.equal(isStaleWorking(a, traced), false, "a newer tagged trace is still activity");
-
   const persisted = task("a", {
     status: "working",
     workingSince: worked,
-    lastWorkedAt: new Date(at - 60_000).toISOString(),
+    lastWorkedAt: new Date(at - 60000).toISOString(),
   });
   assert.equal(isStaleWorking(persisted, activity()), false, "a newer tagged call clears stale");
   const persistedTraced = task("a", { status: "working", workingSince: worked });
   assert.equal(isStaleWorking(persistedTraced, traced), false, "newer trace activity clears stale");
   const persistedIdle = task("a", { status: "working", workingSince: worked });
   assert.equal(isStaleWorking(persistedIdle, activity()), true);
-
   const closed = task("a", { status: "done", lastWorkedAt: worked });
   assert.equal(taskState([closed], closed, activity()), "done");
   assert.equal(isStaleWorking(closed, activity()), false);
-
   const blocker = task("b", { lastWorkedAt: worked });
   const blocked = task("a", { lastWorkedAt: worked, blockedBy: ["b"] });
   assert.equal(taskState([blocked, blocker], blocked, activity()), "blocked");
 });
-
 test("a released task is ready even when a late attributed call stamped it", () => {
   const at = Date.parse(NOW);
-  const releasedAt = new Date(at - 2 * 60 * 60_000).toISOString();
+  const releasedAt = new Date(at - 2 * 60 * 60000).toISOString();
   const lastWorkedAt = new Date(Date.parse(releasedAt) + 2).toISOString();
   const released = task("a", {
     releasedAt,
@@ -223,16 +204,14 @@ test("a released task is ready even when a late attributed call stamped it", () 
       }),
     },
   });
-
   assert.equal(taskState([released], released, activity()), "ready");
   assert.equal(taskState([released], released, live), "ready", "release outranks an old trace");
   assert.equal(isStaleWorking(released, activity()), false);
   assert.equal(isStaleWorking(released, live), false);
 });
-
 test("a restart keeps working from lastWorkedAt even when its old run is interrupted", () => {
   const at = Date.parse(NOW);
-  const lastWorkedAt = new Date(at - 2 * 60 * 60_000).toISOString();
+  const lastWorkedAt = new Date(at - 2 * 60 * 60000).toISOString();
   const a = task("a", { lastWorkedAt });
   const restarted = activity({
     traces: {

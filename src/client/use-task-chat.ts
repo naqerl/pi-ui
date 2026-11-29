@@ -12,8 +12,6 @@ import type {
 import { subscribeTaskChatEvents, subscribeTaskChatLiveness } from "./task-chat-events";
 import type { ChatTransport, QueueMutation, TransportSendResult } from "./use-chat";
 import { useChat } from "./use-chat";
-
-/** The plan chat does not track main-chat usage; these keep the shared snapshot shape. */
 const EMPTY_USAGE: UsageSummary = {
   input: 0,
   output: 0,
@@ -24,19 +22,21 @@ const EMPTY_USAGE: UsageSummary = {
 };
 const EMPTY_CONTEXT: ContextUsage = { tokens: 0, window: null, percent: null };
 const EMPTY_MCP: McpStatus = { servers: [], unavailable: [] };
-
 interface TaskAgentSnapshot {
   taskId: string;
   messages: Snapshot["messages"];
   activity?: ActivityItem[];
   run: Snapshot["run"];
   runError?: Snapshot["runError"];
-  draft: { text: string; thinking: string; revision: number };
+  draft: {
+    text: string;
+    thinking: string;
+    revision: number;
+  };
   queue?: QueuedMessage[];
   steers?: QueuedMessage[];
   queueRevision?: number;
 }
-
 function asSnapshot(taskId: string, snapshot: TaskAgentSnapshot): Snapshot {
   return {
     conversationId: `task:${taskId}`,
@@ -55,12 +55,6 @@ function asSnapshot(taskId: string, snapshot: TaskAgentSnapshot): Snapshot {
     draft: snapshot.draft,
   };
 }
-
-/**
- * The plan chat's routes behind the main chat's transport seam. Everything above this
- * — transcript rows, scroll, queue/steer reconciliation, status and the stream reducer —
- * is the one shared chat core in `use-chat.ts`.
- */
 function inertStream(): EventSource {
   return {
     readyState: 0,
@@ -69,13 +63,6 @@ function inertStream(): EventSource {
     close: () => undefined,
   } as unknown as EventSource;
 }
-
-/**
- * The plan pane's stream is a shim over the one main EventSource. It subscribes to the
- * relayed `task.chat` frames for this task and re-emits them under their inner event names,
- * so `useChat` reduces a plan run with the same code as the main conversation. Subscribe
- * first, snapshot second: `useChat` opens the stream before its first `readSnapshot`.
- */
 function createTaskStream(taskId: string): EventSource {
   let closed = false;
   const listeners = new Map<
@@ -117,14 +104,16 @@ function createTaskStream(taskId: string): EventSource {
       closed = true;
       stopFrames();
       stopLiveness();
-      (shim as { readyState: number }).readyState = 2;
+      (
+        shim as {
+          readyState: number;
+        }
+      ).readyState = 2;
     },
   } as unknown as EventSource;
   const stopFrames = subscribeTaskChatEvents((frame) => {
     if (!closed) dispatch(frame.event, frame.data);
   }, taskId);
-  // The heartbeat subscription replays the newest frame immediately; hold it until
-  // `useChat` has registered its listener on the opening microtask.
   let opening = true;
   let firstLiveness: unknown;
   const stopLiveness = subscribeTaskChatLiveness((data) => {
@@ -137,15 +126,17 @@ function createTaskStream(taskId: string): EventSource {
   queueMicrotask(() => {
     if (closed) return;
     opening = false;
-    (shim as { readyState: number }).readyState = 1;
+    (
+      shim as {
+        readyState: number;
+      }
+    ).readyState = 1;
     shim.onopen?.call(shim, new Event("open"));
     if (firstLiveness !== undefined) dispatch("liveness", firstLiveness);
   });
   return shim;
 }
-
 function createTaskTransport(taskId: string): ChatTransport {
-  // The design fixture has no server conversation; keep its transcript local and silent.
   const fixture = taskId.startsWith("fixture-");
   const base = `/api/tasks/${encodeURIComponent(taskId)}/chat`;
   return {
@@ -168,7 +159,6 @@ function createTaskTransport(taskId: string): ChatTransport {
       return { snapshot: asSnapshot(taskId, snapshot), stale: false };
     },
     async readHistory() {
-      // The plan conversation is small and always read whole; there is no earlier page.
       return null;
     },
     async send(text, mode, attachments, queueKey): Promise<TransportSendResult> {
@@ -243,9 +233,7 @@ function createTaskTransport(taskId: string): ChatTransport {
     async stop() {
       try {
         await fetch(`${base}/stop`, { method: "POST" });
-      } catch {
-        // The run state event is authoritative.
-      }
+      } catch {}
     },
     async dismissRunError(id) {
       await fetch(`${base}/error/dismiss`, {
@@ -259,13 +247,11 @@ function createTaskTransport(taskId: string): ChatTransport {
     },
   };
 }
-
 export function useTaskChat(taskId: string, closed: boolean) {
   const [error, setError] = useState<string | null>(null);
   const transport = useMemo(() => createTaskTransport(taskId), [taskId]);
   const chat = useChat({ transport, publishLiveness: false });
   const { dismissRunError } = chat;
-
   const send = useCallback(
     async (text: string, attachments: string[] = [], mode: MessageMode = "queue") => {
       if (closed) return false;
@@ -279,12 +265,10 @@ export function useTaskChat(taskId: string, closed: boolean) {
     },
     [chat, closed],
   );
-
   const stop = useCallback(async () => {
     if (closed) return;
     await chat.stop();
   }, [chat, closed]);
-
   const dismissError = useCallback(
     (id?: string) => {
       if (id === undefined) {
@@ -295,7 +279,6 @@ export function useTaskChat(taskId: string, closed: boolean) {
     },
     [dismissRunError],
   );
-
   return {
     timeline: chat.timeline,
     running: chat.running,

@@ -24,19 +24,14 @@ import {
 } from "../src/server/delegates.js";
 import { parseNotice } from "../src/shared/notices.js";
 import type { DelegateRunView } from "../src/shared/types.js";
-
 const models = {} as ModelRuntime;
-
 interface Harness {
   readonly manager: DelegateManager;
   readonly chips: string[];
-  /** Job notices delivered into an open sub-agent turn. */
   readonly jobNotices: string[];
   finish(id: string, result: DelegateTurnResult): void;
-  /** Resolves with the prompt once that run's current turn has started. */
   submitted(id: string): Promise<string>;
 }
-
 async function harness(dir: string): Promise<Harness> {
   const finishes = new Map<string, (result: DelegateTurnResult) => void>();
   const prompts = new Map<string, string>();
@@ -109,15 +104,13 @@ async function harness(dir: string): Promise<Harness> {
     },
   };
 }
-
 async function waitFor(check: () => boolean): Promise<void> {
-  const deadline = Date.now() + 2_000;
+  const deadline = Date.now() + 2000;
   while (!check()) {
     if (Date.now() > deadline) throw new Error("timed out waiting for a sub-agent");
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
-
 function view(overrides: Partial<DelegateRunView> = {}): DelegateRunView {
   return {
     id: "del_1",
@@ -129,7 +122,7 @@ function view(overrides: Partial<DelegateRunView> = {}): DelegateRunView {
     queuedAt: "2026-11-16T00:00:00.000Z",
     startedAt: "2026-11-16T00:00:01.000Z",
     endedAt: null,
-    durationMs: 1_000,
+    durationMs: 1000,
     duration: "1s",
     resultPath: "/tmp/del_1.out",
     activityPath: "/tmp/del_1.activity",
@@ -138,14 +131,11 @@ function view(overrides: Partial<DelegateRunView> = {}): DelegateRunView {
     ...overrides,
   };
 }
-
 const toolApi = {} as ToolExecutionApi;
-
 async function cleanup(manager: DelegateManager | undefined, dir: string): Promise<void> {
   await manager?.shutdown();
   await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
 }
-
 test("acp_delegate returns while the sub-agent is still working", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-ui-delegate-"));
   let manager: DelegateManager | undefined;
@@ -170,7 +160,6 @@ test("acp_delegate returns while the sub-agent is still working", async () => {
     assert.equal(run.status, "running");
     assert.equal(activeSubagents(box.manager.list()).length, 1);
     await box.submitted(run.id);
-
     box.finish(run.id, { text: "sshd_config now allows the group" });
     await waitFor(() => box.manager.get(run.id).status === "idle");
     assert.equal(activeSubagents(box.manager.list()).length, 0);
@@ -179,7 +168,6 @@ test("acp_delegate returns while the sub-agent is still working", async () => {
     await cleanup(manager, dir);
   }
 });
-
 test("a delegate exposes the job tools and keeps a handed-off command cancellable", () => {
   assert.deepEqual(
     DELEGATE_TOOLS.filter((name) => name.startsWith("job_")),
@@ -188,7 +176,6 @@ test("a delegate exposes the job tools and keeps a handed-off command cancellabl
   assert.equal(DELEGATE_TOOLS.includes("bash"), true);
   assert.equal(DELEGATE_TOOLS.includes("job_start" as never), false);
 });
-
 test("a job notice reaches an open turn without starting another", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-ui-delegate-"));
   let manager: DelegateManager | undefined;
@@ -197,12 +184,10 @@ test("a job notice reaches an open turn without starting another", async () => {
     manager = box.manager;
     const run = await box.manager.start({ prompt: "run the build" });
     await box.submitted(run.id);
-
     assert.equal(await box.manager.submitJobNotice(run.id, "job j1 finished"), true);
     assert.deepEqual(box.jobNotices, ["job j1 finished"]);
     assert.equal(box.manager.get(run.id).status, "running");
     assert.equal(box.chips.length, 0, "a notice does not finish the turn");
-
     box.finish(run.id, { text: "build done" });
     await waitFor(() => box.manager.get(run.id).status === "idle");
     assert.equal(box.chips.length, 1, "only the finished turn chips");
@@ -210,7 +195,6 @@ test("a job notice reaches an open turn without starting another", async () => {
     await cleanup(manager, dir);
   }
 });
-
 test("a job notice falls back to the parent when the run is not open", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-ui-delegate-"));
   let manager: DelegateManager | undefined;
@@ -228,7 +212,6 @@ test("a job notice falls back to the parent when the run is not open", async () 
     await cleanup(manager, dir);
   }
 });
-
 test("continue resumes the same sub-agent and refuses a second prompt while it works", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-ui-delegate-"));
   let manager: DelegateManager | undefined;
@@ -249,7 +232,6 @@ test("continue resumes the same sub-agent and refuses a second prompt while it w
       assert.equal(notice.status, "completed");
       assert.equal(notice.excerpt, "wrote app.service");
     }
-
     const again = await box.manager.continue(run.id, "reload the unit");
     assert.equal(again.id, run.id);
     await waitFor(() => box.manager.get(run.id).status === "running");
@@ -264,7 +246,6 @@ test("continue resumes the same sub-agent and refuses a second prompt while it w
     await cleanup(manager, dir);
   }
 });
-
 test("a restart requeues a saved sub-agent instead of failing the turn", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-ui-delegate-"));
   let manager: DelegateManager | undefined;
@@ -305,7 +286,6 @@ test("a restart requeues a saved sub-agent instead of failing the turn", async (
     await cleanup(manager, dir);
   }
 });
-
 test("a restart without a saved session tells the chat to start a new sub-agent", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-ui-delegate-"));
   let manager: DelegateManager | undefined;
@@ -340,7 +320,6 @@ test("a restart without a saved session tells the chat to start a new sub-agent"
     await cleanup(manager, dir);
   }
 });
-
 test("idle sessions past the cap are closed and the newest can still continue", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-ui-delegate-"));
   let manager: DelegateManager | undefined;
@@ -369,7 +348,6 @@ test("idle sessions past the cap are closed and the newest can still continue", 
     await cleanup(manager, dir);
   }
 });
-
 test("the dock counts a working sub-agent and shows its prompt", () => {
   const running = view();
   const idle = view({
@@ -410,7 +388,6 @@ test("the dock counts a working sub-agent and shows its prompt", () => {
   assert.match(sheet, /edit sshd_config/);
   assert.doesNotMatch(sheet, /reviewer|worker|planner|oracle/);
 });
-
 test("an older role chip still parses", () => {
   const legacy = parseNotice(
     [

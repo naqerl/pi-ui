@@ -2,8 +2,6 @@ import { type Browser, beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { IdleNudge } from "../src/server/idle-nudge.js";
 import { backToTaskList, openTaskChatTab, setPlanDraft } from "./tasks-helpers";
-
-/** The built app registers /sw.js, and a worker's requests bypass Playwright routes. */
 async function disableServiceWorker(browser: Browser) {
   await browser.addInitScript(() => {
     if (!("serviceWorker" in navigator)) return;
@@ -13,7 +11,6 @@ async function disableServiceWorker(browser: Browser) {
     });
   });
 }
-
 beforeEach(async ({ browser }) => {
   await disableServiceWorker(browser);
 });
@@ -21,7 +18,6 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
   beforeEach(async ({ browser }) => {
     await browser.unrouteAll();
   });
-
   test("paints a task card before the create response and reconciles it to the ledger id", async ({
     app,
     browser,
@@ -43,34 +39,31 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
         return;
       }
       requests += 1;
-      // Hold the request open: the card below must be painted before the response exists.
       await gate;
       await route.continue();
     });
-
     const composer = screen.getByRole("textbox", "New task");
     const title = `Painted task ${Date.now()}`;
     await composer.fill(title);
     try {
       await screen.getByRole("button", "Add task").tap();
-      await expect(list.getByText(title, { exact: true })).toBeVisible({ timeout: 1_500 });
-      // The card is painted first; the POST that carries it may be dispatched a tick
-      // later, so poll for it instead of reading the counter once.
-      await expect.poll(() => requests, { timeout: 1_500 }).toBe(1);
-      // Still no response, so the visible card is the optimistic one.
+      await expect(list.getByText(title, { exact: true })).toBeVisible({ timeout: 1500 });
+      await expect.poll(() => requests, { timeout: 1500 }).toBe(1);
       await expect(
         browser.locator('[data-pending-task="true"]').filter({ hasText: title }),
       ).toBeVisible();
     } finally {
       release();
     }
-
     await expect(composer).toHaveValue("");
     const final = await browser.evaluate(async (needle) => {
-      const deadline = performance.now() + 10_000;
+      const deadline = performance.now() + 10000;
       while (performance.now() < deadline) {
         const ledger = (await (await fetch("/api/tasks")).json()) as {
-          tasks: Array<{ id: string; title: string }>;
+          tasks: Array<{
+            id: string;
+            title: string;
+          }>;
         };
         const task = ledger.tasks.find((item) => item.title === needle);
         const card = [...document.querySelectorAll("[data-task-card]")].find((item) =>
@@ -85,7 +78,6 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
     expect(final).toMatch(/^task-[a-z0-9]+$/);
     await expect(browser.locator('[data-pending-task="true"]')).toHaveCount(0);
   });
-
   test("keeps a failed create as a visible row with Retry and keeps the draft", async ({
     app,
     browser,
@@ -111,7 +103,6 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
     const title = `Rejected task ${Date.now()}`;
     await composer.fill(title);
     await screen.getByRole("button", "Add task").tap();
-
     await expect(screen.getByTestId("composer-error")).toHaveText("Task list is full");
     await expect(composer).toHaveValue(title);
     const failed = browser.locator('[data-create-failed="true"]').filter({ hasText: title });
@@ -119,29 +110,27 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
     await expect(failed.getByTestId("task-error")).toHaveText("Task list is full");
     const retry = failed.getByRole("button", { name: `Retry ${title}` });
     await expect(retry).toBeVisible();
-    // A pending id has no detail endpoint; tapping the failed card must not open one.
     await failed.getByRole("button", { name: `Open ${title}` }).tap();
     await expect(screen.getByTestId("task-detail")).toHaveCount(0);
     await expect(composer).toBeVisible();
-
     await retry.tap();
     await expect(browser.locator('[data-create-failed="true"]')).toHaveCount(0);
     await expect(browser.locator('[data-pending-task="true"]')).toHaveCount(0);
     await expect(screen.getByTestId("composer-error")).toHaveCount(0);
-    // The successful retry consumes the draft it restored, so Add cannot duplicate it.
     await backToTaskList(screen);
     await expect(screen.getByRole("textbox", "New task")).toHaveValue("");
     expect(attempts).toBe(2);
     expect(
       await browser.evaluate(async (needle) => {
         const ledger = (await (await fetch("/api/tasks")).json()) as {
-          tasks: Array<{ title: string }>;
+          tasks: Array<{
+            title: string;
+          }>;
         };
         return ledger.tasks.some((task) => task.title === needle);
       }, title),
     ).toBe(true);
   });
-
   test("Retry clears only the raw draft that failed, never another target's draft", async ({
     app,
     browser,
@@ -150,7 +139,6 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
     await app.open("/?page=tasks");
     await expect(screen.getByRole("textbox", "New task")).toBeVisible();
     await setPlanDraft(screen, false);
-
     const tag = Date.now();
     const existingTitle = `Existing draft ${tag}`;
     const existingId = await browser.evaluate(async (title) => {
@@ -159,13 +147,16 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title }),
       });
-      const ledger = (await response.json()) as { tasks: Array<{ id: string; title: string }> };
+      const ledger = (await response.json()) as {
+        tasks: Array<{
+          id: string;
+          title: string;
+        }>;
+      };
       return ledger.tasks.find((task) => task.title === title)?.id ?? null;
     }, existingTitle);
     expect(existingId).not.toBeNull();
     await expect(screen.getByTestId(`task-${existingId}`)).toBeVisible();
-
-    // Park the same raw text in another target's draft: the task-chat composer.
     await screen.getByRole("button", { name: `Open ${existingTitle}` }).tap();
     await openTaskChatTab(screen);
     const taskChat = screen.getByTestId("task-agent-input");
@@ -173,7 +164,6 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
     const raw = `@draftproj${tag} Retry  draft ${tag} `;
     await taskChat.fill(raw);
     await backToTaskList(screen);
-
     let attempts = 0;
     await browser.route("**/api/tasks", async (route) => {
       if (route.request.method !== "POST") {
@@ -191,7 +181,6 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
     await composer.fill(raw);
     await screen.getByTestId("add-task").tap();
     await expect(screen.getByTestId("composer-error")).toHaveText("Task list is full");
-    // Failure restores the raw text, which differs from the parsed title and a bare trim.
     await expect(composer).toHaveValue(raw);
     const failed = browser
       .locator('[data-create-failed="true"]')
@@ -200,24 +189,21 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
     await expect(browser.locator('[data-create-failed="true"]')).toHaveCount(0);
     await backToTaskList(screen);
     await expect(screen.getByRole("textbox", "New task")).toHaveValue("");
-
-    // The retry created one task, not a second copy when Add is pressed again.
     const parsedTitle = `Retry draft ${tag}`;
     const copies = await browser.evaluate(async (title) => {
       const ledger = (await (await fetch("/api/tasks", { cache: "no-store" })).json()) as {
-        tasks: Array<{ title: string }>;
+        tasks: Array<{
+          title: string;
+        }>;
       };
       return ledger.tasks.filter((task) => task.title === title).length;
     }, parsedTitle);
     expect(copies).toBe(1);
     expect(attempts).toBe(2);
-
-    // The unrelated draft survived the retry's cleanup.
     await screen.getByRole("button", { name: `Open ${existingTitle}` }).tap();
     await openTaskChatTab(screen);
     await expect(screen.getByTestId("task-agent-input")).toHaveValue(raw);
   });
-
   test("the plan toggle is first, on by default, and keeps the composer focused", async ({
     app,
     browser,
@@ -231,13 +217,8 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
       return null;
     });
     await app.open("/?page=tasks");
-
     const toggle = screen.getByTestId("plan-task-toggle");
-    // A fresh session starts with planning enabled.
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
-
-    // The plan control is the first focusable control in the status row: before
-    // the live counts, the run word, the page tabs and the menu.
     expect(
       await browser.evaluate(() => {
         const button = document.querySelector<HTMLElement>('[data-testid="plan-task-toggle"]');
@@ -250,7 +231,6 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
         );
       }),
     ).toBe(true);
-
     const statusRowHeight = () =>
       browser.evaluate(() => {
         const button = document.querySelector<HTMLElement>('[data-testid="plan-task-toggle"]');
@@ -263,7 +243,6 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
           ? (active.getAttribute("aria-label") ?? active.tagName)
           : (active?.tagName ?? "");
       });
-
     const initialHeight = await statusRowHeight();
     const composer = screen.getByRole("textbox", "New task");
     await composer.fill("keep this draft");
@@ -271,15 +250,10 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
     await expect.poll(focusedInput).toBe("New task");
     await expect(composer).toHaveValue("keep this draft");
-    // The state change only recolours the control; the row keeps its height.
     expect(Math.abs((await statusRowHeight()) - initialHeight)).toBeLessThan(0.5);
-
-    // A reload in the same browser session keeps the off choice over the default.
     await app.open("/?page=tasks");
     const offToggle = screen.getByTestId("plan-task-toggle");
     await expect(offToggle).toHaveAttribute("aria-pressed", "false");
-
-    // A tap keeps the draft focused too and turns planning back on.
     const tapComposer = screen.getByRole("textbox", "New task");
     await tapComposer.fill("keep this tapped draft");
     await offToggle.tap();
@@ -287,15 +261,11 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
     await expect.poll(focusedInput).toBe("New task");
     await expect(tapComposer).toHaveValue("keep this tapped draft");
     expect(Math.abs((await statusRowHeight()) - initialHeight)).toBeLessThan(0.5);
-
-    // The on choice is remembered, and the submission starts a plan draft.
     await app.open("/?page=tasks");
     await expect(screen.getByTestId("plan-task-toggle")).toHaveAttribute("aria-pressed", "true");
-
     const draft = screen.getByRole("textbox", "New task");
     await draft.fill(title);
     await screen.getByTestId("add-task").tap();
-
     await expect(screen.getByTestId("task-detail")).toBeVisible();
     await expect(screen.getByTestId("composer-dock-shell")).toBeVisible();
     await expect(screen.getByTestId("composer-dock-shell")).toHaveAttribute("data-overlay", "true");
@@ -303,7 +273,12 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
     await expect(screen.getByTestId("task-agent-input")).toBeHidden();
     const created = await browser.evaluate(async (needle) => {
       const ledger = (await (await fetch("/api/tasks", { cache: "no-store" })).json()) as {
-        tasks: Array<{ id: string; title: string; status: string; body?: string }>;
+        tasks: Array<{
+          id: string;
+          title: string;
+          status: string;
+          body?: string;
+        }>;
       };
       const task = ledger.tasks.find((item) => item.title === needle);
       return task === undefined
@@ -314,8 +289,6 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
     expect(created?.body).toContain(title);
     if (created === null) throw new Error("the plan draft is missing");
     await expect(screen.getByTestId(`task-detail-planning-${created.id}`)).toBeVisible();
-
-    // The create itself started the plan run, with the composer text as its first message.
     await expect
       .poll(
         () =>
@@ -323,35 +296,33 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
             async ({ id, needle }) => {
               const chat = (await (
                 await fetch(`/api/tasks/${encodeURIComponent(id)}/chat`, { cache: "no-store" })
-              ).json()) as { messages: Array<{ role: string; text: string }> };
+              ).json()) as {
+                messages: Array<{
+                  role: string;
+                  text: string;
+                }>;
+              };
               return chat.messages.some(
                 (message) => message.role === "user" && message.text.includes(needle),
               );
             },
             { id: created.id, needle: title },
           ),
-        { timeout: 20_000 },
+        { timeout: 20000 },
       )
       .toBe(true);
-
-    // The list card says which side of the run the draft is on; the detail's
-    // own planning badge and the chip-free card stay otherwise unchanged.
     await backToTaskList(screen);
     const draftCard = screen.getByTestId(`draft-${created.id}`);
     await expect(draftCard).toBeVisible();
     const decisionTag = draftCard.getByTestId("task-decision-tag");
     await expect(decisionTag).toHaveText("Planning");
     await expect(decisionTag).toHaveAttribute("title", "The plan agent is running");
-
-    // A reload has no local run state to fall back on; the ledger must still say Planning.
     await app.open("/?page=tasks");
     const reloadedCard = screen.getByTestId(`draft-${created.id}`);
     await expect(reloadedCard).toBeVisible();
     const reloadedTag = reloadedCard.getByTestId("task-decision-tag");
     await expect(reloadedTag).toHaveText("Planning");
     await expect(reloadedTag).toHaveAttribute("title", "The plan agent is running");
-
-    // Stopping the run leaves the draft waiting for a decision, not for the agent.
     await browser.evaluate(async (taskId) => {
       const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/chat/stop`, {
         method: "POST",
@@ -368,7 +339,7 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
             };
             return (ledger.planning ?? []).includes(id);
           }, created.id),
-        { timeout: 30_000 },
+        { timeout: 30000 },
       )
       .toBe(false);
     await expect(reloadedTag).toHaveText("Waits approval");
@@ -376,12 +347,14 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
       "title",
       "The plan agent finished — review the plan or answer its questions",
     );
-
     try {
       expect(
         await browser.evaluate(async (taskId) => {
           const ledger = (await (await fetch("/api/tasks", { cache: "no-store" })).json()) as {
-            tasks: Array<{ id: string; status: string }>;
+            tasks: Array<{
+              id: string;
+              status: string;
+            }>;
           };
           return ledger.tasks.find((task) => task.id === taskId)?.status ?? null;
         }, created.id),
@@ -392,11 +365,9 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
         sessionStorage.removeItem("pi-ui:plan-task-draft");
         return null;
       }, created.id);
-      // Leave the default viewport for the specs that follow this one.
       await browser.setViewport({ width: 1280, height: 720 });
     }
   });
-
   test("a failed plan create stays retryable instead of becoming a phantom draft", async ({
     app,
     browser,
@@ -409,9 +380,7 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
       return null;
     });
     await app.open("/?page=tasks");
-    // A fresh session is already planning.
     await expect(screen.getByTestId("plan-task-toggle")).toHaveAttribute("aria-pressed", "true");
-
     let attempts = 0;
     await browser.route("**/api/tasks", async (route) => {
       if (route.request.method !== "POST") {
@@ -425,11 +394,9 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
       }
       await route.continue();
     });
-
     const composer = screen.getByRole("textbox", "New task");
     await composer.fill(title);
     await screen.getByTestId("add-task").tap();
-
     await expect(screen.getByTestId("composer-error")).toHaveText("Task list is full");
     const failed = browser.locator('[data-create-failed="true"]').filter({ hasText: title });
     await expect(failed).toBeVisible();
@@ -437,15 +404,17 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
     await expect(browser.locator('[data-testid^="draft-"]').filter({ hasText: title })).toHaveCount(
       0,
     );
-
     await failed.getByRole("button", { name: `Retry ${title}` }).tap();
     await expect(browser.locator('[data-create-failed="true"]')).toHaveCount(0);
     await expect(screen.getByTestId("task-detail")).toBeVisible();
     await expect(screen.getByTestId("task-agent-input")).toBeVisible();
-
     const copies = await browser.evaluate(async (needle) => {
       const ledger = (await (await fetch("/api/tasks", { cache: "no-store" })).json()) as {
-        tasks: Array<{ id: string; title: string; status: string }>;
+        tasks: Array<{
+          id: string;
+          title: string;
+          status: string;
+        }>;
       };
       const matching = ledger.tasks.filter((task) => task.title === needle);
       for (const task of matching) {
@@ -457,7 +426,6 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
     expect(copies).toEqual(["planning"]);
     expect(attempts).toBe(2);
   });
-
   test("concurrent plan creates start the run for their own draft", async ({ app, browser }) => {
     const titles = [`Parallel plan one ${Date.now()}`, `Parallel plan two ${Date.now()}`];
     await app.open("/?page=tasks");
@@ -472,7 +440,11 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
         ),
       );
       const ledgers = (await Promise.all(responses.map((response) => response.json()))) as Array<{
-        tasks: Array<{ id: string; title: string; status: string }>;
+        tasks: Array<{
+          id: string;
+          title: string;
+          status: string;
+        }>;
       }>;
       return names.map(
         (title) =>
@@ -494,7 +466,12 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
                       await fetch(`/api/tasks/${encodeURIComponent(id)}/chat`, {
                         cache: "no-store",
                       })
-                    ).json()) as { messages: Array<{ role: string; text: string }> };
+                    ).json()) as {
+                      messages: Array<{
+                        role: string;
+                        text: string;
+                      }>;
+                    };
                     return chat.messages.some(
                       (message) =>
                         message.role === "user" && message.text.includes(expected[index] ?? ""),
@@ -505,13 +482,17 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
               },
               { ids: taskIds, titles },
             ),
-          { timeout: 20_000 },
+          { timeout: 20000 },
         )
         .toBe(true);
       expect(
         await browser.evaluate(async (expected) => {
           const ledger = (await (await fetch("/api/tasks", { cache: "no-store" })).json()) as {
-            tasks: Array<{ id: string; title: string; status: string }>;
+            tasks: Array<{
+              id: string;
+              title: string;
+              status: string;
+            }>;
           };
           return expected.map(
             (title) => ledger.tasks.find((task) => task.title === title)?.status ?? null,
@@ -527,23 +508,30 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
       }, taskIds);
     }
   });
-
   type ReopenTaskRead = {
     id: string;
     title: string;
     status: "open" | "working" | "done" | "proposed" | "backlog";
     completedAt: string | null;
-    completion: { evidence: string } | null;
-    reopens?: { at: string; reason: string; by: "operator" | "agent" }[];
+    completion: {
+      evidence: string;
+    } | null;
+    reopens?: {
+      at: string;
+      reason: string;
+      by: "operator" | "agent";
+    }[];
     reopenedAt?: string | null;
     project?: string;
   };
-
   async function deleteReopenTasks(browser: Browser, titles: readonly string[]) {
     const left = await browser.evaluate(async (names) => {
       const matching = async () =>
         (
-          (await (await fetch("/api/tasks")).json()).tasks as Array<{ id: string; title: string }>
+          (await (await fetch("/api/tasks")).json()).tasks as Array<{
+            id: string;
+            title: string;
+          }>
         ).filter((task) => names.includes(task.title));
       for (const task of await matching()) {
         await fetch(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "DELETE" });
@@ -552,11 +540,15 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
     }, titles);
     expect(left).toBe(0);
   }
-
   async function createReopenTask(
     browser: Browser,
     title: string,
-    options: { done?: boolean; project?: string; propose?: boolean; backlog?: boolean } = {},
+    options: {
+      done?: boolean;
+      project?: string;
+      propose?: boolean;
+      backlog?: boolean;
+    } = {},
   ): Promise<string> {
     return browser.evaluate(
       async (args) => {
@@ -575,7 +567,9 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
             ...(args.backlog === true ? { backlog: true } : {}),
           }),
         });
-        const ledger = (await response.json()) as { tasks: ReopenTaskRead[] };
+        const ledger = (await response.json()) as {
+          tasks: ReopenTaskRead[];
+        };
         const task = ledger.tasks.find((item) => item.title === args.title);
         if (task === undefined) return "";
         if (args.done === true) {
@@ -593,7 +587,6 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
       { ...options, title },
     );
   }
-
   async function readReopenTask(browser: Browser, id: string): Promise<ReopenTaskRead | null> {
     return browser.evaluate(async (taskId) => {
       const ledger = (await (await fetch("/api/tasks", { cache: "no-store" })).json()) as {
@@ -602,10 +595,12 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
       return ledger.tasks.find((task) => task.id === taskId) ?? null;
     }, id);
   }
-
   async function runToolCalls(
     browser: Browser,
-    calls: Array<{ name: string; arguments: Record<string, string> }>,
+    calls: Array<{
+      name: string;
+      arguments: Record<string, string>;
+    }>,
   ) {
     await browser.evaluate(async (toolCalls) => {
       await fetch("/api/message", {
@@ -616,18 +611,19 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
       return null;
     }, calls);
   }
-
   async function toolOutputs(browser: Browser, name: string): Promise<string[]> {
     return browser.evaluate(async (toolName) => {
       const state = (await (await fetch("/api/state", { cache: "no-store" })).json()) as {
-        activity?: Array<{ name?: string; output?: string }>;
+        activity?: Array<{
+          name?: string;
+          output?: string;
+        }>;
       };
       return (state.activity ?? [])
         .filter((entry) => entry.name === toolName && typeof entry.output === "string")
         .map((entry) => entry.output as string);
     }, name);
   }
-
   test("hides the plan toggle when the tasks composer is collapsed", async ({
     app,
     browser,
@@ -637,7 +633,6 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
     await app.open("/?page=tasks");
     const id = await createReopenTask(browser, title, { done: true });
     expect(id).not.toBe("");
-
     try {
       await app.open("/?page=tasks");
       await expect(screen.getByTestId("plan-task-toggle")).toBeVisible();
@@ -649,7 +644,6 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
       await deleteReopenTasks(browser, [title]);
     }
   });
-
   test("reopens a done task with a reason and keeps the old completion", async ({
     app,
     browser,
@@ -662,7 +656,6 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
     await app.open("/?page=tasks");
     const id = await createReopenTask(browser, title, { done: true, project });
     expect(id).not.toBe("");
-
     try {
       await runToolCalls(browser, [{ name: "task_reopen", arguments: { id, reason } }]);
       await expect
@@ -671,14 +664,13 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
             const outputs = await toolOutputs(browser, "task_reopen");
             return outputs.some((output) => output.includes(id) && output.includes("reopen #1"));
           },
-          { timeout: 20_000 },
+          { timeout: 20000 },
         )
         .toBe(true);
       const output = (await toolOutputs(browser, "task_reopen")).find((text) => text.includes(id));
       expect(output).toContain(`${id} open ${title}`);
       expect(output).toContain(`reopened: ${reason}`);
       expect(output).toContain("reopen #1");
-
       const reopened = await readReopenTask(browser, id);
       expect(reopened?.status).toBe("open");
       expect(reopened?.completedAt).toBeNull();
@@ -687,13 +679,10 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
       expect(reopened?.reopens?.[0]?.reason).toBe(reason);
       expect(reopened?.reopens?.[0]?.by).toBe("agent");
       expect(reopened?.reopenedAt).toBe(reopened?.reopens?.[0]?.at);
-
-      // The nudge selector sees the reopened ledger task as open work, without a synthetic copy.
       if (reopened === null) throw new Error("the reopened task is missing");
-      const nudge = new IdleNudge(1_000, 0, "");
+      const nudge = new IdleNudge(1000, 0, "");
       const prompt = nudge.maybeNudge({ active: false, queued: 0, tasks: [reopened] }, Date.now());
       expect(prompt).toContain(id);
-
       await app.open("/?page=tasks");
       const card = screen.getByTestId(`task-${id}`);
       await expect(card).toHaveAttribute("data-state", "ready");
@@ -707,7 +696,6 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
       await deleteReopenTasks(browser, [title]);
     }
   });
-
   test("refuses a reopen without a reason and counts the second reopen", async ({
     app,
     browser,
@@ -718,7 +706,6 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
     await app.open("/?page=tasks");
     const id = await createReopenTask(browser, title, { done: true });
     expect(id).not.toBe("");
-
     try {
       await runToolCalls(browser, [{ name: "task_reopen", arguments: { id, reason: "   " } }]);
       await expect
@@ -727,21 +714,19 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
             const outputs = await toolOutputs(browser, "task_reopen");
             return outputs.some((output) => output.includes("A reopen needs a reason"));
           },
-          { timeout: 20_000 },
+          { timeout: 20000 },
         )
         .toBe(true);
       expect((await readReopenTask(browser, id))?.status).toBe("done");
-
       const firstReason = "The first report was not the whole problem";
       await runToolCalls(browser, [
         { name: "task_reopen", arguments: { id, reason: firstReason } },
       ]);
       await expect
         .poll(async () => (await readReopenTask(browser, id))?.reopens?.length ?? 0, {
-          timeout: 20_000,
+          timeout: 20000,
         })
         .toBe(1);
-
       await browser.evaluate(async (taskId) => {
         await fetch(`/api/tasks/${encodeURIComponent(taskId)}`, {
           method: "PATCH",
@@ -753,7 +738,6 @@ describe("trimmed task ledger against one shared app", { serial: true }, () => {
         });
         return null;
       }, id);
-
       await app.open("/?page=tasks");
       await expect(screen.getByRole("button", { name: `Open ${title}` })).toBeVisible();
       await browser.evaluate((taskTitle) => {

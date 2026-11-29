@@ -19,8 +19,6 @@ import type { ChatMessage } from "../shared/types";
 import { CloseIcon, NoticeIcon } from "./icons";
 import { cn } from "./lib/utils";
 import { useTaskLink } from "./task-link";
-
-/** The instant a notice is about: the newest MCP event, or when the notice was recorded. */
 function noticeTimestamp(message: ChatMessage, notice: ChatNotice): string {
   if (notice.kind === "mcp") {
     for (let index = notice.events.length - 1; index >= 0; index--) {
@@ -30,29 +28,23 @@ function noticeTimestamp(message: ChatMessage, notice: ChatNotice): string {
   }
   return message.timestamp;
 }
-
 function noticeClock(message: ChatMessage, notice: ChatNotice): string {
   return formatTime(noticeTimestamp(message, notice));
 }
-
 function failed(notice: ChatNotice): boolean {
   return (
     (notice.kind === "job" && (notice.status === "failed" || notice.status === "lost")) ||
     (notice.kind === "delegate" && notice.status === "failed")
   );
 }
-
 function noticeLabel(notice: ChatNotice): string {
   return notice.kind === "interrupted" ? notice.note : notice.summary;
 }
-
 function noticeIcon(notice: ChatNotice) {
   return notice.kind === "decision"
     ? noticeIconName(notice.kind, notice.decision)
     : noticeIconName(notice.kind);
 }
-
-/** The shared chip surface for chat notices and tool-activity chips. */
 export function ChipButton({
   testId,
   kind,
@@ -69,9 +61,7 @@ export function ChipButton({
   kind: string;
   title: string;
   onClick?: () => void;
-  /** Opens a modal dialog rather than expanding inline. */
   dialog?: boolean;
-  /** False for a chip that is status only, not a control. */
   interactive?: boolean;
   expanded?: boolean;
   controls?: string;
@@ -115,8 +105,6 @@ export function ChipButton({
     </button>
   );
 }
-
-/** A background job result, MCP event or restart note, shown as one centred line. */
 export function NoticeLine({
   message,
   notice,
@@ -124,7 +112,6 @@ export function NoticeLine({
 }: {
   message: ChatMessage;
   notice: ChatNotice;
-  /** Sends the memory Undo prompt as a steer through the chat's existing path. */
   onSteer?: (text: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -134,8 +121,6 @@ export function NoticeLine({
   const timestamp = noticeTimestamp(message, notice);
   const time = noticeClock(message, notice);
   const label = noticeLabel(notice);
-  // An interrupted run that is still resuming is status, not a control. The
-  // stopped variant keeps its dialog so the recorded note stays available.
   const interactive = notice.kind !== "interrupted" || notice.stopped;
   return (
     <div
@@ -151,8 +136,6 @@ export function NoticeLine({
         interactive={interactive}
         onClick={() => {
           if (!interactive) return;
-          // A decision is about one task: opening its chip also selects that task
-          // behind the dialog, so closing the dialog shows the work it approved.
           if (taskId !== undefined) link?.openTask(taskId);
           setOpen(true);
         }}
@@ -181,7 +164,6 @@ export function NoticeLine({
     </div>
   );
 }
-
 function NoticeDialog({
   message,
   notice,
@@ -204,7 +186,6 @@ function NoticeDialog({
     return () => dialog?.close();
   }, []);
   return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: Esc is handled by the dialog's cancel event.
     <dialog
       ref={ref}
       data-testid="notice-dialog"
@@ -214,7 +195,6 @@ function NoticeDialog({
         onClose();
       }}
       onClick={(event) => {
-        // Clicks on the backdrop land on the dialog itself; the panel fills the rest.
         if (event.target === event.currentTarget) onClose();
       }}
       className="m-0 mt-auto w-full max-w-full overflow-hidden rounded-t-xl border border-foreground/15 bg-surface p-0 text-foreground shadow-xl backdrop:bg-black/50 sm:m-auto sm:w-[min(40rem,calc(100vw-2rem))] sm:rounded-xl"
@@ -293,7 +273,6 @@ function NoticeDialog({
     </dialog>
   );
 }
-
 function DelegateDetails({ notice }: { notice: DelegateNoticeDetails }) {
   return (
     <div className="space-y-xl text-sm">
@@ -328,11 +307,9 @@ function DelegateDetails({ notice }: { notice: DelegateNoticeDetails }) {
     </div>
   );
 }
-
 function InterruptedDetails({ notice }: { notice: InterruptedNoticeDetails }) {
   return <p className="[overflow-wrap:anywhere]">{notice.note}</p>;
 }
-
 function IdleDetails({ notice }: { notice: IdleNoticeDetails }) {
   return (
     <>
@@ -352,7 +329,6 @@ function IdleDetails({ notice }: { notice: IdleNoticeDetails }) {
     </>
   );
 }
-
 function OperatorDetails({ notice }: { notice: OperatorNoticeDetails }) {
   return (
     <>
@@ -363,7 +339,6 @@ function OperatorDetails({ notice }: { notice: OperatorNoticeDetails }) {
     </>
   );
 }
-
 function TaskDecisionDetails({ notice }: { notice: TaskDecisionNoticeDetails }) {
   return (
     <>
@@ -379,7 +354,6 @@ function TaskDecisionDetails({ notice }: { notice: TaskDecisionNoticeDetails }) 
     </>
   );
 }
-
 function QuestionDetails({ notice }: { notice: QuestionNoticeDetails }) {
   return (
     <>
@@ -425,7 +399,6 @@ function QuestionDetails({ notice }: { notice: QuestionNoticeDetails }) {
     </>
   );
 }
-
 function MemoryDetails({
   notice,
   onSteer,
@@ -451,8 +424,6 @@ function MemoryDetails({
     </>
   );
 }
-
-// legacy: read-only, existing transcripts only
 function MemoryDeltaDetailsView({ notice }: { notice: MemoryDeltaDetails }) {
   return (
     <>
@@ -474,7 +445,6 @@ function MemoryDeltaDetailsView({ notice }: { notice: MemoryDeltaDetails }) {
     </>
   );
 }
-
 function Fields({ rows }: { rows: [string, ReactNode][] }) {
   return (
     <dl className="grid grid-cols-[auto_1fr] gap-x-xl gap-y-sm font-mono text-xs">
@@ -487,7 +457,6 @@ function Fields({ rows }: { rows: [string, ReactNode][] }) {
     </dl>
   );
 }
-
 function Block({ label, children }: { label: string; children: string }) {
   return (
     <section className="mt-xl">
@@ -500,7 +469,6 @@ function Block({ label, children }: { label: string; children: string }) {
     </section>
   );
 }
-
 const JOB_STATUS: Record<JobNoticeDetails["status"], string> = {
   running: "running",
   exited: "finished",
@@ -508,7 +476,6 @@ const JOB_STATUS: Record<JobNoticeDetails["status"], string> = {
   cancelled: "cancelled",
   lost: "lost (server restarted)",
 };
-
 function JobDetails({ notice }: { notice: JobNoticeDetails }) {
   const rows: [string, ReactNode][] = [
     ["Job", notice.id],
@@ -526,13 +493,11 @@ function JobDetails({ notice }: { notice: JobNoticeDetails }) {
     </>
   );
 }
-
 function payload(data: unknown): string {
   if (data === undefined) return "(no payload)";
   if (typeof data === "string") return data;
   return JSON.stringify(data, null, 2);
 }
-
 function McpDetails({ notice }: { notice: McpNoticeDetails }) {
   if (notice.raw !== undefined) {
     return <Block label="Raw notice">{notice.raw}</Block>;
@@ -552,7 +517,6 @@ function McpDetails({ notice }: { notice: McpNoticeDetails }) {
       />
       {notice.events.map((event, index) => (
         <section
-          // biome-ignore lint/suspicious/noArrayIndexKey: a notice never changes once recorded.
           key={`${event.id ?? "event"}-${index}`}
           className="mt-2xl border-t border-foreground/10 pt-xl"
         >
@@ -573,7 +537,6 @@ function McpDetails({ notice }: { notice: McpNoticeDetails }) {
       ))}
       {notice.statuses.map((status, index) => (
         <section
-          // biome-ignore lint/suspicious/noArrayIndexKey: a notice never changes once recorded.
           key={`${status.server}-${status.name}-${index}`}
           className="mt-2xl border-t border-foreground/10 pt-xl"
         >

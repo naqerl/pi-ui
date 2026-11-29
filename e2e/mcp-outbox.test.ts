@@ -20,7 +20,6 @@ import {
   mergeDeliveryTexts,
 } from "../src/server/mcp-outbox.js";
 import { MCP_EVENTS_HEAD, MCP_STATUS_HEAD } from "../src/shared/notices.js";
-
 const event = (id: string) => ({
   server: "hub",
   subscription_id: "s1",
@@ -31,7 +30,6 @@ const event = (id: string) => ({
     data: { kind: "hub.job", status: "completed" },
   },
 });
-
 test("preboot unseen IDs are news; A then [A,B,B] selects exactly B without advancing during selection", () => {
   const feed = new McpEventFeed(undefined, { startedAt: Date.now() });
   const a = event("A");
@@ -39,13 +37,11 @@ test("preboot unseen IDs are news; A then [A,B,B] selects exactly B without adva
   assert.deepEqual(feed.novelEvents([a]), [a]);
   assert.deepEqual(feed.novelEvents([a]), [a]);
   feed.ingest({ customType: "mcp-events", details: { events: [a] } });
-  // Ingest only observes; the chip commit is what removes an id from novelty.
   feed.markDelivered([a]);
   assert.deepEqual(feed.novelEvents([a, b, b]), [b]);
   const text = mcpEventText({ head: MCP_EVENTS_HEAD, items: [], dropped: 0 }, [b]);
   assert.deepEqual(mcpEventEnvelope(text)?.items, [b]);
 });
-
 test("failed delivery survives restart with the same id, and completed IDs survive registry lag", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -58,7 +54,6 @@ test("failed delivery survives restart with the same id, and completed IDs survi
   await first.load();
   await first.enqueue("news", ["stable/A"]);
   first.start();
-  // close waits for the in-flight attempt without discarding its durable record.
   await new Promise((resolve) => setTimeout(resolve, 25));
   await first.close();
   assert.equal(JSON.parse(await readFile(path, "utf8")).pending.length, 1);
@@ -78,7 +73,6 @@ test("failed delivery survives restart with the same id, and completed IDs survi
   assert.equal(third.has("stable/A"), true);
   await third.close();
 });
-
 test("MCP retries use a stable durable request key and notice identity", async () => {
   const calls: unknown[] = [];
   const fake = {
@@ -91,11 +85,15 @@ test("MCP retries use a stable durable request key and notice identity", async (
   await ChatService.prototype.submitMcpDelivery.call(fake as unknown as ChatService, item);
   assert.deepEqual(calls[0], calls[1]);
   assert.equal(
-    (calls[0] as unknown[])[2] && ((calls[0] as unknown[])[2] as { requestId: string }).requestId,
+    (calls[0] as unknown[])[2] &&
+      (
+        (calls[0] as unknown[])[2] as {
+          requestId: string;
+        }
+      ).requestId,
     "mcp-delivery:delivery-1",
   );
 });
-
 test("boot-time events and the provider's replay-truncation warning reach the sink", async () => {
   const shim = new DurableExtensionShim();
   const texts: string[] = [];
@@ -113,7 +111,6 @@ test("boot-time events and the provider's replay-truncation warning reach the si
     `${MCP_STATUS_HEAD}\nhub: replay is truncated for hub; some events are unavailable.`,
   );
 });
-
 test("heartbeat, status and list metadata cannot skip past accepted push events", () => {
   const feed = new McpEventFeed();
   const subscription = { id: "s1", server: "hub", name: "hub", status: "active", cursor: "start" };
@@ -143,7 +140,6 @@ test("heartbeat, status and list metadata cannot skip past accepted push events"
   });
   assert.equal(feed.state.subscriptions[0]?.cursor, "accepted-A");
 });
-
 test("idle replay bursts form one bounded delivery; busy bursts preserve per-event queue IDs", () => {
   const envelope = {
     head: MCP_EVENTS_HEAD,
@@ -154,13 +150,12 @@ test("idle replay bursts form one bounded delivery; busy bursts preserve per-eve
   assert.equal(mcpDeliveryTexts(envelope, true).length, 22);
   assert.equal(mcpEventEnvelope(mcpDeliveryTexts(envelope, false)[0] ?? "")?.items.length, 22);
 });
-
 test("an over-cap merge keeps the split contract, its order and one carry summary per part", () => {
   const events = Array.from({ length: 5 }, (_, index) => ({
     ...event(`huge-${index + 1}`),
     event: {
       ...event(`huge-${index + 1}`).event,
-      data: { kind: "stub-huge.event", text: "x".repeat(7_000) },
+      data: { kind: "stub-huge.event", text: "x".repeat(7000) },
     },
   }));
   const texts = mergeDeliveryTexts(
@@ -169,7 +164,6 @@ test("an over-cap merge keeps the split contract, its order and one carry summar
     ),
   );
   assert.ok(texts.length >= 3, `expected several bounded parts, got ${texts.length}`);
-
   let carried = 0;
   const ids: string[] = [];
   for (const text of texts) {
@@ -183,7 +177,14 @@ test("an over-cap merge keeps the split contract, its order and one carry summar
     assert.equal(envelope?.items.length, count);
     ids.push(
       ...(envelope?.items ?? []).map(
-        (item) => (item as { event: { eventId: string } }).event.eventId,
+        (item) =>
+          (
+            item as {
+              event: {
+                eventId: string;
+              };
+            }
+          ).event.eventId,
       ),
     );
   }
@@ -194,7 +195,6 @@ test("an over-cap merge keeps the split contract, its order and one carry summar
   );
   assert.equal(new Set(ids).size, ids.length);
 });
-
 test("an over-cap merge drains every part in order under one logical delivery id", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-parts-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -203,7 +203,7 @@ test("an over-cap merge drains every part in order under one logical delivery id
     ...event(`parts-${index + 1}`),
     event: {
       ...event(`parts-${index + 1}`).event,
-      data: { kind: "stub-huge.event", text: "x".repeat(7_000) },
+      data: { kind: "stub-huge.event", text: "x".repeat(7000) },
     },
   }));
   const delivered: McpDelivery[] = [];
@@ -222,7 +222,6 @@ test("an over-cap merge drains every part in order under one logical delivery id
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   await outbox.close();
-
   assert.ok(delivered.length >= 3, `expected several parts, got ${delivered.length}`);
   const logicalIds = new Set(delivered.map((item) => item.id.replace(/:part:\d+$/, "")));
   assert.equal(logicalIds.size, 1, "every part names the same logical delivery");
@@ -244,7 +243,14 @@ test("an over-cap merge drains every part in order under one logical delivery id
     assert.equal(envelope?.items.length, count);
     ids.push(
       ...(envelope?.items ?? []).map(
-        (eventItem) => (eventItem as { event: { eventId: string } }).event.eventId,
+        (eventItem) =>
+          (
+            eventItem as {
+              event: {
+                eventId: string;
+              };
+            }
+          ).event.eventId,
       ),
     );
   }
@@ -255,7 +261,6 @@ test("an over-cap merge drains every part in order under one logical delivery id
   );
   assert.equal(JSON.parse(await readFile(path, "utf8")).pending.length, 0);
 });
-
 test("a failed removal after the last part never re-submits an earlier part", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-parts-removal-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -265,7 +270,7 @@ test("a failed removal after the last part never re-submits an earlier part", as
     ...event(`parts-removal-${index + 1}`),
     event: {
       ...event(`parts-removal-${index + 1}`).event,
-      data: { kind: "stub-huge.event", text: "x".repeat(7_000) },
+      data: { kind: "stub-huge.event", text: "x".repeat(7000) },
     },
   }));
   const delivered: string[] = [];
@@ -288,22 +293,21 @@ test("a failed removal after the last part never re-submits an earlier part", as
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   const submitted = [...delivered];
-  // Let the removal retry run while the temp path is still a directory.
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.deepEqual(delivered, submitted, "a failed removal never replays a submitted part");
   assert.equal(new Set(delivered).size, delivered.length);
-
   await rm(temp, { recursive: true, force: true });
   outbox.start();
   for (let attempt = 0; attempt < 200; attempt += 1) {
-    const pending = JSON.parse(await readFile(path, "utf8")) as { pending: McpDelivery[] };
+    const pending = JSON.parse(await readFile(path, "utf8")) as {
+      pending: McpDelivery[];
+    };
     if (pending.pending.length === 0) break;
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   await outbox.close();
   assert.deepEqual(delivered, submitted, "the removal retry only removes the delivered item");
 });
-
 test("a persistence failure blocks later cursor acknowledgments until retry succeeds", async () => {
   const intake = new McpIntake(1);
   const acknowledged: string[] = [];
@@ -320,7 +324,6 @@ test("a persistence failure blocks later cursor acknowledgments until retry succ
   assert.deepEqual(acknowledged, ["A", "B"]);
   assert.equal(attempts, 2);
 });
-
 test("a busy burst drains as one delivery, with nothing left novel", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-busy-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -340,7 +343,6 @@ test("a busy burst drains as one delivery, with nothing left novel", async (t) =
     if (envelope !== null) feed.markDelivered(envelope.items);
   });
   await outbox.load();
-
   const novel = feed.novelEvents(items);
   assert.equal(novel.length, items.length);
   const texts = mcpDeliveryTexts({ head: MCP_EVENTS_HEAD, items: novel, dropped: 0 }, true);
@@ -351,7 +353,6 @@ test("a busy burst drains as one delivery, with nothing left novel", async (t) =
   );
   feed.ingest({ customType: "mcp-events", details: { events: items } });
   outbox.start();
-
   for (let attempt = 0; attempt < 100 && delivered.length === 0; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
@@ -359,11 +360,9 @@ test("a busy burst drains as one delivery, with nothing left novel", async (t) =
   assert.equal(delivered.length, 1, "one drain pass submits the whole burst");
   assert.equal(mcpEventEnvelope(delivered[0]?.text ?? "")?.items.length, items.length);
   assert.deepEqual(feed.novelEvents(items), [], "every committed id leaves the novel set");
-
   feed.ingest({ customType: "mcp-events", details: { events: items } });
   assert.equal(delivered.length, 1, "duplicates add no chip");
 });
-
 test("ten events arriving during one delivery become one new batch", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-fold-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -392,16 +391,16 @@ test("ten events arriving during one delivery become one new batch", async (t) =
   outbox.start();
   await firstStarted;
   assert.equal(delivered.length, 1);
-
   const burst = Array.from({ length: 10 }, (_, index) => event(`fold-${index}`));
   await outbox.enqueueMany(
     burst.map((item) => mcpEventText({ head: MCP_EVENTS_HEAD, items: [item], dropped: 0 }, [item])),
     burst.map((item) => `fold-${item.event.eventId}`),
   );
-  const during = JSON.parse(await readFile(path, "utf8")) as { pending: McpDelivery[] };
+  const during = JSON.parse(await readFile(path, "utf8")) as {
+    pending: McpDelivery[];
+  };
   assert.equal(during.pending.length, 2, "one in-flight item and one waiting item");
   assert.equal(mcpEventEnvelope(during.pending[1]?.text ?? "")?.items.length, 10);
-
   release();
   for (let attempt = 0; attempt < 100 && delivered.length < 2; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -410,12 +409,20 @@ test("ten events arriving during one delivery become one new batch", async (t) =
   assert.equal(delivered.length, 2, "the burst is one delivery after the in-flight one");
   const envelope = mcpEventEnvelope(delivered[1]?.text ?? "");
   assert.deepEqual(
-    envelope?.items.map((item) => (item as { event: { eventId: string } }).event.eventId),
+    envelope?.items.map(
+      (item) =>
+        (
+          item as {
+            event: {
+              eventId: string;
+            };
+          }
+        ).event.eventId,
+    ),
     burst.map((item) => item.event.eventId),
   );
   assert.equal(JSON.parse(await readFile(path, "utf8")).pending.length, 0);
 });
-
 test("an enqueue racing the start of a restored delivery is not lost", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-race-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -442,8 +449,6 @@ test("an enqueue racing the start of a restored delivery is not lost", async (t)
   });
   await outbox.load();
   outbox.start();
-  // The drain yields before it takes the restored item. This enqueue must not
-  // be folded into the request id whose old text is already being delivered.
   await outbox.enqueue(
     mcpEventText({ head: MCP_EVENTS_HEAD, items: [second], dropped: 0 }, [second]),
     ["racing-b"],
@@ -455,13 +460,19 @@ test("an enqueue racing the start of a restored delivery is not lost", async (t)
   assert.equal(delivered.length, 2);
   const ids = delivered.map(
     (item) =>
-      (mcpEventEnvelope(item.text)?.items[0] as { event: { eventId: string } } | undefined)?.event
-        .eventId,
+      (
+        mcpEventEnvelope(item.text)?.items[0] as
+          | {
+              event: {
+                eventId: string;
+              };
+            }
+          | undefined
+      )?.event.eventId,
   );
   assert.deepEqual(ids, ["restored-a", "racing-b"]);
   assert.equal(JSON.parse(await readFile(path, "utf8")).pending.length, 0);
 });
-
 test("restoring two pending items keeps a distinct request id for the tail", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-restore-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -490,8 +501,6 @@ test("restoring two pending items keeps a distinct request id for the tail", asy
   const delivered: McpDelivery[] = [];
   const outbox = new McpOutbox(path, async (item) => {
     delivered.push(item);
-    // The first request may already be durable; replaying its id is a no-op.
-    // The tail must still arrive under a fresh id rather than A's.
   });
   await outbox.load();
   outbox.start();
@@ -506,14 +515,17 @@ test("restoring two pending items keeps a distinct request id for the tail", asy
   assert.deepEqual(
     (
       mcpEventEnvelope(delivered[1]?.text ?? "")?.items[0] as
-        | { event: { eventId: string } }
+        | {
+            event: {
+              eventId: string;
+            };
+          }
         | undefined
     )?.event.eventId,
     "undelivered-b",
     "the tail carries only the event it restored",
   );
 });
-
 test("a failed removal write never folds a new event into the delivered id", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-removal-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -525,8 +537,6 @@ test("a failed removal write never folds a new event into the delivered id", asy
   const outbox = new McpOutbox(path, async (item) => {
     delivered.push(item);
     if (delivered.length === 1) {
-      // The submission succeeds; the following removal write fails because
-      // the temp path is now a directory.
       await mkdir(temp);
     }
   });
@@ -539,9 +549,10 @@ test("a failed removal write never folds a new event into the delivered id", asy
   for (let attempt = 0; attempt < 100 && delivered.length < 1; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
-  // Let the successful delivery reach its failed removal write.
   await new Promise((resolve) => setTimeout(resolve, 20));
-  const failed = JSON.parse(await readFile(path, "utf8")) as { pending: McpDelivery[] };
+  const failed = JSON.parse(await readFile(path, "utf8")) as {
+    pending: McpDelivery[];
+  };
   assert.equal(failed.pending.length, 1, "the delivered item remains for its removal retry");
   assert.equal(failed.pending[0]?.id, delivered[0]?.id);
   assert.equal(
@@ -549,7 +560,6 @@ test("a failed removal write never folds a new event into the delivered id", asy
     1,
     "the first item was not merged before the new event arrived",
   );
-
   await rm(temp, { recursive: true, force: true });
   await outbox.enqueue(
     mcpEventText({ head: MCP_EVENTS_HEAD, items: [second], dropped: 0 }, [second]),
@@ -565,14 +575,20 @@ test("a failed removal write never folds a new event into the delivered id", asy
   assert.deepEqual(
     delivered.map(
       (item) =>
-        (mcpEventEnvelope(item.text)?.items[0] as { event: { eventId: string } } | undefined)?.event
-          .eventId,
+        (
+          mcpEventEnvelope(item.text)?.items[0] as
+            | {
+                event: {
+                  eventId: string;
+                };
+              }
+            | undefined
+        )?.event.eventId,
     ),
     ["delivered-a", "after-removal-b"],
   );
   assert.equal(JSON.parse(await readFile(path, "utf8")).pending.length, 0);
 });
-
 test("a status notice waits beside an event batch without corrupting it", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-status-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -601,15 +617,14 @@ test("a status notice waits beside an event batch without corrupting it", async 
   assert.equal(mcpEventEnvelope(eventDelivery.text)?.items.length, 1);
   assert.ok(delivered.some((entry) => entry.text.startsWith(MCP_STATUS_HEAD)));
 });
-
 test("outbox delivery keeps the recovery the intake already accepted", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-recovery-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  let clock = 1_000;
+  let clock = 1000;
   const now = () => clock;
   const feed = new McpEventFeed(undefined, {
     now,
-    outageQuiet: new OutageQuiet(now, 1_000),
+    outageQuiet: new OutageQuiet(now, 1000),
   });
   feed.ingest({
     customType: "mcp-events-tool",
@@ -651,36 +666,28 @@ test("outbox delivery keeps the recovery the intake already accepted", async (t)
     }
     assert.ok(check());
   };
-
   try {
     shim.sendMessage(notice("reconnecting"));
     await Promise.all(queued.splice(0));
     assert.equal(queued.length, 0, "a chip never enters the durable outbox");
     assert.equal(submitted.length, 0, "and it never starts a turn");
-
-    // The window expires with the row still down: now the intake accepts.
-    clock += 1_000;
+    clock += 1000;
     shim.sendMessage(notice("reconnecting"));
     await Promise.all(queued.splice(0));
     outbox.start();
     await waitFor(() => submitted.length === 1);
-
     shim.sendMessage(notice("active"));
     await Promise.all(queued.splice(0));
     outbox.start();
     await waitFor(() => submitted.length === 2);
-
-    // The intake still drops a repeated healthy status after the recovery.
     shim.sendMessage(notice("active"));
     assert.equal(queued.length, 0);
   } finally {
     await outbox.close();
   }
-
   assert.match(submitted[0] ?? "", /reconnecting/);
   assert.match(submitted[1] ?? "", /active/);
 });
-
 test("a duplicate event id in one waiting batch appears once", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-dedupe-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -700,7 +707,6 @@ test("a duplicate event id in one waiting batch appears once", async (t) => {
   assert.equal(delivered.length, 1);
   assert.equal(mcpEventEnvelope(delivered[0]?.text ?? "")?.items.length, 1);
 });
-
 test("a burst above the bound keeps the newest events and reports the drop", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-bound-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -725,12 +731,20 @@ test("a burst above the bound keeps the newest events and reports the drop", asy
   assert.equal(envelope?.dropped, 10);
   assert.match(delivered[0]?.text ?? "", /10 older events dropped from this batch\./);
   assert.deepEqual(
-    envelope?.items.map((item) => (item as { event: { eventId: string } }).event.eventId),
+    envelope?.items.map(
+      (item) =>
+        (
+          item as {
+            event: {
+              eventId: string;
+            };
+          }
+        ).event.eventId,
+    ),
     burst.slice(10).map((item) => item.event.eventId),
   );
   assert.equal(JSON.parse(await readFile(path, "utf8")).pending.length, 0);
 });
-
 test("a failed notice submission leaves ids novel, and the retry commits the chip", async () => {
   const item = event("retry-1");
   const text = mcpEventText({ head: MCP_EVENTS_HEAD, items: [item], dropped: 0 }, [item]);
@@ -751,7 +765,6 @@ test("a failed notice submission leaves ids novel, and the retry commits the chi
   await ChatService.prototype.submitMcpDelivery.call(fake as unknown as ChatService, delivery);
   assert.deepEqual(marked, [item], "the successful retry commits the chip");
 });
-
 test("seen keeps the newest 500 keys for one stable id and persists the trim", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-seen-bound-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -764,12 +777,13 @@ test("seen keeps the newest 500 keys for one stable id and persists the trim", a
   await outbox.enqueueMany([], keys);
   assert.equal(outbox.has(keys[0] ?? ""), false, "the oldest key was trimmed");
   assert.equal(outbox.has(keys.at(-1) ?? ""), true, "the newest key survives");
-  const saved = JSON.parse(await readFile(path, "utf8")) as { seen: string[] };
+  const saved = JSON.parse(await readFile(path, "utf8")) as {
+    seen: string[];
+  };
   assert.equal(saved.seen.length, MAX_SEEN_PER_STABLE_ID);
   assert.equal(saved.seen[0], keys[100], "the trim keeps the newest window");
   await outbox.close();
 });
-
 test("a generation change clears that stable id's seen and pending entries only", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-generation-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -789,7 +803,6 @@ test("a generation change clears that stable id's seen and pending entries only"
   );
   assert.equal(outbox.has(oldKey), true);
   assert.equal(outbox.has(siblingKey), true);
-
   await outbox.forgetStable("hub/a");
   assert.equal(outbox.has(oldKey), false);
   assert.equal(outbox.has(siblingKey), true, "another stable id keeps its key");
@@ -803,7 +816,6 @@ test("a generation change clears that stable id's seen and pending entries only"
   assert.deepEqual(mcpEventEnvelope(saved.pending[0]?.text ?? "")?.items[0], siblingItem);
   await outbox.close();
 });
-
 test("a generation change removes a forgotten event from later split text parts", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-generation-split-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -843,7 +855,14 @@ test("a generation change removes a forgotten event from later split text parts"
   assert.equal(pending.texts, undefined, "the two-part delivery collapsed to one text");
   assert.deepEqual(
     mcpEventEnvelope(pending.text)?.items.map(
-      (item) => (item as { event: { eventId: string } }).event.eventId,
+      (item) =>
+        (
+          item as {
+            event: {
+              eventId: string;
+            };
+          }
+        ).event.eventId,
     ),
     ["a:1"],
     "the forgotten event was only in texts[1]",
@@ -853,7 +872,6 @@ test("a generation change removes a forgotten event from later split text parts"
   assert.deepEqual(saved.seen, [aKey]);
   await outbox.close();
 });
-
 test("a generation change keeps a sibling whose event was merged by id", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-generation-merged-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -870,14 +888,15 @@ test("a generation change keeps a sibling whose event was merged by id", async (
     ],
     [aKey, bKey],
   );
-  const before = JSON.parse(await readFile(path, "utf8")) as { pending: McpDelivery[] };
+  const before = JSON.parse(await readFile(path, "utf8")) as {
+    pending: McpDelivery[];
+  };
   assert.equal(mcpEventEnvelope(before.pending[0]?.text ?? "")?.items.length, 1);
   assert.equal(
     before.pending[0]?.keys?.length,
     2,
     "the merge deduped the event but kept both keys",
   );
-
   await outbox.forgetStable("hub/b");
   const saved = JSON.parse(await readFile(path, "utf8")) as {
     pending: McpDelivery[];
@@ -886,7 +905,14 @@ test("a generation change keeps a sibling whose event was merged by id", async (
   assert.equal(saved.pending.length, 1);
   assert.deepEqual(
     mcpEventEnvelope(saved.pending[0]?.text ?? "")?.items.map(
-      (item) => (item as { event: { eventId: string } }).event.eventId,
+      (item) =>
+        (
+          item as {
+            event: {
+              eventId: string;
+            };
+          }
+        ).event.eventId,
     ),
     ["hub:1"],
     "the sibling's pending event survives its own key",
@@ -895,7 +921,6 @@ test("a generation change keeps a sibling whose event was merged by id", async (
   assert.deepEqual(saved.seen, [aKey]);
   await outbox.close();
 });
-
 test("merge keeps the same cursor from two generations when items carry one", () => {
   const old = { ...event("hub:7"), generation: "daemon-a" };
   const next = { ...event("hub:7"), generation: "daemon-b" };
@@ -906,12 +931,18 @@ test("merge keeps the same cursor from two generations when items carry one", ()
   assert.equal(merged.length, 1);
   const envelope = mcpEventEnvelope(merged[0] ?? "");
   assert.deepEqual(
-    envelope?.items.map((item) => (item as { generation: string }).generation),
+    envelope?.items.map(
+      (item) =>
+        (
+          item as {
+            generation: string;
+          }
+        ).generation,
+    ),
     ["daemon-a", "daemon-b"],
     "the outbox merge does not dedupe a renumbered cursor against the old epoch",
   );
 });
-
 test("a generation clear never drops a pending status notice", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-generation-notice-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -929,11 +960,12 @@ test("a generation clear never drops a pending status notice", async (t) => {
     [mcpEventText({ head: MCP_EVENTS_HEAD, items: [a], dropped: 0 }, [a])],
     [aKey],
   );
-  const before = JSON.parse(await readFile(path, "utf8")) as { pending: McpDelivery[] };
+  const before = JSON.parse(await readFile(path, "utf8")) as {
+    pending: McpDelivery[];
+  };
   const notice = before.pending.find((item) => item.text.startsWith(MCP_STATUS_HEAD));
   assert.ok(notice !== undefined);
   assert.equal(notice.keys, undefined, "an event key is not stamped onto a notice row");
-
   await outbox.forgetStable("hub/a");
   const after = JSON.parse(await readFile(path, "utf8")) as {
     pending: McpDelivery[];
@@ -943,8 +975,6 @@ test("a generation clear never drops a pending status notice", async (t) => {
   assert.match(after.pending[0]?.text ?? "", /reconnecting/);
   assert.deepEqual(after.seen, []);
   await outbox.close();
-
-  // A row written by the previous code can already carry the event key.
   await writeFile(
     path,
     JSON.stringify({

@@ -3,28 +3,22 @@ import { questionAnswerReady } from "../shared/questions";
 import type { TaskQuestion, TaskQuestionAnswer, TaskQuestionSet } from "../shared/types";
 import { Button } from "./components/ui/button";
 import { cn } from "./lib/utils";
-
 type Draft = Pick<TaskQuestionAnswer, "values" | "text">;
 type Drafts = Record<string, Draft>;
-
 function blankDrafts(questions: readonly TaskQuestion[]): Drafts {
   return Object.fromEntries(questions.map((question) => [question.id, { values: [], text: "" }]));
 }
-
 function mergedDrafts(current: Drafts, questions: readonly TaskQuestion[]): Drafts {
   return Object.fromEntries(
     questions.map((question) => [question.id, current[question.id] ?? { values: [], text: "" }]),
   );
 }
-
-/** Free text is available on every choice question and wins over the choices. */
 function otherAnswers(
   question: TaskQuestion,
   draft: Pick<TaskQuestionAnswer, "values" | "text">,
 ): boolean {
   return question.kind !== "text" && draft.text.trim().length > 0;
 }
-
 function OptionRow({
   question,
   option,
@@ -70,12 +64,6 @@ function OptionRow({
     </label>
   );
 }
-
-/**
- * The pending plan-chat questions: one card, one Send answers action above the composer.
- * The card takes its natural height so every question is visible; the transcript pane owns
- * scrolling and keeps a detached reader in place while the card grows below them.
- */
 export function TaskQuestionPanel({
   set,
   onAnswer,
@@ -83,7 +71,6 @@ export function TaskQuestionPanel({
 }: {
   set: TaskQuestionSet;
   onAnswer: (setId: string, answers: TaskQuestionAnswer[]) => Promise<boolean>;
-  /** Let the agent decide the set itself; the pending panel then goes away. */
   onDismiss?: (setId: string) => Promise<boolean>;
 }) {
   const [state, setState] = useState(() => ({
@@ -93,7 +80,6 @@ export function TaskQuestionPanel({
   const [busy, setBusy] = useState(false);
   const [dismissing, setDismissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
   useEffect(() => {
     setState((current) =>
       current.setId === set.id
@@ -102,12 +88,10 @@ export function TaskQuestionPanel({
     );
     setError(null);
   }, [set.id, set.questions]);
-
   const drafts = state.setId === set.id ? state.drafts : blankDrafts(set.questions);
   const ready = set.questions.every((question) =>
     questionAnswerReady(question, drafts[question.id]),
   );
-
   const update = (id: string, change: (draft: Draft) => Draft) => {
     setState((current) => ({
       setId: current.setId,
@@ -117,7 +101,6 @@ export function TaskQuestionPanel({
       },
     }));
   };
-
   const toggle = (question: TaskQuestion, value: string) => {
     update(question.id, (draft) => {
       if (otherAnswers(question, draft)) return draft;
@@ -128,7 +111,6 @@ export function TaskQuestionPanel({
       return { ...draft, values };
     });
   };
-
   const updateText = (question: TaskQuestion, text: string) => {
     update(question.id, (draft) =>
       question.kind !== "text" && text.trim().length > 0
@@ -136,7 +118,6 @@ export function TaskQuestionPanel({
         : { ...draft, text },
     );
   };
-
   const submit = async () => {
     if (busy || !ready) return;
     setBusy(true);
@@ -153,7 +134,6 @@ export function TaskQuestionPanel({
     setBusy(false);
     if (!ok) setError("Could not send the answers. Try again.");
   };
-
   const dismiss = async () => {
     if (busy || dismissing || onDismiss === undefined) return;
     setDismissing(true);
@@ -162,7 +142,6 @@ export function TaskQuestionPanel({
     setDismissing(false);
     if (!ok) setError("Could not dismiss the questions. Try again.");
   };
-
   return (
     <form
       data-testid="task-questions-panel"

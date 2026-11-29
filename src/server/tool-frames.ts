@@ -4,18 +4,19 @@ import {
   type LiveState,
   type ToolSlot,
 } from "@earendil-works/pi-durable";
-
-/** What a done tool slot still has when its result entry is missing (faulted, orphaned, or folded away). */
 export interface ToolSlotEndResult {
   output?: string;
   details?: unknown;
   isError?: boolean;
   durationMs?: number;
 }
-
-/** One tool-slot change between two conversation views, before either client turns it into a frame. */
 export type ToolSlotFrame =
-  | { type: "start"; toolCallId: string; toolName: string; args: unknown }
+  | {
+      type: "start";
+      toolCallId: string;
+      toolName: string;
+      args: unknown;
+    }
   | {
       type: "end";
       toolCallId: string;
@@ -24,21 +25,15 @@ export type ToolSlotFrame =
       entry?: EntryRecord;
       result?: ToolSlotEndResult;
     };
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-
-/** A repaired slot uses `interrupted`, which is terminal even though durable's ToolSlot type omits it. */
 export function isInterruptedSlot(slot: Pick<ToolSlot, "status"> | undefined): boolean {
   return (slot?.status as string | undefined) === "interrupted";
 }
-
 export function isTerminalSlot(slot: Pick<ToolSlot, "status">): boolean {
   return slot.status === "done" || isInterruptedSlot(slot);
 }
-
-/** What a done tool slot still has when its result entry is missing. */
 function toolResultFromSlot(slot: ToolSlot): ToolSlotEndResult | undefined {
   if (slot.output === undefined && slot.details === undefined) return undefined;
   return {
@@ -47,11 +42,20 @@ function toolResultFromSlot(slot: ToolSlot): ToolSlotEndResult | undefined {
     isError: (slot.diagnostics?.length ?? 0) > 0,
   };
 }
-
-function toolArguments(
-  entries: readonly EntryRecord[],
-): Map<string, { name: string; arguments: unknown }> {
-  const calls = new Map<string, { name: string; arguments: unknown }>();
+function toolArguments(entries: readonly EntryRecord[]): Map<
+  string,
+  {
+    name: string;
+    arguments: unknown;
+  }
+> {
+  const calls = new Map<
+    string,
+    {
+      name: string;
+      arguments: unknown;
+    }
+  >();
   for (const entry of entries) {
     if (!AssistantEntry.is(entry)) continue;
     const content = entry.model?.[0]?.content;
@@ -66,14 +70,12 @@ function toolArguments(
   }
   return calls;
 }
-
 function entryById(
   entries: readonly EntryRecord[],
   id: EntryRecord["id"] | undefined,
 ): EntryRecord | undefined {
   return id === undefined ? undefined : entries.find((entry) => entry.id === id);
 }
-
 function findToolResultEntry(
   entries: readonly EntryRecord[],
   toolCallId: string,
@@ -83,11 +85,6 @@ function findToolResultEntry(
     return message !== undefined && "toolCallId" in message && message.toolCallId === toolCallId;
   });
 }
-
-/**
- * The tool-slot diff shared by the main chat and a plan session. Both views publish the
- * same start/end transitions; only the frame transport differs.
- */
 export function diffToolSlots(
   entries: readonly EntryRecord[],
   previousLive: LiveState | undefined,
@@ -124,8 +121,6 @@ export function diffToolSlots(
       });
     }
     if (slot.status === "done" && before?.status !== "done") {
-      // A call that went pending (or appeared and finished) between two view revisions
-      // never got its start event; send one so the client has a chip to update.
       if (before?.status !== "running") {
         frames.push({
           type: "start",

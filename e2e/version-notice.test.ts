@@ -15,7 +15,6 @@ import {
   readLastSeenVersion,
   writeLastSeenVersion,
 } from "../src/server/version-notice.js";
-
 const CHANGELOG = `# Changelog
 
 Intro.
@@ -32,13 +31,11 @@ Intro.
 
 - Four three.
 `;
-
 test("versions compare numerically", () => {
   assert.equal(compareVersions("1.10.0", "1.9.9"), 1);
   assert.equal(compareVersions("v1.5.0", "1.5.0"), 0);
   assert.equal(compareVersions("1.5.0-rc.1", "1.5.0"), -1);
 });
-
 test("the changelog splits into version sections", () => {
   const sections = parseChangelog(CHANGELOG);
   assert.deepEqual(
@@ -47,7 +44,6 @@ test("the changelog splits into version sections", () => {
   );
   assert.match(sections[1]?.text ?? "", /Five/);
 });
-
 test("an update gets every section after the last seen version", () => {
   const picked = changesBetween(parseChangelog(CHANGELOG), "1.4.3", "1.6.0");
   assert.deepEqual(
@@ -60,7 +56,6 @@ test("an update gets every section after the last seen version", () => {
     ["1.5.0"],
   );
 });
-
 test("the notice names both versions and carries the changes", () => {
   const notice = buildVersionNotice("1.4.3", "1.6.0", CHANGELOG);
   assert.match(notice.prompt, /updated from 1\.4\.3 to 1\.6\.0/);
@@ -69,7 +64,6 @@ test("the notice names both versions and carries the changes", () => {
   assert.doesNotMatch(notice.prompt, /Four three/);
   assert.match(notice.note, /1\.4\.3 to 1\.6\.0/);
 });
-
 test("the shipped changelog has a section for the package version", async () => {
   const pkg = JSON.parse(await readFile(join(APP_ROOT, "package.json"), "utf8")) as {
     version: string;
@@ -77,7 +71,6 @@ test("the shipped changelog has a section for the package version", async () => 
   const changelog = await readFile(join(APP_ROOT, "CHANGELOG.md"), "utf8");
   assert.ok(parseChangelog(changelog).some((section) => section.version === pkg.version));
 });
-
 test("the update note keeps its versions for the chat", () => {
   const entry = {
     id: 1,
@@ -99,16 +92,13 @@ test("the update note keeps its versions for the chat", () => {
     changes: "### Added\n\n- Six widgets\n",
   });
 });
-
 test("a start only notifies when the version moved", async () => {
   const dataDir = await mkdtemp(join(tmpdir(), "pi-version-"));
   const root = await mkdtemp(join(tmpdir(), "pi-root-"));
   try {
     await writeFile(join(root, "package.json"), JSON.stringify({ version: "1.6.0" }));
     await writeFile(join(root, "CHANGELOG.md"), CHANGELOG);
-    // New install: nothing to tell.
     assert.equal((await pendingVersionNotice({ dataDir, resumed: false, root })).notice, undefined);
-    // Existing conversation from before the check: the current section.
     const first = await pendingVersionNotice({ dataDir, resumed: true, root });
     assert.match(first.notice?.changes ?? "", /Six/);
     assert.doesNotMatch(first.notice?.changes ?? "", /Five/);

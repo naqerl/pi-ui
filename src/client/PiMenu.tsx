@@ -11,10 +11,7 @@ import { haptic } from "./haptics";
 import { ChevronLeftIcon, DotIcon } from "./icons";
 import { PushSettings } from "./PushSettings";
 import { applyTheme } from "./theme";
-
-/** Earlier builds kept the choice here. One load copies it to the server, then drops it. */
 const LEGACY_THEME_KEY = "pi-ui:theme";
-
 function legacySlug(): string | null {
   try {
     const value = localStorage.getItem(LEGACY_THEME_KEY);
@@ -23,25 +20,18 @@ function legacySlug(): string | null {
     return null;
   }
 }
-
 function clearLegacy(): void {
   try {
     localStorage.removeItem(LEGACY_THEME_KEY);
-  } catch {
-    // The server copy is what the next document paints.
-  }
+  } catch {}
 }
-
 function persistTheme(slug: string): void {
   void fetch("/api/theme", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ slug }),
-  }).catch(() => {
-    // This page already shows the choice. The next load uses the last slug that saved.
-  });
+  }).catch(() => {});
 }
-
 export function PiMenu() {
   const [open, setOpen] = useState(false);
   const [section, setSection] = useState<"menu" | "theme" | "model">("menu");
@@ -59,7 +49,6 @@ export function PiMenu() {
   } | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
-
   useEffect(() => {
     let cancelled = false;
     const legacy = legacySlug();
@@ -84,14 +73,11 @@ export function PiMenu() {
           data.themes.find((item) => item.slug === data.current);
         if (theme !== undefined) applyTheme(theme.colors);
       })
-      .catch(() => {
-        // The document already carries the server theme, or the built-in colors.
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, []);
-
   useEffect(() => {
     let cancelled = false;
     void fetch("/api/models", { cache: "no-store" })
@@ -112,7 +98,6 @@ export function PiMenu() {
       cancelled = true;
     };
   }, []);
-
   useEffect(() => {
     const onTheme = (event: Event) => {
       const detail = (event as CustomEvent<StreamTheme>).detail;
@@ -132,13 +117,11 @@ export function PiMenu() {
       window.removeEventListener("pi-model", onModel);
     };
   }, []);
-
   useEffect(() => {
     if (!open) return;
     const place = () => {
       const rect = buttonRef.current?.getBoundingClientRect();
       if (rect === undefined) return;
-      // The gear lives in the bottom dock, so the menu opens upward when there is no room below.
       const gap = 4;
       const above = rect.top > window.innerHeight - rect.bottom;
       const left = Math.max(8, Math.min(rect.left, window.innerWidth - 296));
@@ -167,14 +150,12 @@ export function PiMenu() {
       window.removeEventListener("pointerdown", onPointer);
     };
   }, [menuId, open]);
-
   const choose = (theme: OmarchyTheme) => {
     haptic();
     setSelected(theme.slug);
     applyTheme(theme.colors);
     persistTheme(theme.slug);
   };
-
   const resetSession = async () => {
     if (resetState === "busy") return;
     haptic();
@@ -188,7 +169,6 @@ export function PiMenu() {
       setResetState("error");
     }
   };
-
   const chooseModel = (option: ModelOption) => {
     haptic();
     const previous = model;
@@ -209,9 +189,7 @@ export function PiMenu() {
         setModel(previous);
       });
   };
-
   const active = selected ?? systemSlug;
-
   return (
     <>
       <button

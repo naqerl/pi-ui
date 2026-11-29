@@ -1,10 +1,6 @@
 #!/usr/bin/env node
-// Regenerate the map section of MEMORY.md from topics/. Idempotent: everything
-// outside <!-- MAP:BEGIN --> … <!-- MAP:END --> is preserved.
-// Usage: node build-index.mjs [--apply]
 import fs from "node:fs";
 import path from "node:path";
-
 const MEM = (() => {
   const eq = process.argv.find((a) => a.startsWith("--memory="));
   const dir = eq
@@ -16,7 +12,6 @@ const APPLY = process.argv.includes("--apply");
 const BEGIN = "<!-- MAP:BEGIN -->";
 const END = "<!-- MAP:END -->";
 const file = path.join(MEM, "MEMORY.md");
-
 const PROTOCOL = `## How this file works
 
 Only this file is injected each turn (4 KB budget, middle-truncated) — a **map, not a store**.
@@ -26,7 +21,6 @@ Only this file is injected each turn (4 KB budget, middle-truncated) — a **map
 - New durable fact → append to its topic file, not here. Changed standing rule → edit the section
   above. New area → add a topic file and re-run \`node /workspace/memory-tools/build-index.mjs --apply\`.
 - Consolidation protocol (the dream pass), triggers and do-nots: \`topics/harness/memory-system.md\`.`;
-
 function mapSection() {
   const dir = path.join(MEM, "topics");
   if (!fs.existsSync(dir))
@@ -52,13 +46,11 @@ function mapSection() {
   lines.push("");
   return `${BEGIN}\n${lines.join("\n")}\n${END}`;
 }
-
 let text = fs.readFileSync(file, "utf8");
 const map = mapSection();
 if (text.includes(BEGIN) && text.includes(END)) {
   text = text.replace(new RegExp(`${BEGIN}[\\s\\S]*?${END}`), map);
 } else {
-  // first run: keep the title and the Standing rules section, then protocol + map
   const cut = text.indexOf("## ", text.indexOf("# MEMORY.md"));
   const second = text.indexOf("\n## ", cut + 1);
   const head = second > 0 ? text.slice(0, second) : text.slice(0, cut);

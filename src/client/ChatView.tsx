@@ -90,42 +90,30 @@ import { useStickToBottom } from "./use-stick-to-bottom";
 import { type TaskCycleHint, useTaskCycle } from "./use-task-cycle";
 import { WorkingIndicator } from "./WorkingIndicator";
 import { workingWord } from "./working-state";
-
 interface ChatViewProps {
   timeline: TimelineItem[];
   running: boolean;
-  /** No frame from the live run within the retry budget; the status stays but stops moving. */
   quiet?: boolean;
   thinking: boolean;
   interrupted: boolean;
-  /** The server's last unacknowledged run failure, rendered as a thin header. */
   runError?: RunError | null;
   dismissRunError?: (id: string) => void;
-  /** Pushed by the server, so the dock does not poll for it. */
   delegates?: DelegateRunView[];
-  /** Background shell jobs, pushed by the server on every change. */
   jobs?: BuiltinJob[];
   ready: boolean;
   tasks: Task[];
-  /** Task ids whose plan agent currently has a live run. */
   planning?: readonly string[];
-  /** Measured run activity per task, from the ledger view. */
   taskActivity?: TaskActivity;
   send: (text: string, mode?: MessageMode, attachments?: string[]) => Promise<SendOutcome>;
   stop: () => Promise<void>;
-  /** Takes back the newest steer the run has not reached yet; absent or null when none can be. */
   unsendSteer?: () => Promise<QueuedMessage | null>;
-  /** Withdraws a follow-up that is waiting for the current turn to end. */
   cancelQueued?: (id: string) => Promise<boolean>;
-  /** How many steers are waiting for the run's next turn boundary. */
   pendingSteers?: number;
   applyTasks: (ledger: TaskLedger) => void;
   stats: ChatStats;
   refreshStats?: () => void;
   history?: HistoryControl;
 }
-
-// The side pages and the Markdown renderer are their own chunks, so the chat paints first.
 const loadStatsView = () => import("./StatsView");
 const loadTasksView = () => import("./TasksView");
 export const ActivityDialog = lazy(() =>
@@ -134,13 +122,11 @@ export const ActivityDialog = lazy(() =>
 const StatsView = lazy(() => loadStatsView().then((m) => ({ default: m.StatsView })));
 const TasksView = lazy(() => loadTasksView().then((m) => ({ default: m.TasksView })));
 void loadMarkdown();
-
 export interface HistoryControl {
   hasEarlier: boolean;
   loading: boolean;
   loadEarlier: () => void | Promise<void>;
 }
-
 const PAGES = [
   { id: "stats", label: "Stats" },
   { id: "chat", label: "Chat" },
@@ -149,57 +135,46 @@ const PAGES = [
 const STATS_PAGE = 0;
 const CHAT_PAGE = 1;
 const TASKS_PAGE = 2;
-// The pager slides for 300ms; the composer body's height settles sooner.
 const PAGE_SETTLE_MS = 320;
-// A fast snapshot should never flash a loading card; a slow one gets an honest placeholder.
 const TRANSCRIPT_LOADING_DELAY_MS = 180;
-// The task-cycle HUD is a glance, not a notification; the last press owns its timer.
 const TASK_CYCLE_HINT_MS = 1400;
-
 function pageFromLocation(): number {
-  // A task-plan push opens the tasks page and the detail itself; the hash route
-  // is the canonical link and the path form is accepted for bookmarks.
   if (taskDeepLinkFromLocation(window.location.href) !== null) return TASKS_PAGE;
   const name = new URLSearchParams(window.location.search).get("page");
   const fromQuery = PAGES.findIndex((item) => item.id === name);
   if (fromQuery >= 0) return fromQuery;
-  // A push or a bookmark may carry the page as a real path (/tasks). The
-  // server serves the shell for it; the pager picks the matching page here.
   const fromPath = pageIdFromPath(window.location.pathname);
   const index = fromPath === undefined ? -1 : PAGES.findIndex((item) => item.id === fromPath);
   return index < 0 ? CHAT_PAGE : index;
 }
-
-/** A stable client key lets an optimistic task card be replaced by its ledger row. */
 function newTaskKey(): string {
   const cryptoApi = globalThis.crypto;
   if (typeof cryptoApi?.randomUUID === "function") return cryptoApi.randomUUID();
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
-
 interface CreateTaskRequest {
-  /** The parsed title sent to the server; it can be empty when the draft was only @project. */
   title: string;
   attachments: string[];
   project?: string;
-  options?: { backlog?: boolean; plan?: boolean; status?: TaskStatus; body?: string };
-  /** The composer draft that submitted this create, before @project and whitespace parsing. */
-  draft?: { key: string; text: string };
+  options?: {
+    backlog?: boolean;
+    plan?: boolean;
+    status?: TaskStatus;
+    body?: string;
+  };
+  draft?: {
+    key: string;
+    text: string;
+  };
 }
-
 interface OptimisticTask {
   key: string;
   task: Task;
-  /** Ids already in the ledger when this card was painted, so only a new row can replace it. */
   knownIds: Set<string>;
-  /** Everything a retry needs, including the text already painted in the row. */
   request: CreateTaskRequest;
-  /** Why the create failed, or null while it is still in flight. */
   error: string | null;
   pending: boolean;
 }
-
-/** A ledger row is the server's replacement for this painted card. */
 function matchesCreatedTask(item: OptimisticTask, task: Task): boolean {
   return (
     !item.knownIds.has(task.id) &&
@@ -208,18 +183,13 @@ function matchesCreatedTask(item: OptimisticTask, task: Task): boolean {
     (task.project ?? null) === (item.task.project ?? null)
   );
 }
-
-/** The deep link /activity?run=... opens the chat with that run's activity already showing. */
 function activityRunFromLocation(): string | null | undefined {
   const path = window.location.pathname.replace(/\/+$/, "");
   if (path !== "/activity") return undefined;
   return new URLSearchParams(window.location.search).get("run");
 }
-
-/** True only after `active` has stayed on for `delayMs`, so a quick load never flashes. */
 function useDelayedFlag(active: boolean, delayMs: number): boolean {
   const [shown, setShown] = useState(false);
-
   useEffect(() => {
     if (!active) {
       setShown(false);
@@ -228,15 +198,8 @@ function useDelayedFlag(active: boolean, delayMs: number): boolean {
     const timer = window.setTimeout(() => setShown(true), delayMs);
     return () => window.clearTimeout(timer);
   }, [active, delayMs]);
-
   return active && shown;
 }
-
-/**
- * The transcript's placeholder while the first snapshot is in flight. It fills the reading
- * area so hydration replaces it in place instead of letting the composer move, and it is
- * only mounted when the transcript has no live rows of its own.
- */
 function TranscriptLoadingCard() {
   return (
     <div
@@ -254,7 +217,6 @@ function TranscriptLoadingCard() {
     </div>
   );
 }
-
 function MessageTime({ timestamp }: { timestamp: string }) {
   const time = formatTime(timestamp);
   if (time === "") return null;
@@ -266,35 +228,25 @@ function MessageTime({ timestamp }: { timestamp: string }) {
     </div>
   );
 }
-
-/** True for the pi-ui update note, including entries recorded before it carried a marker. */
 function isVersionUpdate(message: ChatMessage): boolean {
   return (
     message.version !== undefined ||
     /^(?:Updated pi-ui from \S+ to \S+|pi-ui \d)/.test(message.text)
   );
 }
-
-/**
- * The pi-ui update note: a card that opens the changelog the agent was told about. The note itself
- * stays one line, because the changelog is long and belongs in a sheet the operator asks for.
- */
 function VersionUpdateCard({ message }: { message: ChatMessage }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-
   useEffect(() => {
     const dialog = ref.current;
     if (dialog === null) return;
     if (open && !dialog.open) dialog.showModal();
     if (!open && dialog.open) dialog.close();
   }, [open]);
-
   const version = message.version;
   const changes = version?.changes ?? "";
   const title = version === undefined || version.to === "" ? "pi-ui update" : `pi-ui ${version.to}`;
-
   return (
     <>
       <button
@@ -311,7 +263,6 @@ function VersionUpdateCard({ message }: { message: ChatMessage }) {
         {message.text}
       </button>
       {open ? (
-        // biome-ignore lint/a11y/useKeyWithClickEvents: Esc is handled by the dialog cancel event.
         <dialog
           ref={ref}
           data-testid="version-update-dialog"
@@ -351,8 +302,6 @@ function VersionUpdateCard({ message }: { message: ChatMessage }) {
     </>
   );
 }
-
-/** An assistant reply: its full Markdown, rendered the same way at any length. */
 function AssistantReply({ message }: { message: ChatMessage }) {
   return (
     <div
@@ -363,8 +312,6 @@ function AssistantReply({ message }: { message: ChatMessage }) {
     </div>
   );
 }
-
-/** Non-text message parts, such as diagrams drawn by a tool. */
 function MessageParts({ parts }: { parts: ChatMessage["parts"] }) {
   if (parts === undefined || parts.length === 0) return null;
   return (
@@ -381,8 +328,6 @@ function MessageParts({ parts }: { parts: ChatMessage["parts"] }) {
     </div>
   );
 }
-
-/** A queued machine notice, shown as the translucent version of its future notice chip. */
 function QueuedNoticeChip({
   message,
   notice,
@@ -427,7 +372,6 @@ function QueuedNoticeChip({
     </div>
   );
 }
-
 export function MessageBubble({
   message,
   onSteer,
@@ -485,7 +429,6 @@ export function MessageBubble({
       </div>
     );
   }
-
   const mine = message.role === "user";
   const framed = mine || message.isError === true || message.partial === true;
   return (
@@ -575,16 +518,12 @@ export function MessageBubble({
     </div>
   );
 }
-
 const MemoMessageBubble = memo(MessageBubble);
-
 interface MemoryChipView {
   label: string;
   paths: MemoryPathMatch[];
   reads: MemoryReadRange[];
 }
-
-/** Collapses every memory tool call in one activity group into the data its chip shows. */
 export function memoryChipView(items: ActivityItem[]): MemoryChipView | null {
   let hits: number | undefined = 0;
   let reportedTopics: number | undefined = 0;
@@ -633,8 +572,6 @@ export function memoryChipView(items: ActivityItem[]): MemoryChipView | null {
   }
   return { label: parts.join(" · "), paths: [...paths.values()], reads: [...reads.values()] };
 }
-
-/** One chip for all the memory searches and reads in a turn. */
 function MemoryActivityChip({ items }: { items: ActivityItem[] }) {
   const [open, setOpen] = useState(false);
   const detailsId = useId();
@@ -703,7 +640,6 @@ function MemoryActivityChip({ items }: { items: ActivityItem[] }) {
     </div>
   );
 }
-
 function ActivityGroup({
   groupKey,
   items,
@@ -718,8 +654,6 @@ function ActivityGroup({
   onOpen: (groupKey: string, trigger: HTMLButtonElement) => void;
 }) {
   const [now, setNow] = useState(Date.now);
-  // A row can be replaced by the result of the same call with a later timestamp. Keep the
-  // earliest start this group has shown, so the live duration never steps back when it is.
   const anchoredStart = useRef<number | null>(null);
   const derivedStart = groupStartMs(items);
   if (derivedStart !== undefined) {
@@ -731,14 +665,12 @@ function ActivityGroup({
   );
   const memoryView = memoryChipView(memory);
   const other = items.filter((item) => !(item.kind === "tool" && item.memory !== undefined));
-
   useEffect(() => {
     if (!live) return;
     setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(timer);
   }, [live]);
-
   const parts = groupSummaryParts(items, live, now, usage, anchoredStart.current ?? undefined);
   const runInfo =
     other.length === 0 ? null : (
@@ -754,7 +686,7 @@ function ActivityGroup({
         )}
       >
         <ChevronIcon size={14} className="shrink-0" />
-        {/* Each piece stays whole and the line wraps between pieces on a narrow screen. */}
+
         <span data-testid="run-info-summary" className="min-w-0">
           {parts.map((part, index) => (
             <Fragment key={part}>
@@ -784,36 +716,20 @@ function ActivityGroup({
     </div>
   );
 }
-
 const ACTION_BUTTON_CLASS = "h-9 w-full hover:bg-foreground/10";
-/** The square track of the status line's plan switch. */
 const PLAN_SWITCH_TRACK_CLASS =
   "relative block h-4 w-[30px] shrink-0 rounded-none border p-0 transition-colors duration-[120ms] ease-out motion-reduce:transition-none";
 const BACKLOG_LONG_PRESS_MS = 500;
-/** Matches `.bg-jobs-counts`: the one duration every dock swap uses. */
 const DOCK_EXIT_MS = 160;
-
-/** The old nodes must disappear in the swap frame, not linger through the enter. */
 function dockPhaseExitMs(phase: DockPhase): number {
   return phase === "enter" ? 0 : DOCK_EXIT_MS;
 }
-
 function dockOrderClass(order: number): string | undefined {
   return order === 0 ? undefined : `dock-order-${order}`;
 }
-
 function dockPhaseAttr(phase: DockPhase): "exit" | "enter" | undefined {
   return phase === "settled" ? undefined : phase;
 }
-
-/**
- * A node that took part in a sweep has already been painted by its outer
- * animation. Applying the settled text animation afterwards would fade it a
- * second time, so suppress it until the keyed child's identity changes again
- * outside a sweep. `identity` must describe that child, not just its surface:
- * the status word swaps between a running and an idle element on the same
- * surface, and each of those remounts owns the settled 160 ms fade.
- */
 function useDockTextIn(swap: boolean, identity: unknown): boolean {
   const previous = useRef(identity);
   const fresh = useRef(swap);
@@ -824,8 +740,6 @@ function useDockTextIn(swap: boolean, identity: unknown): boolean {
   if (!swap) fresh.current = false;
   return swap && fresh.current;
 }
-
-/** The enter leg mounts the incoming view in the swap frame, not in an effect. */
 function dockScanPresence(
   presence: PresenceState,
   phase: DockPhase,
@@ -833,7 +747,6 @@ function dockScanPresence(
 ): PresenceState {
   return phase === "enter" ? { mounted: present, open: present } : presence;
 }
-
 function PlanTaskSwitch({
   present,
   phase,
@@ -851,8 +764,6 @@ function PlanTaskSwitch({
 }) {
   const presence = dockScanPresence(usePresence(present, dockPhaseExitMs(phase)), phase, present);
   const textIn = useDockTextIn(swap, presence.mounted);
-  // The exit keeps data-open for the sweep, but the leaving control is already
-  // gone from the accessibility tree and cannot take focus or a pointer.
   const interactive = presence.open && phase !== "exit";
   if (!presence.mounted) return null;
   return (
@@ -874,7 +785,6 @@ function PlanTaskSwitch({
         !interactive && "pointer-events-none",
       )}
       onPointerDown={(event) => {
-        // Keep the composer focused so a phone's keyboard stays open.
         event.preventDefault();
       }}
       onClick={onToggle}
@@ -899,12 +809,6 @@ function PlanTaskSwitch({
     </button>
   );
 }
-
-/**
- * The one aria-live region for the dock's status word. The keyed child fades in
- * when the surface changes, and the whole word holds its last text for the exit
- * instead of disappearing between pages.
- */
 function DockStatusWord({
   word,
   running,
@@ -916,7 +820,6 @@ function DockStatusWord({
 }: {
   word: string | null;
   running: boolean;
-  /** The plan run has sent no frame within the retry budget: keep the word, stop the clock. */
   quiet?: boolean;
   surface: string;
   phase: DockPhase;
@@ -925,22 +828,20 @@ function DockStatusWord({
 }) {
   const present = word !== null;
   const presence = dockScanPresence(usePresence(present, dockPhaseExitMs(phase)), phase, present);
-  const last = useRef<{ word: string; running: boolean; surface: string } | null>(
-    word === null ? null : { word, running, surface },
-  );
+  const last = useRef<{
+    word: string;
+    running: boolean;
+    surface: string;
+  } | null>(word === null ? null : { word, running, surface });
   if (word !== null) last.current = { word, running, surface };
   const shown = word === null ? last.current : { word, running, surface };
-  // The keyed child changes branch (and remounts) when the run starts or stops,
-  // even though the surface key stays the same.
   const textIdentity =
     shown === null
       ? null
       : `${shown.surface}:${shown.running ? "running" : "word"}:${presence.mounted}`;
   const textIn = useDockTextIn(swap, textIdentity);
-  // A phased exit is leaving even though the frozen view still reports open.
   const leaving = !presence.open || phase === "exit";
   const textClass = textIn && "dock-text-in";
-
   return (
     <div
       aria-live="polite"
@@ -983,8 +884,6 @@ function DockStatusWord({
     </div>
   );
 }
-
-/** One grid cell, two children: the arriving and the leaving action share a box. */
 function DockAction({
   present,
   phase,
@@ -1020,9 +919,7 @@ function DockAction({
     </div>
   );
 }
-/** Space above the first message and below the last, on every viewport. */
 const TRANSCRIPT_END_GAP = 16;
-
 function SendIcon() {
   return (
     <svg
@@ -1040,7 +937,6 @@ function SendIcon() {
     </svg>
   );
 }
-
 function StopIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true" className="size-5 text-destructive">
@@ -1049,7 +945,6 @@ function StopIcon() {
     </svg>
   );
 }
-
 function computedLineHeight(element: HTMLElement): number {
   const style = getComputedStyle(element);
   const lineHeight = Number.parseFloat(style.lineHeight);
@@ -1057,7 +952,6 @@ function computedLineHeight(element: HTMLElement): number {
   const fontSize = Number.parseFloat(style.fontSize);
   return (Number.isFinite(fontSize) && fontSize > 0 ? fontSize : 16) * 1.25;
 }
-
 function useViewportHeight() {
   useEffect(() => {
     const root = document.documentElement;
@@ -1065,7 +959,6 @@ function useViewportHeight() {
     let frame: number | null = null;
     let lastHeight = -1;
     let lastOffset = -1;
-
     const apply = () => {
       frame = null;
       const height = viewport?.height ?? window.innerHeight;
@@ -1081,7 +974,6 @@ function useViewportHeight() {
       if (frame !== null) return;
       frame = requestAnimationFrame(apply);
     };
-
     apply();
     window.addEventListener("resize", schedule);
     window.addEventListener("orientationchange", schedule);
@@ -1098,7 +990,6 @@ function useViewportHeight() {
     };
   }, []);
 }
-
 interface Attachment {
   key: string;
   preview: string;
@@ -1107,22 +998,17 @@ interface Attachment {
   id?: string;
   error?: string;
 }
-
 let attachmentKey = 0;
-
-/** Images picked or pasted into the composer, uploaded as soon as they are added. */
 function useAttachments() {
   const [items, setItems] = useState<Attachment[]>([]);
   const itemsRef = useRef(items);
   itemsRef.current = items;
-
   useEffect(
     () => () => {
       for (const item of itemsRef.current) URL.revokeObjectURL(item.preview);
     },
     [],
   );
-
   const add = useCallback((files: Iterable<File>) => {
     for (const file of files) {
       const key = `a${++attachmentKey}`;
@@ -1150,7 +1036,6 @@ function useAttachments() {
       );
     }
   }, []);
-
   const remove = useCallback((key: string) => {
     setItems((current) => {
       const item = current.find((entry) => entry.key === key);
@@ -1158,15 +1043,12 @@ function useAttachments() {
       return current.filter((entry) => entry.key !== key);
     });
   }, []);
-
   const clear = useCallback((sent: readonly string[]) => {
     setItems((current) => {
       for (const item of current) if (sent.includes(item.key)) URL.revokeObjectURL(item.preview);
       return current.filter((item) => !sent.includes(item.key));
     });
   }, []);
-
-  /** Puts already uploaded media back, such as the images of a steer taken back. */
   const restore = useCallback((ids: readonly string[]) => {
     setItems((current) => [
       ...current,
@@ -1179,10 +1061,8 @@ function useAttachments() {
       })),
     ]);
   }, []);
-
   return { items, add, remove, clear, restore };
 }
-
 function PlusIcon() {
   return (
     <svg
@@ -1198,7 +1078,6 @@ function PlusIcon() {
     </svg>
   );
 }
-
 function AttachmentStrip({
   items,
   onRemove,
@@ -1247,7 +1126,6 @@ function AttachmentStrip({
     </ul>
   );
 }
-
 export function Composer({
   tasksPage,
   projectMentions,
@@ -1272,21 +1150,26 @@ export function Composer({
   dockPhase = "settled",
 }: {
   tasksPage: boolean;
-  /** When set, @project suggestions work even if this is not the create-task composer. */
   projectMentions?: boolean;
   running: boolean;
   send: (text: string, mode?: MessageMode, attachments?: string[]) => Promise<boolean>;
   stop: () => Promise<void>;
   unsendSteer?: () => Promise<QueuedMessage | null>;
-  /** Without a project a subtask takes its parent's, and a top-level task gets none. */
   addTask: (
     text: string,
     attachments: string[],
     project?: string,
-    options?: { backlog?: boolean; plan?: boolean; status?: TaskStatus; body?: string },
-    draft?: { key: string; text: string },
+    options?: {
+      backlog?: boolean;
+      plan?: boolean;
+      status?: TaskStatus;
+      body?: string;
+    },
+    draft?: {
+      key: string;
+      text: string;
+    },
   ) => Promise<boolean>;
-  /** Known project names, A–Z, for the `@` autocomplete. */
   projects: string[];
   error: string | null;
   onDismissError: () => void;
@@ -1296,15 +1179,10 @@ export function Composer({
   attachTestId?: string;
   inputLabel?: string;
   placeholder?: string;
-  /** Stable instance: text drafts are stored per target instead of remounting. */
   draftKey?: string;
-  /** The status line's plan-draft toggle was left on for this session. */
   planDraft?: boolean;
-  /** The settled text animation still applies to a lane changing outside a sweep. */
   dockSwap?: boolean;
-  /** The top-line sweep phase; the action lanes share the cell's third slot. */
   dockPhase?: DockPhase;
-  /** A successful Retry consumes the exact draft that was restored for its failed row. */
   clearDraft?: {
     key: string;
     text: string;
@@ -1324,9 +1202,12 @@ export function Composer({
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [backlog, setBacklog] = useState(false);
-  const backlogPress = useRef<{ timer: number; x: number; y: number } | null>(null);
+  const backlogPress = useRef<{
+    timer: number;
+    x: number;
+    y: number;
+  } | null>(null);
   const suppressAddClick = useRef(false);
-  // Bumped by every user edit, so a failed send can tell an untouched composer from a new draft.
   const draftRevision = useRef(0);
   const mentions = projectMentions ?? tasksPage;
   const mention = mentions && caret !== null ? mentionAt(value, caret) : null;
@@ -1345,13 +1226,8 @@ export function Composer({
   const formRef = useRef<HTMLFormElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const rowWidthRef = useRef<number | null>(null);
-
   const hasText = value.trim().length > 0;
-  // A task still needs a title; a chat message can be images alone.
   const canSend = !uploading && !failed && (hasText || (!tasksPage && readyIds.length > 0));
-
-  // Retrying from the failed row clears only the draft it restored; text typed since wins.
-  // Match the draft key and the raw submitted text, not a parsed title or another target.
   useEffect(() => {
     if (clearDraft === null || clearDraft === undefined) return;
     if (lastClearedDraft.current === clearDraft.request) return;
@@ -1366,7 +1242,6 @@ export function Composer({
       .map((item) => item.key);
     if (keys.length > 0) attachments.clear(keys);
   }, [attachments.clear, clearDraft]);
-
   const addAttachments = (files: Iterable<File>) => {
     draftRevision.current += 1;
     attachments.add(files);
@@ -1376,13 +1251,11 @@ export function Composer({
     attachments.remove(key);
   };
   const picker = useMediaPicker(addAttachments, { testId: attachTestId ?? "attach-input" });
-
   const clearBacklogPress = useCallback(() => {
     const press = backlogPress.current;
     if (press !== null) window.clearTimeout(press.timer);
     backlogPress.current = null;
   }, []);
-
   useEffect(() => {
     if (!tasksPage) {
       clearBacklogPress();
@@ -1414,7 +1287,6 @@ export function Composer({
       clearBacklogPress();
     };
   }, [clearBacklogPress, tasksPage]);
-
   const startBacklogPress = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (!tasksPage || !event.isPrimary) return;
     clearBacklogPress();
@@ -1432,7 +1304,6 @@ export function Composer({
       }, BACKLOG_LONG_PRESS_MS),
     };
   };
-
   const resizeTextarea = useCallback(() => {
     const element = textareaRef.current;
     if (!element) return;
@@ -1445,7 +1316,6 @@ export function Composer({
       (Number.parseFloat(style.borderBottomWidth) || 0);
     const minHeight = Number.parseFloat(style.minHeight) || 0;
     const maxHeight = lineHeight * 8 + paddingY + borderY;
-
     element.style.height = "0px";
     const scrollHeight = element.scrollHeight;
     const oneLineHeight = Math.max(minHeight, lineHeight + paddingY);
@@ -1455,25 +1325,20 @@ export function Composer({
       Math.max(singleLine ? oneLineHeight : contentHeight, minHeight),
       maxHeight,
     );
-
     element.style.height = `${nextHeight}px`;
     element.style.overflowY = contentHeight > maxHeight ? "auto" : "hidden";
     if (singleLine) element.scrollTop = 0;
   }, [textareaRef]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: value drives the autosize and caret reset
   useLayoutEffect(() => {
     const element = textareaRef.current;
     if (!element) return;
     resizeTextarea();
     if (element.value.length === 0) element.setSelectionRange(0, 0);
   }, [value, resizeTextarea]);
-
   useEffect(() => {
     const row = rowRef.current;
     if (!row) return;
     rowWidthRef.current = row.getBoundingClientRect().width;
-
     const observer = new ResizeObserver(() => {
       const width = row.getBoundingClientRect().width;
       if (rowWidthRef.current !== null && Math.abs(width - rowWidthRef.current) < 0.5) return;
@@ -1481,7 +1346,6 @@ export function Composer({
       resizeTextarea();
     });
     observer.observe(row);
-
     let frame: number | null = null;
     const handleOrientation = () => {
       if (frame !== null) cancelAnimationFrame(frame);
@@ -1498,7 +1362,6 @@ export function Composer({
       if (frame !== null) cancelAnimationFrame(frame);
     };
   }, [resizeTextarea]);
-
   const submit = async (mode: MessageMode) => {
     if (!canSend) return;
     const element = textareaRef.current;
@@ -1507,9 +1370,6 @@ export function Composer({
     const sentKeys = attachments.items.map((item) => item.key);
     const parsed = tasksPage ? parseProjectToken(text, projects) : null;
     const sentRevision = draftRevision.current;
-
-    // Clear the draft when the send starts: the optimistic bubble is the only feedback
-    // while the request is in flight. Snapshot the text and attachments for a rejection.
     setValue("");
     attachments.clear(sentKeys);
     if (element !== null) {
@@ -1518,7 +1378,6 @@ export function Composer({
       element.focus({ preventScroll: true });
       element.setSelectionRange(0, 0);
     }
-
     let sent: boolean;
     if (parsed !== null) {
       sent = await addTask(
@@ -1532,7 +1391,6 @@ export function Composer({
       sent = await send(text, mode, ids);
     }
     if (!sent) {
-      // A draft typed while the request was pending wins over the rejected text.
       if (draftRevision.current !== sentRevision) return;
       setValue(text);
       attachments.restore(ids);
@@ -1547,7 +1405,6 @@ export function Composer({
     haptic();
     if (backlog) setBacklog(false);
   };
-
   const accept = (name: string) => {
     if (mention === null) return;
     const next = acceptMention(value, mention, name);
@@ -1562,7 +1419,6 @@ export function Composer({
       element.setSelectionRange(next.caret, next.caret);
     });
   };
-
   return (
     <form
       ref={formRef}
@@ -1677,7 +1533,6 @@ export function Composer({
                 return;
               }
             }
-            // ArrowUp in an empty composer takes back the newest steer the run has not reached.
             if (
               event.key === "ArrowUp" &&
               unsendSteer !== undefined &&
@@ -1800,23 +1655,19 @@ export function Composer({
     </form>
   );
 }
-
-/**
- * The row above the oldest loaded message. Coming within a screen of it loads the page before;
- * the stick hook keeps the message on screen in place while the older ones land above it.
- */
 function EarlierMessages({
   history,
   scroller,
   attached,
 }: {
   history: HistoryControl;
-  scroller: { current: HTMLElement | null };
+  scroller: {
+    current: HTMLElement | null;
+  };
   attached: boolean;
 }) {
   const row = useRef<HTMLDivElement | null>(null);
   const { loadEarlier, loading } = history;
-
   useEffect(() => {
     const element = row.current;
     const root = scroller.current;
@@ -1824,8 +1675,6 @@ function EarlierMessages({
     const observer = new IntersectionObserver(
       (entries) => {
         if (!entries.some((entry) => entry.isIntersecting)) return;
-        // Before the first scroll to the end the row is in view; only load once the reader
-        // has moved off the end, or when the loaded part does not fill the screen.
         if (attached && root.scrollHeight > root.clientHeight + 1) return;
         void loadEarlier();
       },
@@ -1834,7 +1683,6 @@ function EarlierMessages({
     observer.observe(element);
     return () => observer.disconnect();
   }, [attached, loadEarlier, loading, scroller]);
-
   return (
     <div
       ref={row}
@@ -1846,11 +1694,6 @@ function EarlierMessages({
     </div>
   );
 }
-
-/**
- * The one transcript row renderer. The main chat and the plan chat both pass their
- * grouped timeline here; neither owns a second copy of message/activity rendering.
- */
 export function TranscriptRows({
   groups,
   timeline,
@@ -1902,7 +1745,6 @@ export function TranscriptRows({
     </>
   );
 }
-
 export function ChatView({
   timeline,
   running,
@@ -1933,7 +1775,6 @@ export function ChatView({
   const [jobsSheet, setJobsSheet] = useState<BackgroundJobsKind | null>(null);
   const closeJobsSheet = useCallback(() => {
     setJobsSheet(null);
-    // A sheet is a detour; closing it returns the operator to the composer.
     window.requestAnimationFrame(() => {
       if (pager.page === CHAT_PAGE) composerRef.current?.focus({ preventScroll: true });
     });
@@ -1955,17 +1796,17 @@ export function ChatView({
   const activityTriggerRef = useRef<HTMLButtonElement | null>(null);
   const tasksPage = pager.page === TASKS_PAGE;
   const chatPage = pager.page === CHAT_PAGE;
-  // An error belongs to the page it was raised on.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on page change only
   useEffect(() => setComposerError(null), [pager.page]);
   const statsPage = pager.page === STATS_PAGE;
-  // A working task is still live work, so its project stays part of the vocabulary.
   const projects = useMemo(
     () => projectsOf(tasks.filter((task) => isActiveStatus(task.status))),
     [tasks],
   );
   const [pageAnimating, setPageAnimating] = useState(false);
-  const [taskSelection, setTaskSelection] = useState<{ id: string; request: number } | null>(null);
+  const [taskSelection, setTaskSelection] = useState<{
+    id: string;
+    request: number;
+  } | null>(null);
   const [composerMode, setComposerMode] = useState<
     "create" | "task-chat" | "task-plan" | "collapsed"
   >("create");
@@ -1980,14 +1821,10 @@ export function ChatView({
     statsPage || (tasksPage && (composerMode === "collapsed" || composerMode === "task-plan"));
   const showPlanToggle = tasksPage && !wantTaskDock && !hideTasksComposer;
   const dockSurface = tasksPage ? (wantTaskDock ? "dock" : "create") : "chat";
-  // Each surface speaks for itself: the open task's plan run on the tasks page,
-  // the main conversation's run everywhere else. No task open means an empty slot.
   const chatStatusWord = running ? workingWord(thinking) : ready ? "idle" : "connecting";
   const statusWord = tasksPage ? (taskSurfaceStatus?.word ?? null) : chatStatusWord;
   const statusRunning = tasksPage ? statusWord === "planning" : running;
   const statusQuiet = tasksPage ? taskSurfaceStatus?.quiet === true : quiet;
-  // The top line sweeps as one unit: freeze the old identities, swap while every
-  // node is transparent, then enter from the final x. The composer stays live.
   const reducedMotion = useReducedMotion();
   const dockScan = useDockScan(
     {
@@ -2002,16 +1839,11 @@ export function ChatView({
     !reducedMotion,
   );
   const dockSwap = dockScan.phase === "settled" && !reducedMotion;
-  // One header, fed by the active surface: the open task's plan run on the tasks
-  // page when it has one, the main conversation everywhere else (and as the
-  // fallback, so a chat failure stays visible while a task is open).
   const taskError = tasksPage ? (taskRunError?.error ?? null) : null;
   const shownRunError = taskError ?? runError;
   const dismissShownRunError =
     taskError !== null && taskRunError !== null ? taskRunError.dismiss : dismissRunError;
   const lastPagerState = useRef({ page: pager.page, dragging: pager.dragging });
-  // Paint the server's row instead of the card it replaces in the same render: a push and
-  // the create response can both land before the cleanup effect below runs.
   const shownTasks = useMemo(() => {
     if (optimisticTasks.length === 0) return tasks;
     const painted = optimisticTasks.filter(
@@ -2019,9 +1851,6 @@ export function ChatView({
     );
     return painted.length === 0 ? tasks : [...tasks, ...painted.map((item) => item.task)];
   }, [tasks, optimisticTasks]);
-
-  // The detail TasksView reports as open. It clears on close, so a new burst starts from
-  // the most recent ring entry instead of advancing from a detail that is no longer up.
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const ledgerTasksRef = useRef(tasks);
   ledgerTasksRef.current = tasks;
@@ -2033,8 +1862,6 @@ export function ChatView({
   }, []);
   const openCycledTask = useCallback(
     (id: string) => {
-      // The detail learns the open through TasksView as well; doing it here keeps the
-      // ring and the cycle position current even if the ledger is not ready to paint yet.
       rememberOpenedTask(id);
       pager.setPage(TASKS_PAGE);
       setTaskSelection((current) => ({ id, request: (current?.request ?? 0) + 1 }));
@@ -2059,20 +1886,15 @@ export function ChatView({
   const handleTaskDetailChange = useCallback(
     (id: string | null) => {
       setOpenTaskId(id);
-      // A closed detail is not a position in the ring; the next press starts from the front.
       if (id === null) resetTaskCycle();
     },
     [resetTaskCycle],
   );
-
   useEffect(() => {
     return () => {
       if (cycleHintTimer.current !== null) window.clearTimeout(cycleHintTimer.current);
     };
   }, []);
-
-  // A task event can land before the create response. Retire the painted card as soon as
-  // a row that was not already in the ledger at paint time carries the same title.
   useEffect(() => {
     if (optimisticTasks.length === 0) return;
     setOptimisticTasks((current) => {
@@ -2080,21 +1902,14 @@ export function ChatView({
       return next.length === current.length ? current : next;
     });
   }, [tasks, optimisticTasks]);
-
   useEffect(() => {
     if (statsPage) refreshStats?.();
   }, [statsPage, refreshStats]);
-
-  // A page change is the only thing worth a tap of haptics; a snap back to the
-  // same page, the first render, and layout-only renders all stay silent.
   useEffect(() => {
     if (lastVibratedPage.current === pager.page) return;
     lastVibratedPage.current = pager.page;
     haptic(10);
   }, [pager.page]);
-
-  // Keep the dock's blur off for the whole pager movement, including a drag that
-  // snaps back to the page it started on.
   useLayoutEffect(() => {
     const previous = lastPagerState.current;
     lastPagerState.current = { page: pager.page, dragging: pager.dragging };
@@ -2107,17 +1922,12 @@ export function ChatView({
     const timer = window.setTimeout(() => setPageAnimating(false), PAGE_SETTLE_MS);
     return () => window.clearTimeout(timer);
   }, [pager.page, pager.dragging]);
-
-  // Ctrl+J focuses the composer on whichever page renders it. Only page to
-  // chat when the composer is not available there (the stats page keeps the
-  // dock mounted but inert while it is collapsed).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing) return;
       if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
       if (event.code !== "KeyJ" && event.key.toLowerCase() !== "j") return;
       event.preventDefault();
-      // A dialog owns the focus while it is open, including its own text fields.
       const active = document.activeElement;
       if (active instanceof Element && active.closest('[role="dialog"]') !== null) return;
       const focusField = (element: HTMLTextAreaElement) => {
@@ -2145,7 +1955,6 @@ export function ChatView({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [pager.setPage]);
-
   useEffect(() => {
     const id = PAGES[pager.page]?.id;
     if (id === undefined) return;
@@ -2158,7 +1967,6 @@ export function ChatView({
       `${url.pathname}${url.search}${url.hash}`,
     );
   }, [pager.page]);
-
   useEffect(() => {
     const onPop = () => pager.setPage(pageFromLocation());
     window.addEventListener("popstate", onPop);
@@ -2169,7 +1977,6 @@ export function ChatView({
     };
   }, [pager.setPage]);
   useEffect(() => {
-    // Fetch the side pages once the chat is up, so a swipe does not wait on the network.
     const timer = window.setTimeout(() => {
       void loadStatsView();
       void loadTasksView();
@@ -2185,14 +1992,12 @@ export function ChatView({
       }),
     [timeline],
   );
-  // Hydration owns an empty, idle transcript; a live turn (with or without rows) takes priority.
   const hydrating = !ready && !running && groups.length === 0;
   const showTranscriptLoading = useDelayedFlag(hydrating, TRANSCRIPT_LOADING_DELAY_MS);
   const footerRef = useRef<HTMLDivElement | null>(null);
   const composerBodyRef = useRef<HTMLDivElement | null>(null);
   const [dockClearance, setDockClearance] = useState(0);
   const [dockFloor, setDockFloor] = useState(0);
-
   useLayoutEffect(() => {
     if (!dockOverlay) {
       setDockClearance(0);
@@ -2206,12 +2011,6 @@ export function ChatView({
     observer.observe(footer, { box: "border-box" });
     return () => observer.disconnect();
   }, [dockOverlay]);
-
-  // The plan overlay folds the composer body to zero height, which would also
-  // shrink the dock's own box by the body's height. Keep the dock at the height
-  // the create surface measures: the collapsed body still reports its content
-  // height through scrollHeight, so the body's box can stay out of the layout
-  // without the bar moving.
   useLayoutEffect(() => {
     if (!dockOverlay) {
       setDockFloor(0);
@@ -2224,11 +2023,6 @@ export function ChatView({
     const bodyHeight = body.getBoundingClientRect().height;
     setDockFloor(footerHeight - bodyHeight + body.scrollHeight);
   }, [dockOverlay]);
-
-  // The plan overlay folds the composer body to zero height, but the dock is
-  // measured as one box on the create/list surface. Leaving the overlay must
-  // hand the body its full height back on the swap frame itself, not 220 ms
-  // later, or the dock reads 48 px short while the action lanes sweep.
   const wasDockOverlay = useRef(dockOverlay);
   useLayoutEffect(() => {
     const leftOverlay = wasDockOverlay.current && !dockOverlay;
@@ -2237,26 +2031,16 @@ export function ChatView({
     const body = composerBodyRef.current;
     if (body === null) return;
     body.style.transition = "none";
-    // Resolve the restored height while the transition is suppressed. Restoring
-    // the property afterwards changes no value, so no animation starts late.
     void body.getBoundingClientRect();
     body.style.transition = "";
   }, [dockOverlay]);
-
   useEffect(() => {
     if (!statsPage && !hideTasksComposer) return;
     const footer = footerRef.current;
     const active = document.activeElement;
     if (footer !== null && active instanceof HTMLElement && footer.contains(active)) active.blur();
   }, [hideTasksComposer, statsPage]);
-
-  // Re-run the stick sync when the transcript changes. The scroller's own
-  // ResizeObserver keeps the end pinned while the dock animates below it.
   const stick = useStickToBottom(timeline.length);
-
-  // A page switch is a navigation, not a content change. Hold the reader's position on
-  // the way out and put it back before paint, so an off-screen dock resize cannot shift
-  // the transcript. The first mount and a drag that snaps back stay untouched.
   const wasChatPage = useRef(chatPage);
   useLayoutEffect(() => {
     if (wasChatPage.current === chatPage) return;
@@ -2264,10 +2048,6 @@ export function ChatView({
     if (chatPage) stick.restorePosition();
     else stick.holdPosition();
   }, [chatPage, stick.holdPosition, stick.restorePosition]);
-
-  // When a reply finishes, show it from its start (with the run info row above it) instead of
-  // leaving the reader at its last line. Only when the reader is still following the end:
-  // someone who scrolled away during the run stays where they are.
   const wasRunningRef = useRef(running);
   const [revealAfter, setRevealAfter] = useState<number | null>(null);
   useEffect(() => {
@@ -2286,7 +2066,6 @@ export function ChatView({
       }
     }
     if (reply === undefined) {
-      // The final message can land just after the run state flips; give it a moment.
       const timer = window.setTimeout(() => setRevealAfter(null), 3000);
       return () => window.clearTimeout(timer);
     }
@@ -2306,9 +2085,7 @@ export function ChatView({
       revealTop(target, TRANSCRIPT_END_GAP);
     });
   }, [revealAfter, timeline, revealTop]);
-
   const handleSend = async (text: string, mode: MessageMode = "queue", attachments?: string[]) => {
-    // `send` paints the optimistic bubble before its first await; scroll it into view now.
     const pending = send(text, mode, attachments);
     requestAnimationFrame(() => stick.scrollToBottom());
     const outcome = await pending;
@@ -2321,27 +2098,28 @@ export function ChatView({
     requestAnimationFrame(() => stick.scrollToBottom());
     return true;
   };
-
   const sendNoticeRef = useRef(handleSend);
   sendNoticeRef.current = handleSend;
   const steerNotice = useCallback((text: string) => {
     void sendNoticeRef.current(text, "steer");
   }, []);
-
   const openTaskFromChat = useCallback(
     (id: string) => {
-      // A hand-picked task ends the current burst; the next Ctrl+Tab starts from it.
       resetTaskCycle();
-      // Remember it now so a press before the task page paints still starts from this task.
       rememberOpenedTask(id);
       pager.setPage(TASKS_PAGE);
       setTaskSelection((current) => ({ id, request: (current?.request ?? 0) + 1 }));
     },
     [pager.setPage, rememberOpenedTask, resetTaskCycle],
   );
-
   const clearComposerDraft = useCallback(
-    (draft: { key: string; text: string }, attachmentIds: string[]) => {
+    (
+      draft: {
+        key: string;
+        text: string;
+      },
+      attachmentIds: string[],
+    ) => {
       draftClearSequence.current += 1;
       setDraftClear({
         ...draft,
@@ -2351,8 +2129,6 @@ export function ChatView({
     },
     [],
   );
-
-  /** Send one create, keeping its painted row until the ledger has the server's copy. */
   const attemptCreate = useCallback(
     async (created: OptimisticTask, retried = false): Promise<boolean> => {
       const { title } = created.request;
@@ -2371,7 +2147,6 @@ export function ChatView({
         requestOptions,
       );
       if (!outcome.ok) {
-        // The row keeps the text and the server's reason so Retry has something to send.
         if (created.task.title.length > 0) {
           setOptimisticTasks((current) =>
             current.map((item) =>
@@ -2385,12 +2160,9 @@ export function ChatView({
         return false;
       }
       setComposerError(null);
-      // A retry consumed exactly the raw draft restored for the failed row.
       if (retried && created.request.draft !== undefined) {
         clearComposerDraft(created.request.draft, created.request.attachments);
       }
-      // Do not drop the painted card here: applyTasks may ignore a stale ledger, and the
-      // card must stay until a matching server row is actually in `tasks`.
       applyTasks(outcome.ledger);
       setOptimisticTasks((current) =>
         current.map((item) =>
@@ -2403,8 +2175,6 @@ export function ChatView({
           .sort((left, right) => (left.createdAt < right.createdAt ? 1 : -1))[0];
         if (opened !== undefined) {
           openTaskFromChat(opened.id);
-          // A plan create starts its run with the create response; a plain create starts
-          // the plan chat here, from the text that just named the task.
           if (created.request.options?.plan !== true) {
             void fetch(`/api/tasks/${encodeURIComponent(opened.id)}/chat`, {
               method: "POST",
@@ -2423,7 +2193,6 @@ export function ChatView({
     },
     [applyTasks, clearComposerDraft, openTaskFromChat],
   );
-
   const retryCreate = useCallback(
     (created: OptimisticTask) => {
       setOptimisticTasks((current) =>
@@ -2435,16 +2204,22 @@ export function ChatView({
     },
     [attemptCreate],
   );
-
   const addTask = async (
     text: string,
     attachments: string[],
     project?: string,
-    options?: { backlog?: boolean; plan?: boolean; status?: TaskStatus; body?: string },
-    draft?: { key: string; text: string },
+    options?: {
+      backlog?: boolean;
+      plan?: boolean;
+      status?: TaskStatus;
+      body?: string;
+    },
+    draft?: {
+      key: string;
+      text: string;
+    },
   ) => {
     const title = text.trim();
-    // A draft that is only @project still paints the raw text so its 400 has a row to land on.
     const paintedTitle = title.length > 0 ? title : (draft?.text.trim() ?? "");
     const key = newTaskKey();
     const created: OptimisticTask = {
@@ -2467,13 +2242,18 @@ export function ChatView({
         createdBy: "operator",
       },
     };
-    // Paint the card in this frame; the create request only confirms it.
     if (paintedTitle.length > 0) setOptimisticTasks((current) => [...current, created]);
     return attemptCreate(created);
   };
-
   const createFailures = useMemo(() => {
-    const failures: Record<string, { error: string; retrying: boolean; onRetry: () => void }> = {};
+    const failures: Record<
+      string,
+      {
+        error: string;
+        retrying: boolean;
+        onRetry: () => void;
+      }
+    > = {};
     for (const item of optimisticTasks) {
       if (item.error === null) continue;
       failures[item.task.id] = {
@@ -2484,13 +2264,11 @@ export function ChatView({
     }
     return failures;
   }, [optimisticTasks, retryCreate]);
-
   const openActivity = (run: string, trigger: HTMLButtonElement) => {
     activityTriggerRef.current = trigger;
     setActivityJobId(null);
     setActivityRun(run);
   };
-
   const openBackgroundItem = (kind: BackgroundJobsKind, id: string) => {
     if (kind !== "jobs") return;
     activityTriggerRef.current = null;
@@ -2498,7 +2276,6 @@ export function ChatView({
     setActivityJobId(id);
     setActivityRun(null);
   };
-
   const closeActivity = useCallback(() => {
     const trigger = activityTriggerRef.current;
     activityTriggerRef.current = null;
@@ -2506,7 +2283,6 @@ export function ChatView({
     setActivityJobId(null);
     const path = window.location.pathname.replace(/\/+$/, "");
     if (path === "/activity") {
-      // A direct deep link closes back to the chat rather than reloading the modal.
       const url = new URL(window.location.href);
       url.pathname = "/";
       url.searchParams.delete("run");
@@ -2521,28 +2297,21 @@ export function ChatView({
       else if (pager.page === CHAT_PAGE) composerRef.current?.focus({ preventScroll: true });
     });
   }, [pager.page]);
-
   const selectPage = (index: number) => {
     pager.setPage(index);
   };
-
   const togglePlanDraft = () => {
     const next = !planDraft;
     setPlanDraft(next);
     writePlanTaskDraft(next);
     haptic();
-    // The toggle changes what Send does, not where the operator is typing. Put the
-    // keyboard back on the draft immediately and again after the state change, for
-    // a tap and a click alike.
     const focusComposer = () => composerRef.current?.focus({ preventScroll: true });
     focusComposer();
     window.requestAnimationFrame(focusComposer);
   };
-
   const taskPlaceholder = wantTaskDock
     ? (taskDock?.placeholder ?? "Ask the planning agent to help formulate this task.")
     : undefined;
-
   const content = (
     <div
       className="chat-shell min-h-0"
@@ -2838,7 +2607,6 @@ export function ChatView({
       )}
     </div>
   );
-
   return (
     <TaskLinkProvider tasks={shownTasks} openTask={openTaskFromChat}>
       <TaskDockComposerProvider

@@ -72,21 +72,11 @@ import { type RunMarker, RunMarkerStore } from "./run-marker.js";
 import { TaskQuestionAnswerEntry } from "./task-questions.js";
 import type { TaskBridge } from "./task-tools.js";
 import { pendingVersionNotice, writeLastSeenVersion } from "./version-notice.js";
-
 export const SESSION_CONTEXT: Context = BACKGROUND_CONTEXT;
-
-/**
- * Durable compaction is off until the chat has a head, or the log is still small.
- * `ChatService.start` flips this once that is true. The settings function reads it
- * on each turn, so a harness opened at boot follows the later decision.
- */
 let modelCompactionEnabled = false;
-
-/** Allow threshold compaction. A large headless log must not be summarized in one call. */
 export function enableModelCompaction(): void {
   modelCompactionEnabled = true;
 }
-
 const InterruptedRunEntry = defineEntry<{
   markerKey: string;
   partialEntryId: number | null;
@@ -94,46 +84,23 @@ const InterruptedRunEntry = defineEntry<{
   stopped: boolean;
   createdAt: string;
 }>("ui.run-interrupted");
-
-/** A version change seen at start. `model` carries the notice so the agent reads it in context. */
 const VersionUpdateEntry = defineEntry<{
   from: string | null;
   to: string;
   note: string;
-  /** The changelog sections the model was told about, so the chat can show them on demand. */
   changes?: string;
   createdAt: string;
 }>("ui.version-update");
-
-/**
- * A background job result. The agent-visible result is placed as this entry through an input, so
- * its model message is unchanged; a cancelled or `notify: false` result has no `model` part but is
- * still recorded for both the chat chip and the activity page.
- */
 const JobNoticeEntry = defineEntry<{
   text: string;
   createdAt: string;
 }>("ui.job-notice");
-
-/** The entry kind a job result is placed as; the chat never renders it as a user message. */
 export const JOB_NOTICE_ENTRY_KIND = JobNoticeEntry.kind;
-
-/**
- * A finished sub-agent run. Like a job result it carries a model message, so the
- * agent can read the result next turn, but the chat renders it as a notice chip.
- */
 const DelegateNoticeEntry = defineEntry<{
   text: string;
   createdAt: string;
 }>("ui.delegate-notice");
-
 export const DELEGATE_NOTICE_ENTRY_KIND = DelegateNoticeEntry.kind;
-
-/**
- * An MCP event notice. The first entry of a key carries the model message that
- * starts the turn; later entries for the same key only update its text and time.
- * `buildTranscript` keeps one visible message per key.
- */
 const McpNoticeEntry = defineEntry<{
   noticeId: string;
   key: string;
@@ -141,61 +108,37 @@ const McpNoticeEntry = defineEntry<{
   at: string;
   createdAt: string;
 }>("ui.mcp-notice");
-
 export const MCP_NOTICE_ENTRY_KIND = McpNoticeEntry.kind;
-
-/** A memory_write result. It carries no model message, so it never starts or joins a turn. */
 const MemoryWriteEntry = defineEntry<{
   path: string;
   text: string;
   truncated: boolean;
   createdAt: string;
 }>("ui.memory-write");
-
 export const MEMORY_WRITE_ENTRY_KIND = MemoryWriteEntry.kind;
-
-/**
- * Legacy compact tail notice for long-term topic writes. It carried a model
- * message in older transcripts; new writes only show the per-write memory chip.
- */
-// legacy: read-only, existing transcripts only
 const MemoryDeltaEntry = defineEntry<{
   text: string;
-  topics: Array<{ path: string; title: string; chars: number; updated: string }>;
+  topics: Array<{
+    path: string;
+    title: string;
+    chars: number;
+    updated: string;
+  }>;
   createdAt: string;
 }>("ui.memory-delta");
-
 export const MEMORY_DELTA_ENTRY_KIND = MemoryDeltaEntry.kind;
-
-/**
- * The task's attached images. It carries the model message so the plan agent sees
- * the screenshots before its first response, but no transcript row: `buildTranscript`
- * ignores kinds it does not render, so the operator never gets a fake bubble.
- */
 const TaskAttachmentsEntry = defineEntry<{
   taskId: string;
   ids: string[];
   createdAt: string;
 }>("ui.task-attachments");
-
 export const TASK_ATTACHMENTS_ENTRY_KIND = TaskAttachmentsEntry.kind;
-
-/**
- * The automated idle prompt. It carries a model message so it starts a turn, but
- * the chat renders it as a notice chip rather than a user bubble.
- */
 const IdleNudgeEntry = defineEntry<{
   text: string;
   taskIds: string[];
   createdAt: string;
 }>("ui.idle-nudge");
-
 export const IDLE_NUDGE_ENTRY_KIND = IdleNudgeEntry.kind;
-
-/**
- * A human's decision on a proposal. It carries the model prompt, so the agent
- * learns the decision before its next response, and renders as a notice chip.
- */
 const TaskDecisionEntry = defineEntry<{
   proposalId: string;
   taskId: string;
@@ -204,14 +147,7 @@ const TaskDecisionEntry = defineEntry<{
   text: string;
   createdAt: string;
 }>("ui.task-decision");
-
 export const TASK_DECISION_ENTRY_KIND = TaskDecisionEntry.kind;
-
-/**
- * The model-facing half of a proposal decision. The visible notice is appended
- * immediately as a display-only write; this entry carries the prompt, so a busy
- * conversation reads the decision at its next boundary without showing it twice.
- */
 const TaskDecisionPromptEntry = defineEntry<{
   proposalId: string;
   taskId: string;
@@ -220,14 +156,7 @@ const TaskDecisionPromptEntry = defineEntry<{
   text: string;
   createdAt: string;
 }>("ui.task-decision-prompt");
-
 export const TASK_DECISION_PROMPT_ENTRY_KIND = TaskDecisionPromptEntry.kind;
-
-/**
- * The operator's answer to a plan-agent question set. It carries the model prompt, so an
- * idle agent starts a run and a busy one reads it at its next boundary, and renders as a
- * notice chip with the answers in its dialog.
- */
 export type TaskQuestionPromptAnswer = {
   id: string;
   prompt: string;
@@ -236,7 +165,6 @@ export type TaskQuestionPromptAnswer = {
   labels: string[];
   text: string;
 };
-
 export type TaskQuestionPromptData = {
   setId: string;
   taskId: string;
@@ -245,23 +173,16 @@ export type TaskQuestionPromptData = {
   createdAt: string;
   dismissed?: boolean;
 };
-
 export const TaskQuestionPromptEntry =
   defineEntry<TaskQuestionPromptData>("ui.task-question-prompt");
-
 export const TASK_QUESTION_PROMPT_ENTRY_KIND = TaskQuestionPromptEntry.kind;
-
-/** A notify_operator call. It carries no model message and shows as a chat chip. */
 const OperatorNoticeEntry = defineEntry<{
   title: string;
   body: string;
   reason: string;
   createdAt: string;
 }>("ui.operator-notice");
-
 export const OPERATOR_NOTICE_ENTRY_KIND = OperatorNoticeEntry.kind;
-
-/** A repaired durable document, shown once in the transcript rather than as a per-request error. */
 const DurableRepairEntry = defineEntry<{
   text: string;
   kind: string;
@@ -269,22 +190,16 @@ const DurableRepairEntry = defineEntry<{
   droppedToolCalls: number;
   createdAt: string;
 }>("ui.durable-repair");
-
-/**
- * The time a plain `pi.reset` was applied. durable's reset entry carries no data, so this
- * companion write follows it and lets a snapshot reconcile a client that missed the frame.
- */
-const SessionResetMarkerEntry = defineEntry<{ resetAt: string }>("ui.session-reset");
-
+const SessionResetMarkerEntry = defineEntry<{
+  resetAt: string;
+}>("ui.session-reset");
 export const SESSION_RESET_MARKER_ENTRY_KIND = SessionResetMarkerEntry.kind;
 export const SESSION_RESET_TEXT = "Session context reset";
-
 export interface DurableSessionOptions {
   readonly cwd: string;
   readonly models: Parameters<typeof HarnessImpl.open>[1]["models"];
   readonly instructions: string;
   readonly model: ModelRef | undefined;
-  /** When a resumed conversation already stores a model, keep it if this returns true. */
   readonly keepStoredModel?: (model: ModelRef) => boolean;
   readonly bili?: BillionContextInline;
   readonly tasks: TaskBridge;
@@ -296,17 +211,16 @@ export interface DurableSessionOptions {
     readonly snapshot?: SnapshotCache;
     readonly onWrite?: (record: MemoryWriteRecord) => void | Promise<void>;
   };
-  /** Diagrams the agent draws into the chat. */
   readonly diagrams?: DiagramBridge;
-  /** The explicit notify_operator path: web push plus its chat chip. */
   readonly operator?: OperatorBridge;
-  /** Targets the `reload` tool can rebuild in this session. */
   readonly reload?: {
-    readonly prompt?: () => Promise<{ readonly instructions: string; readonly changed: boolean }>;
+    readonly prompt?: () => Promise<{
+      readonly instructions: string;
+      readonly changed: boolean;
+    }>;
     readonly models?: () => Promise<import("./models.js").ModelCatalogReload>;
   };
 }
-
 export interface DurableSessionBoot {
   readonly harness: Harness;
   readonly conversation: Conversation;
@@ -327,14 +241,10 @@ export interface DurableSessionBoot {
   readonly diagramTools: readonly string[];
   readonly operatorTools: readonly string[];
   readonly reloadTools: readonly string[];
-  /** Model stored on the conversation after boot. A menu choice wins over `PI_MODEL`. */
   readonly model: ModelRef | undefined;
-  /** pi-ui's own version from package.json. */
   readonly version: string;
-  /** Re-run the durable doctor against this boot's store (used before a view is resumed). */
   readonly repairDurableState: () => Promise<DurableDoctorReport>;
 }
-
 export async function openDurableSession(
   options: DurableSessionOptions,
 ): Promise<DurableSessionBoot> {
@@ -342,9 +252,6 @@ export async function openDurableSession(
   const databasePath = join(dataDir, "pi.sqlite3");
   const currentPath = join(dataDir, "current.json");
   await mkdir(dataDir, { recursive: true });
-
-  // Repair a torn materialised view before the harness reads it. This is best-effort: a busy or
-  // locked store must not make the server unbootable; ChatService's watch rescue retries later.
   const repairDurableState = () => durableDoctor({ databasePath, repair: true });
   let durableReport: DurableDoctorReport | undefined;
   try {
@@ -355,7 +262,6 @@ export async function openDurableSession(
   } catch (error) {
     console.error("[durable] boot doctor failed; continuing", error);
   }
-
   const storage = await openNodeSqliteStorage(databasePath);
   let conversation: Conversation | undefined;
   const reload =
@@ -404,36 +310,26 @@ export async function openDurableSession(
     ...(options.operator === undefined ? {} : { operator: options.operator }),
     ...(reload === undefined ? {} : { reload }),
   });
-
   const harness = await HarnessImpl.open(
     storage,
     {
       models: options.models,
       registry: registry as Registry,
       env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? options.cwd }),
-      // Read on each turn. Compaction stays off until a head exists, so the first
-      // turn cannot summarize the whole month. After the head, compaction keeps
-      // the model on a tail. Billion-context gets a new conversation id at each head.
       settings: () => ({
         compaction: {
           enabled: modelCompactionEnabled,
-          reserveTokens: 16_384,
-          keepRecentTokens: 20_000,
+          reserveTokens: 16384,
+          keepRecentTokens: 20000,
           backgroundTokens: 0,
         },
-        // Three attempts in all, a short backoff and a cap, instead of durable's default
-        // three retries with a minute-long ceiling: a failing provider must not hold the
-        // chat, and everything sent behind the turn waits with it.
         retry: retrySettings(),
-        // Every steer waiting at a turn boundary goes in at that boundary, in the order sent,
-        // instead of one per boundary, which pushed later steers past the run's end.
         steeringMode: "all",
       }),
       onReport: (report) => console.error(`[pi] harness report (${report.kind})`, report.error),
     },
     SESSION_CONTEXT,
   );
-
   const loaded = await loadConversation(harness, currentPath, {
     cwd: options.cwd,
     instructions: options.instructions,
@@ -459,7 +355,6 @@ export async function openDurableSession(
     },
     SESSION_CONTEXT,
   );
-
   const runMarkerStore = new RunMarkerStore(dataDir);
   const storedMarker = await runMarkerStore.read();
   const recovery = await recoverInterruptedRun(
@@ -487,7 +382,6 @@ export async function openDurableSession(
   }
   const version = await recordVersion(conversation, dataDir, resumed);
   if (durableReport !== undefined) await recordDurableRepairNotice(conversation, durableReport);
-
   return {
     harness,
     conversation,
@@ -513,8 +407,6 @@ export async function openDurableSession(
     repairDurableState,
   };
 }
-
-/** Put one system line in the chat for a repair that happened at boot. */
 export async function recordDurableRepairNotice(
   conversation: Conversation,
   report: DurableDoctorReport,
@@ -556,11 +448,6 @@ export async function recordDurableRepairNotice(
     console.error("[durable] could not record the repair notice", error);
   }
 }
-
-/**
- * Compares the running version with the last one this data directory saw. After an update the
- * agent gets the new changelog sections as a context message, then the new version is recorded.
- */
 async function recordVersion(
   conversation: Conversation,
   dataDir: string,
@@ -612,7 +499,6 @@ async function recordVersion(
   }
   return version;
 }
-
 async function loadConversation(
   harness: Harness,
   currentPath: string,
@@ -621,7 +507,10 @@ async function loadConversation(
     instructions: string;
     model?: ModelRef;
   },
-): Promise<{ conversation: Conversation; resumed: boolean }> {
+): Promise<{
+  conversation: Conversation;
+  resumed: boolean;
+}> {
   const savedId = await readCurrentConversationId(currentPath);
   if (savedId !== undefined) {
     const existing = await harness.conversation(savedId, SESSION_CONTEXT);
@@ -630,7 +519,6 @@ async function loadConversation(
       `[pi] ${currentPath} points at conversation ${savedId}, but durable storage no longer has it; creating a new conversation`,
     );
   }
-
   const conversation = await harness.createConversation(
     { ownership: { kind: "ownerless" }, agent },
     SESSION_CONTEXT,
@@ -638,7 +526,6 @@ async function loadConversation(
   await writeCurrentConversationId(currentPath, conversation.id);
   return { conversation, resumed: false };
 }
-
 async function readCurrentConversationId(currentPath: string): Promise<ConversationId | undefined> {
   let contents: string;
   try {
@@ -647,7 +534,6 @@ async function readCurrentConversationId(currentPath: string): Promise<Conversat
     if (isRecord(error) && error.code === "ENOENT") return undefined;
     throw error;
   }
-
   try {
     const value: unknown = JSON.parse(contents);
     if (
@@ -658,13 +544,10 @@ async function readCurrentConversationId(currentPath: string): Promise<Conversat
     ) {
       return value.conversationId as ConversationId;
     }
-  } catch {
-    // Fall through and replace a malformed file with a valid one.
-  }
+  } catch {}
   console.warn(`[pi] ignoring malformed ${currentPath}; creating a new conversation`);
   return undefined;
 }
-
 async function writeCurrentConversationId(
   currentPath: string,
   conversationId: ConversationId,
@@ -673,18 +556,14 @@ async function writeCurrentConversationId(
   await writeFile(temporary, `${JSON.stringify({ conversationId })}\n`, "utf8");
   await rename(temporary, currentPath);
 }
-
-/**
- * A process that died mid-turn reopens with live durable work. pi-durable owns
- * recovering that work from its last checkpoint, so leave it pending. A stop
- * requested before the restart is the exception: settle it once and keep the
- * partial answer instead of replaying the request.
- */
 async function recoverInterruptedRun(
   harness: Harness,
   conversation: Conversation,
   stopRequested: boolean,
-): Promise<{ recovered: boolean; partial: AssistantMessage | undefined }> {
+): Promise<{
+  recovered: boolean;
+  partial: AssistantMessage | undefined;
+}> {
   const inspection = await harness.inspect(SESSION_CONTEXT);
   const unfinished =
     inspection.tasks.length > 0 ||
@@ -692,14 +571,12 @@ async function recoverInterruptedRun(
       (submission) => submission.status === "queued" || submission.status === "placed",
     );
   if (!unfinished) return { recovered: false, partial: undefined };
-
   if (!stopRequested) {
     console.warn(
       `[pi] conversation ${conversation.id} has unfinished work from the previous process; resuming it with pi-durable`,
     );
     return { recovered: true, partial: undefined };
   }
-
   const live = await harness.snapshot(LiveDoc, conversation.id, SESSION_CONTEXT);
   const captured = live?.generation?.message;
   console.warn(
@@ -715,7 +592,6 @@ async function recoverInterruptedRun(
     partial: captured === undefined ? undefined : (captured as unknown as AssistantMessage),
   };
 }
-
 async function appendCapturedPartial(
   conversation: Conversation,
   message: AssistantMessage,
@@ -729,7 +605,6 @@ async function appendCapturedPartial(
       block.thinking.trim().length > 0,
   );
   if (!hasText && !hasThinking) return null;
-
   const partial = { ...record, stopReason: "aborted" } as unknown as AssistantMessage;
   const entry = await conversation.commit(
     (tx) => tx.appendEntry(AssistantEntry, conversation.id, { model: [partial] }),
@@ -737,13 +612,6 @@ async function appendCapturedPartial(
   );
   return entry.id;
 }
-
-/**
- * The assistant entry the interrupted run produced. A marker can outlive the
- * turn, so restrict the lookup to entries after the user message that started
- * the marked run: the previous completed answer must never be labelled partial
- * when the new turn died before committing an answer of its own.
- */
 function interruptedAssistantEntryId(
   entries: readonly EntryRecord[],
   marker: RunMarker,
@@ -752,7 +620,6 @@ function interruptedAssistantEntryId(
   const hasStartedAt = Number.isFinite(startedAt);
   const markerText = marker.userMessage.trim();
   let boundary: number | null = null;
-
   for (const entry of entries) {
     if (
       entry.kind !== UserEntry.kind &&
@@ -766,7 +633,6 @@ function interruptedAssistantEntryId(
     if (hasStartedAt && !messageAtOrAfter(message, startedAt)) continue;
     if (boundary === null || entry.id > boundary) boundary = entry.id;
   }
-
   let id: number | null = null;
   for (const entry of entries) {
     if (!AssistantEntry.is(entry)) continue;
@@ -780,18 +646,13 @@ function interruptedAssistantEntryId(
   }
   return id;
 }
-
 function messageAtOrAfter(message: Record<string, unknown>, startedAt: number): boolean {
   return typeof message.timestamp === "number" && message.timestamp >= startedAt;
 }
-
 function messageAfter(message: Record<string, unknown>, startedAt: number): boolean {
   return typeof message.timestamp === "number" && message.timestamp > startedAt;
 }
-
-/** The note stored for a partial run that boot is resuming. */
 export const INTERRUPTED_RUN_RESTART_NOTE = "The previous run was interrupted by a server restart";
-
 export async function appendInterruptionNote(
   conversation: Conversation,
   marker: RunMarker,
@@ -802,17 +663,12 @@ export async function appendInterruptionNote(
     return entry.data.markerKey === marker.idempotencyKey;
   });
   if (alreadyRecorded) return;
-
-  // A run that left no reply and was not stopped has nothing to report. A partial
-  // run that was not stopped gets a note, because boot recovers that run, and may
-  // end it interrupted when the in-flight request left no retry.
   const note = marker.stopRequested
     ? "The previous run was stopped before the server restarted. The last response may be partial."
     : marker.partialEntryId !== null
       ? INTERRUPTED_RUN_RESTART_NOTE
       : null;
   if (note === null) return;
-
   try {
     await conversation.commit(
       (tx) =>
@@ -831,18 +687,19 @@ export async function appendInterruptionNote(
     console.error("[pi] could not record the interrupted-run note", error);
   }
 }
-
-/** The newest durable reset and its companion timestamp, if this transcript has one. */
-export function latestSessionReset(
-  entries: readonly EntryRecord[],
-): { entry: EntryRecord; order: number; resetAt: string | undefined } | undefined {
+export function latestSessionReset(entries: readonly EntryRecord[]):
+  | {
+      entry: EntryRecord;
+      order: number;
+      resetAt: string | undefined;
+    }
+  | undefined {
   const sorted = [...entries].sort((a, b) => a.id - b.id);
   let reset: EntryRecord | undefined;
   for (const entry of sorted) {
     if (ResetEntry.is(entry)) reset = entry;
   }
   if (reset === undefined) return undefined;
-
   let resetAt: string | undefined;
   for (const entry of sorted) {
     if (entry.id <= reset.id || entry.kind !== SESSION_RESET_MARKER_ENTRY_KIND) continue;
@@ -864,10 +721,8 @@ export function latestSessionReset(
   if (resetAt === undefined && isRecord(reset.data) && typeof reset.data.resetAt === "string") {
     resetAt = reset.data.resetAt;
   }
-  return { entry: reset, order: reset.id * 10_000, resetAt };
+  return { entry: reset, order: reset.id * 10000, resetAt };
 }
-
-/** Record when a reset was applied, in an entry that never renders as a chat row. */
 export async function appendSessionResetMarker(
   conversation: Conversation,
   resetAt: string,
@@ -880,27 +735,17 @@ export async function appendSessionResetMarker(
     SESSION_CONTEXT,
   );
 }
-
-/** Maps an image block in a user entry to its served media id. */
 export type MediaResolver = (data: string, mimeType: string) => MediaRef | undefined;
-
-/** Reads a diagram's current revision, so a replaced drawing updates without a new entry. */
 export type DiagramRevisionResolver = (id: string) => number | undefined;
-
-/** What a transcript holds: both lists in display order. */
 export interface BuiltTranscript {
   messages: ChatMessage[];
   activity: ActivityItem[];
 }
-
-/** Where a diaried drawing sits, so a replace can update its row instead of adding one. */
 interface DiagramSlot {
   message: ChatMessage;
   diagramId: string;
   revision: number;
 }
-
-/** Reads the answer rows a question entry stored, skipping malformed items. */
 function readAnsweredItems(value: unknown): AnsweredQuestionItem[] {
   if (!Array.isArray(value)) return [];
   const answers: AnsweredQuestionItem[] = [];
@@ -930,59 +775,46 @@ function readAnsweredItems(value: unknown): AnsweredQuestionItem[] {
   }
   return answers;
 }
-
-/**
- * Builds the chat transcript one entry at a time, in ascending entry id.
- *
- * `buildTranscript()` is this over a whole list. Keeping one builder alive for a
- * conversation turns the `/api/state` poll into an append of the few entries that
- * arrived since the last poll instead of a rebuild of every entry in the
- * conversation, which is the difference between milliseconds and seconds once a
- * conversation has tens of thousands of entries.
- */
 export class TranscriptBuilder {
   private readonly messages: ChatMessage[] = [];
   private readonly activity: ActivityItem[] = [];
-  private readonly toolCalls = new Map<string, { name: string; arguments: unknown }>();
+  private readonly toolCalls = new Map<
+    string,
+    {
+      name: string;
+      arguments: unknown;
+    }
+  >();
   private readonly pendingToolSpend = new Map<string, TokenSpend>();
   private readonly partialEntryIds = new Set<number>();
   private readonly noticeQueueKeys = new Set<string>();
   private readonly mcpNotices = new Map<
     string,
-    { first: EntryRecord; latest: EntryRecord; message?: ChatMessage }
+    {
+      first: EntryRecord;
+      latest: EntryRecord;
+      message?: ChatMessage;
+    }
   >();
   private readonly diagramSlots: DiagramSlot[] = [];
   private latestMcpNoticeText: string | null = null;
   private resetEntry: EntryRecord | undefined;
   private resetAt: string | undefined;
   private resetMessage: ChatMessage | undefined;
-
   constructor(
     private readonly media?: MediaResolver,
     private readonly diagramRevision?: DiagramRevisionResolver,
   ) {}
-
-  /**
-   * Appends the next entry. Entries must arrive in ascending id order: a later
-   * entry may update a row this builder already emitted, but never reorder it.
-   */
   append(entry: EntryRecord): void {
     const kind = entry.kind;
-
-    // A reset marker never renders; it only records when the reset was applied.
     if (kind === SESSION_RESET_MARKER_ENTRY_KIND) {
       this.noteResetMarker(entry);
       return;
     }
-    // Effects a later entry has on a row that is already in the transcript. The
-    // full-list version learned these in a pre-pass; here they arrive in order.
     if (kind === InterruptedRunEntry.kind) this.notePartialEntry(entry);
     if (kind === TASK_DECISION_ENTRY_KIND) this.noteDecisionQueueKeys(entry);
     if (kind === McpNoticeEntry.kind) this.noteMcpNotice(entry);
-
     if (kind === ResetEntry.kind) {
-      // A reset starts the active context at itself. Everything before it is history
-      // that this transcript no longer shows, so the builder starts over.
       this.clear();
       this.resetEntry = entry;
       this.resetAt = resetTimestampOf(entry);
@@ -992,7 +824,7 @@ export class TranscriptBuilder {
         kind: "session-reset",
         text: SESSION_RESET_TEXT,
         timestamp: this.resetAt ?? new Date().toISOString(),
-        order: entry.id * 10_000,
+        order: entry.id * 10000,
       };
       this.resetMessage = message;
       this.emit(message);
@@ -1007,7 +839,7 @@ export class TranscriptBuilder {
         role: "system",
         text: entry.data.text,
         timestamp: entryTimestamp(entry.data),
-        order: entry.id * 10_000,
+        order: entry.id * 10000,
         notice,
       });
       return;
@@ -1022,7 +854,7 @@ export class TranscriptBuilder {
         role: "system",
         text: entry.data.text,
         timestamp,
-        order: entry.id * 10_000,
+        order: entry.id * 10000,
         notice,
       });
       this.emitActivity({
@@ -1030,7 +862,7 @@ export class TranscriptBuilder {
         id: `j-${entry.id}`,
         notice,
         timestamp,
-        order: entry.id * 10_000,
+        order: entry.id * 10000,
       });
       return;
     }
@@ -1047,7 +879,7 @@ export class TranscriptBuilder {
         role: "system",
         text: entry.data.text,
         timestamp: entryTimestamp(entry.data),
-        order: entry.id * 10_000,
+        order: entry.id * 10000,
         notice,
       });
       return;
@@ -1080,7 +912,7 @@ export class TranscriptBuilder {
         role: "system",
         text: entry.data.text,
         timestamp: entryTimestamp(entry.data),
-        order: entry.id * 10_000,
+        order: entry.id * 10000,
         notice,
       });
       return;
@@ -1109,7 +941,7 @@ export class TranscriptBuilder {
         role: "system",
         text: entry.data.text,
         timestamp: entryTimestamp(entry.data),
-        order: entry.id * 10_000,
+        order: entry.id * 10000,
         notice,
       });
       return;
@@ -1147,7 +979,7 @@ export class TranscriptBuilder {
         role: "system",
         text: entry.data.text,
         timestamp: entryTimestamp(entry.data),
-        order: entry.id * 10_000,
+        order: entry.id * 10000,
         notice,
       });
       return;
@@ -1160,11 +992,10 @@ export class TranscriptBuilder {
         role: "system",
         text: note,
         timestamp: entryTimestamp(entry.data),
-        order: entry.id * 10_000,
+        order: entry.id * 10000,
         notice: {
           kind: "interrupted",
           note,
-          // Older entries predate the flag; their wording still says which case it was.
           stopped:
             typeof entry.data.stopped === "boolean"
               ? entry.data.stopped
@@ -1180,7 +1011,7 @@ export class TranscriptBuilder {
         role: "system",
         text: entry.data.text,
         timestamp: entryTimestamp(entry.data),
-        order: entry.id * 10_000,
+        order: entry.id * 10000,
         repair: {
           baseRevision: typeof entry.data.baseRevision === "number" ? entry.data.baseRevision : 0,
         },
@@ -1194,7 +1025,7 @@ export class TranscriptBuilder {
         role: "system",
         text: entry.data.note,
         timestamp: entryTimestamp(entry.data),
-        order: entry.id * 10_000,
+        order: entry.id * 10000,
         version: {
           from: typeof entry.data.from === "string" ? entry.data.from : null,
           to: typeof entry.data.to === "string" ? entry.data.to : "",
@@ -1203,7 +1034,6 @@ export class TranscriptBuilder {
       });
       return;
     }
-    // legacy: read-only, existing transcripts only
     if (kind === MemoryDeltaEntry.kind) {
       if (!isRecord(entry.data) || typeof entry.data.text !== "string") return;
       const topics = Array.isArray(entry.data.topics)
@@ -1227,7 +1057,7 @@ export class TranscriptBuilder {
         role: "system",
         text: entry.data.text,
         timestamp: entryTimestamp(entry.data),
-        order: entry.id * 10_000,
+        order: entry.id * 10000,
         notice,
       });
       return;
@@ -1248,7 +1078,7 @@ export class TranscriptBuilder {
         role: "system",
         text: notice.summary,
         timestamp: entryTimestamp(entry.data),
-        order: entry.id * 10_000,
+        order: entry.id * 10000,
         notice,
       });
       return;
@@ -1274,7 +1104,7 @@ export class TranscriptBuilder {
         role: "system",
         text: notice.summary,
         timestamp: entryTimestamp(entry.data),
-        order: entry.id * 10_000,
+        order: entry.id * 10000,
         notice,
       });
       return;
@@ -1298,8 +1128,6 @@ export class TranscriptBuilder {
       if (text.length > 0 || attachments.length > 0) {
         const notice = parseNotice(text);
         if (notice?.kind === "mcp") this.latestMcpNoticeText = text;
-        // Older conversations stored a job result as a normal user entry. Show the same chip
-        // as the current entry kind, with the matching activity row, instead of a user bubble.
         if (notice?.kind === "job") {
           const timestamp = timestampOf(message);
           this.emit({
@@ -1307,7 +1135,7 @@ export class TranscriptBuilder {
             role: "system",
             text,
             timestamp,
-            order: entry.id * 10_000,
+            order: entry.id * 10000,
             notice,
           });
           this.emitActivity({
@@ -1315,7 +1143,7 @@ export class TranscriptBuilder {
             id: `j-${entry.id}`,
             notice,
             timestamp,
-            order: entry.id * 10_000,
+            order: entry.id * 10000,
           });
           return;
         }
@@ -1325,7 +1153,7 @@ export class TranscriptBuilder {
           text,
           ...(attachments.length > 0 ? { attachments } : {}),
           timestamp: timestampOf(message),
-          order: entry.id * 10_000,
+          order: entry.id * 10000,
           ...(kind === STEER_ENTRY_KIND ? { steer: true } : {}),
           ...(steerKey === undefined ? {} : { steerKey }),
           ...(notice === null ? {} : { notice }),
@@ -1333,7 +1161,6 @@ export class TranscriptBuilder {
       }
       return;
     }
-
     if (kind === AssistantEntry.kind) {
       const text = extractText(message.content);
       const errorText =
@@ -1350,8 +1177,11 @@ export class TranscriptBuilder {
       );
       const toolCallIds = blocks
         .filter(
-          (block): block is Record<string, unknown> & { id: string } =>
-            block.type === "toolCall" && typeof block.id === "string",
+          (
+            block,
+          ): block is Record<string, unknown> & {
+            id: string;
+          } => block.type === "toolCall" && typeof block.id === "string",
         )
         .map((block) => block.id);
       for (const block of blocks) {
@@ -1371,7 +1201,7 @@ export class TranscriptBuilder {
           role: "assistant",
           text: text.length > 0 ? text : errorText,
           timestamp: timestampOf(message),
-          order: entry.id * 10_000 + 5_000,
+          order: entry.id * 10000 + 5000,
           isError: errorText.length > 0,
           ...(this.partialEntryIds.has(entry.id) ? { partial: true } : {}),
           ...(spend !== undefined && thinkingBlocks.length === 0 && toolCallIds.length === 0
@@ -1388,7 +1218,7 @@ export class TranscriptBuilder {
           name: "thinking",
           text: thinking,
           timestamp: timestampOf(message),
-          order: entry.id * 10_000 + 1 + index * 2,
+          order: entry.id * 10000 + 1 + index * 2,
           ...(index === 0 && spend !== undefined ? { usage: spend } : {}),
         });
       });
@@ -1398,11 +1228,8 @@ export class TranscriptBuilder {
       }
       return;
     }
-
-    // ToolResultEntry.
     const toolCallId = typeof message.toolCallId === "string" ? message.toolCallId : "";
     const call = this.toolCalls.get(toolCallId);
-    // A call is only needed until its result arrives, so later entries do not carry it.
     if (toolCallId.length > 0) this.toolCalls.delete(toolCallId);
     const tool = toolActivityFromEntry(entry, call?.arguments);
     if (tool) {
@@ -1410,8 +1237,6 @@ export class TranscriptBuilder {
       if (usage !== undefined) this.pendingToolSpend.delete(toolCallId);
       this.emitActivity(usage === undefined ? tool : { ...tool, usage });
     }
-    // A drawing owns one message; a replace or edit only raises that message's revision, so
-    // the transcript is not rewritten with another bubble for the same diagram.
     const diagram = parseDiagramDetails(message.details);
     const part = diagramPartFromDetails(message.details, this.diagramRevision);
     const revises = call?.name === "replace_diagram" || call?.name === "edit_diagram";
@@ -1421,7 +1246,7 @@ export class TranscriptBuilder {
         role: "assistant",
         text: diagram.title ?? "",
         timestamp: timestampOf(message),
-        order: entry.id * 10_000 + 5_000,
+        order: entry.id * 10000 + 5000,
         parts: [part],
       };
       this.diagramSlots.push({
@@ -1432,27 +1257,18 @@ export class TranscriptBuilder {
       this.emit(drawn);
     }
   }
-
-  /** The transcript as it stands. Both lists are in display order. */
   build(): BuiltTranscript {
     return { messages: this.messages, activity: this.activity };
   }
-
-  /** How many rows this transcript holds, for the periodic memory line. */
-  size(): { messages: number; activity: number } {
+  size(): {
+    messages: number;
+    activity: number;
+  } {
     return { messages: this.messages.length, activity: this.activity.length };
   }
-
-  /** The one visible row for an MCP notice. The id stays on the group's first entry. */
   mcpChip(noticeId: string): ChatMessage | undefined {
     return this.mcpNotices.get(noticeId)?.message;
   }
-
-  /**
-   * Re-reads the drawings in this transcript. A replace or edit raises a diagram's
-   * revision without adding an entry, so the row that already shows it must follow.
-   * Returns true when a row changed.
-   */
   refreshDiagrams(): boolean {
     let changed = false;
     for (const slot of this.diagramSlots) {
@@ -1475,7 +1291,6 @@ export class TranscriptBuilder {
     }
     return changed;
   }
-
   private clear(): void {
     this.messages.length = 0;
     this.activity.length = 0;
@@ -1490,8 +1305,6 @@ export class TranscriptBuilder {
     this.resetAt = undefined;
     this.resetMessage = undefined;
   }
-
-  /** A restart's interrupt note names the assistant entry it cut off. */
   private notePartialEntry(entry: EntryRecord): void {
     if (!isRecord(entry.data)) return;
     const partialEntryId = entry.data.partialEntryId;
@@ -1499,7 +1312,6 @@ export class TranscriptBuilder {
     this.partialEntryIds.add(partialEntryId);
     const message = this.messages.find((item) => item.id === `m-${partialEntryId}`);
     if (message === undefined || message.partial === true) return;
-    // Keep the field order of an assistant row built with the flag already known.
     const { usage, ...rest } = message;
     this.replaceMessage(message, {
       ...rest,
@@ -1507,19 +1319,12 @@ export class TranscriptBuilder {
       ...(usage === undefined ? {} : { usage }),
     });
   }
-
-  /**
-   * A placed queue copy shares its key with the decision notice that is its visible
-   * form, so the copy must not also appear as a user message.
-   */
   private noteDecisionQueueKeys(entry: EntryRecord): void {
     const queueKey = entryQueueKeyFromData(entry.data);
     if (queueKey !== undefined) this.dropQueuedMessage(queueKey);
-    // Older notice entries only carried the logical key, not the queued input's key.
     const key = queueKeyFromEntryData(entry.data);
     if (key !== undefined) this.dropQueuedMessage(key);
   }
-
   private dropQueuedMessage(key: string): void {
     if (this.noticeQueueKeys.has(key)) return;
     this.noticeQueueKeys.add(key);
@@ -1528,8 +1333,6 @@ export class TranscriptBuilder {
       if (this.messages[index]?.id === id) this.messages.splice(index, 1);
     }
   }
-
-  /** Tracks the newest entry of each MCP notice, so its one row shows the latest text. */
   private noteMcpNotice(entry: EntryRecord): void {
     const groupId = mcpNoticeGroupId(entry);
     if (groupId === null) return;
@@ -1541,7 +1344,6 @@ export class TranscriptBuilder {
     if (entry.id < existing.first.id) existing.first = entry;
     if (mcpNoticeAt(entry) >= mcpNoticeAt(existing.latest)) existing.latest = entry;
   }
-
   private emitMcpNotice(entry: EntryRecord): void {
     const groupId = mcpNoticeGroupId(entry);
     if (groupId === null) return;
@@ -1568,7 +1370,7 @@ export class TranscriptBuilder {
         role: "user",
         text,
         timestamp,
-        order: group.first.id * 10_000,
+        order: group.first.id * 10000,
         notice,
       };
       group.message = message;
@@ -1579,8 +1381,6 @@ export class TranscriptBuilder {
     this.replaceMessage(existing, updated);
     group.message = updated;
   }
-
-  /** A reset marker only refines the time the reset row shows. */
   private noteResetMarker(entry: EntryRecord): void {
     if (this.resetEntry === undefined || entry.id <= this.resetEntry.id) return;
     if (!isRecord(entry.data) || typeof entry.data.resetAt !== "string") return;
@@ -1591,28 +1391,27 @@ export class TranscriptBuilder {
     this.replaceMessage(this.resetMessage, updated);
     this.resetMessage = updated;
   }
-
   private emit(message: ChatMessage): void {
     this.messages.splice(firstOrderAbove(this.messages, message.order), 0, message);
   }
-
   private emitActivity(item: ActivityItem): void {
     this.activity.splice(firstOrderAbove(this.activity, item.order), 0, item);
   }
-
   private replaceMessage(current: ChatMessage, next: ChatMessage): void {
     const index = this.messages.indexOf(current);
     if (index !== -1) this.messages[index] = next;
   }
-
   private removeMessage(message: ChatMessage): void {
     const index = this.messages.indexOf(message);
     if (index !== -1) this.messages.splice(index, 1);
   }
 }
-
-/** Index a new item belongs at, keeping display order and matching a stable sort. */
-function firstOrderAbove(items: readonly { order: number }[], order: number): number {
+function firstOrderAbove(
+  items: readonly {
+    order: number;
+  }[],
+  order: number,
+): number {
   let low = 0;
   let high = items.length;
   while (low < high) {
@@ -1622,8 +1421,6 @@ function firstOrderAbove(items: readonly { order: number }[], order: number): nu
   }
   return low;
 }
-
-/** The time a reset row shows, from the reset entry itself; a marker refines it later. */
 function resetTimestampOf(entry: EntryRecord): string | undefined {
   const message = asRecord(entry.model?.[0]);
   const timestamp = message.timestamp;
@@ -1637,7 +1434,6 @@ function resetTimestampOf(entry: EntryRecord): string | undefined {
   if (isRecord(entry.data) && typeof entry.data.resetAt === "string") return entry.data.resetAt;
   return undefined;
 }
-
 export function buildTranscript(
   entries: readonly EntryRecord[],
   media?: MediaResolver,
@@ -1648,7 +1444,6 @@ export function buildTranscript(
   for (const entry of ordered) builder.append(entry);
   return builder.build();
 }
-
 export function toolActivityFromEntry(entry: EntryRecord, args: unknown): ToolActivity | undefined {
   if (!ToolResultEntry.is(entry)) return undefined;
   const message = asRecord(entry.model?.[0]);
@@ -1665,10 +1460,9 @@ export function toolActivityFromEntry(entry: EntryRecord, args: unknown): ToolAc
     isError: message.isError === true,
     durationMs: typeof message.durationMs === "number" ? message.durationMs : undefined,
     timestamp: timestampOf(message),
-    order: entry.id * 10_000,
+    order: entry.id * 10000,
   };
 }
-
 export function assistantMessageFromEntry(entry: EntryRecord): ChatMessage | null {
   if (!AssistantEntry.is(entry)) return null;
   const message = asRecord(entry.model?.[0]);
@@ -1694,17 +1488,11 @@ export function assistantMessageFromEntry(entry: EntryRecord): ChatMessage | nul
     role: "assistant",
     text: text.length > 0 ? text : errorText,
     timestamp: timestampOf(message),
-    order: entry.id * 10_000 + 5_000,
+    order: entry.id * 10000 + 5000,
     isError: errorText.length > 0,
     ...(spend !== undefined && !hasThinking && !hasToolCall ? { usage: spend } : {}),
   };
 }
-
-/**
- * Appends a proposal decision as a display-only notice. Durable places it even
- * while another turn runs, so the operator sees the approval immediately; the
- * model-facing prompt follows separately at the next boundary.
- */
 export async function appendTaskDecisionNotice(
   conversation: Conversation,
   record: TaskDecisionNoticeRecord,
@@ -1728,18 +1516,16 @@ export async function appendTaskDecisionNotice(
   );
   return buildTranscript([entry]).messages[0];
 }
-
-/**
- * Appends the newest text for an open MCP notice and returns the one visible
- * message for its key. Updates carry no model message, so they never start a turn.
- */
 export async function appendMcpNotice(
   conversation: Conversation,
-  notice: { noticeId: string; key: string; text: string; at: string },
+  notice: {
+    noticeId: string;
+    key: string;
+    text: string;
+    at: string;
+  },
 ): Promise<EntryRecord> {
   const createdAt = notice.at;
-  // The chip id is the group's first entry, so the caller folds this row into the
-  // transcript it already holds and reads `TranscriptBuilder.mcpChip`.
   return conversation.commit(
     (tx) =>
       tx.appendEntry(McpNoticeEntry, conversation.id, {
@@ -1754,11 +1540,12 @@ export async function appendMcpNotice(
     SESSION_CONTEXT,
   );
 }
-
-/** Records a memory write as a persistent chip the chat can show after a reload. */
 export async function appendMemoryWriteNotice(
   conversation: Conversation,
-  record: { path: string; text: string },
+  record: {
+    path: string;
+    text: string;
+  },
 ): Promise<ChatMessage | undefined> {
   const createdAt = new Date().toISOString();
   const capped = memoryNoticeText(record.text);
@@ -1771,8 +1558,6 @@ export async function appendMemoryWriteNotice(
   );
   return buildTranscript([entry]).messages[0];
 }
-
-/** Records a notify_operator call as a persistent chat chip. */
 export async function appendOperatorNotice(
   conversation: Conversation,
   record: OperatorNoticeRecord,
@@ -1787,8 +1572,6 @@ export async function appendOperatorNotice(
   );
   return buildTranscript([entry]).messages[0];
 }
-
-/** Records a job result the agent is not told about and returns its chip and activity row. */
 export async function appendJobNotice(
   conversation: Conversation,
   text: string,
@@ -1800,7 +1583,6 @@ export async function appendJobNotice(
   );
   return buildTranscript([entry]);
 }
-
 export async function appendAssistantError(
   conversation: Conversation,
   text: string,
@@ -1816,13 +1598,11 @@ export async function appendAssistantError(
     errorMessage: text,
     timestamp: Date.now(),
   } as unknown as AssistantMessage;
-
   await conversation.commit(
     (tx) => tx.appendEntry(AssistantEntry, conversation.id, { model: [message] }),
     SESSION_CONTEXT,
   );
 }
-
 export function summarizeUsage(state: UsageState | undefined): UsageSummary {
   const summary: UsageSummary = {
     input: 0,
@@ -1832,7 +1612,6 @@ export function summarizeUsage(state: UsageState | undefined): UsageSummary {
     totalTokens: 0,
     cost: 0,
   };
-
   for (const bucket of [state?.models ?? {}, state?.tools ?? {}]) {
     for (const usage of Object.values(bucket)) {
       summary.input += usage.input;
@@ -1845,7 +1624,6 @@ export function summarizeUsage(state: UsageState | undefined): UsageSummary {
   }
   return summary;
 }
-
 export function contextUsage(
   entries: readonly EntryRecord[],
   window: number | undefined,
@@ -1864,7 +1642,6 @@ export function contextUsage(
       break;
     }
   }
-
   return {
     tokens,
     window: window ?? null,
@@ -1874,7 +1651,6 @@ export function contextUsage(
         : null,
   };
 }
-
 function contextTokensOf(usage: Usage): number {
   return (
     (typeof usage.totalTokens === "number" && usage.totalTokens > 0
@@ -1882,7 +1658,6 @@ function contextTokensOf(usage: Usage): number {
       : usage.input + usage.output + usage.cacheRead + usage.cacheWrite) || 0
   );
 }
-
 function userImages(content: unknown, media: MediaResolver): MediaRef[] {
   const refs: MediaRef[] = [];
   for (const block of contentBlocks(content)) {
@@ -1893,32 +1668,25 @@ function userImages(content: unknown, media: MediaResolver): MediaRef[] {
   }
   return refs;
 }
-
-/** The id a machine notice's chat message keeps across its queued and placed forms. */
 function entryMessageId(entry: EntryRecord): string {
   const queueKey =
     isRecord(entry.data) && typeof entry.data.queueKey === "string" ? entry.data.queueKey : null;
   return queueKey === null ? `m-${entry.id}` : `m-${queueKey}`;
 }
-
 function mcpNoticeGroupId(entry: EntryRecord): string | null {
   if (entry.kind !== McpNoticeEntry.kind || !isRecord(entry.data)) return null;
   if (typeof entry.data.noticeId === "string") return entry.data.noticeId;
-  // Entries from before per-window ids still group by their logical key.
   return typeof entry.data.key === "string" ? `legacy:${entry.data.key}` : null;
 }
-
 function mcpNoticeAt(entry: EntryRecord): number {
   if (!isRecord(entry.data) || typeof entry.data.at !== "string") return entry.id;
   const parsed = Date.parse(entry.data.at);
   return Number.isFinite(parsed) ? parsed : entry.id;
 }
-
 function entryTimestamp(data: unknown): string {
   const createdAt = isRecord(data) && typeof data.createdAt === "string" ? data.createdAt : null;
   return toIsoTimestamp(createdAt) ?? new Date().toISOString();
 }
-
 function timestampOf(message: Record<string, unknown>): string {
   const timestamp = message.timestamp;
   const parsed =
@@ -1929,12 +1697,10 @@ function timestampOf(message: Record<string, unknown>): string {
         : Number.NaN;
   return new Date(Number.isFinite(parsed) ? parsed : Date.now()).toISOString();
 }
-
 function contentBlocks(content: unknown): Record<string, unknown>[] {
   if (!Array.isArray(content)) return [];
   return content.filter(isRecord);
 }
-
 function extractText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
@@ -1946,7 +1712,6 @@ function extractText(content: unknown): string {
   }
   return parts.join("\n\n");
 }
-
 function tokenSpend(usage: unknown): TokenSpend | undefined {
   if (!isRecord(usage)) return undefined;
   const { input, output } = usage;
@@ -1954,7 +1719,6 @@ function tokenSpend(usage: unknown): TokenSpend | undefined {
   if (!Number.isFinite(input) || !Number.isFinite(output)) return undefined;
   return { input: Math.max(0, input), output: Math.max(0, output) };
 }
-
 function emptyUsage(): Usage {
   return {
     input: 0,
@@ -1965,11 +1729,9 @@ function emptyUsage(): Usage {
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
   };
 }
-
 function asRecord(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {};
 }
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }

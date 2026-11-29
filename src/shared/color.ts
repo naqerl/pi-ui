@@ -1,15 +1,11 @@
-/** Plain hex or comma rgb(): what an installed app's manifest can paint without help. */
 const PLAIN_MANIFEST_COLOR =
   /^(#[0-9a-f]{3}(?:[0-9a-f]{3})?|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\))$/i;
-
 function clampChannel(value: number): number {
   return Math.max(0, Math.min(255, Math.round(value)));
 }
-
 function hexByte(value: number): string {
   return clampChannel(value).toString(16).padStart(2, "0");
 }
-
 function parseHex(value: string): [number, number, number] | null {
   const match = value.match(/^#([0-9a-f]{3,8})$/i);
   if (match === null) return null;
@@ -25,8 +21,6 @@ function parseHex(value: string): [number, number, number] | null {
     Number.parseInt(expanded.slice(4, 6), 16),
   ];
 }
-
-/** One rgb() channel: a 0-255 number or a 0%-100% percentage. */
 function parseChannel(value: string): number | null {
   const text = value.trim();
   if (text.endsWith("%")) {
@@ -36,21 +30,18 @@ function parseChannel(value: string): number | null {
   const number = Number.parseFloat(text);
   return Number.isFinite(number) ? number : null;
 }
-
 function parseRgb(value: string): [number, number, number] | null {
   const match = value.match(/^rgba?\((.*)\)$/i);
   if (match === null) return null;
   const body = match[1].trim();
   const [main, alpha] = body.split("/").map((part) => part.trim());
   const parts = main.split(/\s*,\s*|\s+/).filter((part) => part.length > 0);
-  // Legacy comma syntax puts alpha inside the parentheses.
   if (alpha === undefined && parts.length === 4) parts.pop();
   if (parts.length < 3) return null;
   const channels = parts.slice(0, 3).map(parseChannel);
   if (channels.some((channel) => channel === null)) return null;
   return [channels[0] as number, channels[1] as number, channels[2] as number];
 }
-
 function parseAngle(value: string): number | null {
   const text = value.trim().toLowerCase();
   if (text === "none") return 0;
@@ -69,11 +60,9 @@ function parseAngle(value: string): number | null {
       return number % 360;
   }
 }
-
 function linearToSrgb(value: number): number {
   return value <= 0.0031308 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - 0.055;
 }
-
 function parseOklch(value: string): [number, number, number] | null {
   const match = value.match(/^oklch\((.*)\)$/i);
   if (match === null) return null;
@@ -101,24 +90,16 @@ function parseOklch(value: string): [number, number, number] | null {
   ];
   return linear.map((channel) => linearToSrgb(channel) * 255) as [number, number, number];
 }
-
 const NAMED_COLORS: Record<string, [number, number, number]> = {
   black: [0, 0, 0],
   white: [255, 255, 255],
 };
-
-/** Resolve hex, rgb() and oklch() to an opaque sRGB hex value. Other syntaxes return null. */
 export function cssColorToHex(value: string): string | null {
   const text = value.trim().toLowerCase();
   const rgb = parseHex(text) ?? parseRgb(text) ?? parseOklch(text) ?? NAMED_COLORS[text] ?? null;
   if (rgb === null) return null;
   return `#${rgb.map(hexByte).join("")}`;
 }
-
-/**
- * A manifest-safe colour. Already-plain values keep their exact spelling so a
- * theme that wrote `#ABC` stays `#ABC`; other CSS colours are resolved to sRGB.
- */
 export function manifestColor(value: string): string | null {
   const text = value.trim();
   if (PLAIN_MANIFEST_COLOR.test(text)) return text;

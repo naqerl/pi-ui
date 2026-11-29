@@ -10,21 +10,13 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createReadTool } from "@earendil-works/pi-durable/tools";
 import { createJobTools } from "../src/server/job-tools.js";
 import { JobManager, type JobRecord, jobNotice, tailLines } from "../src/server/jobs.js";
-
 let cwd: string;
-
 before(async () => {
   cwd = await mkdtemp(join(tmpdir(), "pi-jobs-cwd-"));
 });
-
 after(async () => {
   await rm(cwd, { recursive: true, force: true });
 });
-
-/**
- * A fresh job directory per test, plus a cleanup hook that cancels and awaits any job the test
- * left running before the directory is removed. No job may cross into the next test.
- */
 async function jobStore(t: { after: (fn: () => Promise<void>) => void }): Promise<{
   dataDir: string;
   track: (jobs: JobManager) => JobManager;
@@ -57,19 +49,18 @@ async function jobStore(t: { after: (fn: () => Promise<void>) => void }): Promis
     },
   };
 }
-
-function nextNotice(jobs: JobManager): Promise<{ job: JobRecord; tail: string }> {
+function nextNotice(jobs: JobManager): Promise<{
+  job: JobRecord;
+  tail: string;
+}> {
   return new Promise((resolve) => {
     jobs.setNotifier((job, tail) => resolve({ job, tail }));
   });
 }
-
 function jobToolMap(jobs: JobManager): Map<string, ToolRegistration> {
   return new Map(createJobTools(jobs).map((tool) => [tool.name, tool]));
 }
-
 type ToolResult = ToolExecutionResult | ToolPark;
-
 async function runJobTool(
   tools: Map<string, ToolRegistration>,
   name: string,
@@ -80,19 +71,15 @@ async function runJobTool(
   const api = { env: new NodeExecutionEnv({ cwd }) };
   return tool.execute(args as never, api as never, {} as never);
 }
-
 function resultText(result: ToolResult): string {
   return (result.output ?? [])
     .flatMap((item) => (item.type === "text" ? [item.text] : []))
     .join("\n");
 }
-
 function diagnosticText(result: ToolResult): string {
   return (result.diagnostics ?? []).map((diagnostic) => diagnostic.message).join("\n");
 }
-
-const GROUP_WAIT_MS = 20_000;
-
+const GROUP_WAIT_MS = 20000;
 function processGroup(pid: number): string[] {
   const result = spawnSync("ps", ["-A", "-o", "pid=,ppid=,pgid=,stat=,cmd="], {
     encoding: "utf8",
@@ -103,14 +90,10 @@ function processGroup(pid: number): string[] {
     .map((line) => line.trim())
     .filter((line) => line.length > 0 && Number.parseInt(line.split(/\s+/)[2] ?? "", 10) === pid);
 }
-
 function isLiveProcess(line: string): boolean {
   const state = line.split(/\s+/)[3] ?? "";
-  // Zombies (Z) and dead (X) processes are no longer running. An isolated test
-  // container may not reap them, so they can remain listed in the group forever.
   return !/^[ZX]/.test(state);
 }
-
 async function waitForGroup(
   pid: number,
   ready: (live: string[]) => boolean,
@@ -131,7 +114,6 @@ async function waitForGroup(
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 }
-
 async function until(
   check: () => boolean | Promise<boolean>,
   ms = 5000,
@@ -146,7 +128,6 @@ async function until(
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 }
-
 test("a job runs in the background and reports its end with the last output", async (t) => {
   const { dataDir, track } = await jobStore(t);
   const jobs = track(new JobManager(dataDir, cwd));
@@ -165,7 +146,6 @@ test("a job runs in the background and reports its end with the last output", as
   assert.match(text, /background job j\d+ finished/);
   assert.match(text, /exited 3/);
 });
-
 test("output pages forward by offset and tails by lines", async (t) => {
   const { dataDir, track } = await jobStore(t);
   const jobs = track(new JobManager(dataDir, cwd));
@@ -181,19 +161,22 @@ test("output pages forward by offset and tails by lines", async (t) => {
   const middle = await jobs.output(job.id, { offset: first.size - 4 });
   assert.equal(middle.text, "500\n");
 });
-
 test("cancel stops the job and its children, telling only the chat", async (t) => {
   const { dataDir, track } = await jobStore(t);
   const jobs = track(new JobManager(dataDir, cwd));
   await jobs.load();
   const notices: string[] = [];
-  const quiet: { id: string; status: string; tail: string }[] = [];
+  const quiet: {
+    id: string;
+    status: string;
+    tail: string;
+  }[] = [];
   jobs.setNotifier((job) => notices.push(job.id));
   jobs.setQuietNotifier((job, tail) => quiet.push({ id: job.id, status: job.status, tail }));
   const job = jobs.start({ command: "sleep 30 & sleep 30; wait" });
   await until(
     () => jobs.get(job.id).status === "running" && jobs.get(job.id).pid !== null,
-    30_000,
+    30000,
     `job ${job.id} to be running with a pid`,
   );
   const pid = jobs.get(job.id).pid;
@@ -203,11 +186,11 @@ test("cancel stops the job and its children, telling only the chat", async (t) =
   assert.equal(cancelled.status, "cancelled");
   await until(
     () => jobs.get(job.id).status === "cancelled",
-    30_000,
+    30000,
     `job ${job.id} to be marked cancelled`,
   );
   await waitForGroup(pid, (live) => live.length === 0, `process group ${pid} to exit`);
-  await until(() => quiet.length > 0, 30_000, `the quiet notice for ${job.id}`);
+  await until(() => quiet.length > 0, 30000, `the quiet notice for ${job.id}`);
   assert.deepEqual(notices, []);
   assert.equal(jobs.get(job.id).status, "cancelled");
   assert.equal(quiet.length, 1);
@@ -215,7 +198,6 @@ test("cancel stops the job and its children, telling only the chat", async (t) =
   assert.equal(quiet[0]?.status, "cancelled");
   assert.match(quiet[0]?.tail ?? "", /\[pi-ui\] cancelled/);
 });
-
 test("notify false stays quiet, and a restart keeps the list", async (t) => {
   const { dataDir, track } = await jobStore(t);
   const jobs = track(new JobManager(dataDir, cwd));
@@ -239,7 +221,6 @@ test("notify false stays quiet, and a restart keeps the list", async (t) => {
   await until(() => reloaded.get(next.id).status !== "running");
   await reloaded.flush();
 });
-
 test("two managers on one directory save the same index at once", async (t) => {
   const { dataDir, track } = await jobStore(t);
   const first = track(new JobManager(dataDir, cwd));
@@ -247,22 +228,17 @@ test("two managers on one directory save the same index at once", async (t) => {
   const j1 = first.start({ command: "true", notify: false });
   await until(() => first.get(j1.id).status !== "running");
   await first.flush();
-
   const second = track(new JobManager(dataDir, cwd));
   await second.load();
   const j2 = second.start({ command: "true", notify: false });
   await until(() => second.get(j2.id).status !== "running");
   await second.flush();
-
   await first.load();
   assert.deepEqual(
     first.list().map((job) => job.id),
     [j1.id, j2.id],
     "the first manager adopted the second manager's saved job",
   );
-
-  // A saved running job whose pid is gone makes both managers finish and save the
-  // same full list at once: the shared temp-file collision this case covers.
   const stamp = new Date().toISOString();
   await writeFile(
     join(dataDir, "jobs", "jobs.json"),
@@ -285,7 +261,6 @@ test("two managers on one directory save the same index at once", async (t) => {
       ],
     }),
   );
-
   const errors: string[] = [];
   const original = console.error;
   console.error = (...args: unknown[]) => {
@@ -302,7 +277,6 @@ test("two managers on one directory save the same index at once", async (t) => {
     [],
     "neither manager loses its save",
   );
-
   const fresh = track(new JobManager(dataDir, cwd));
   await fresh.load();
   assert.deepEqual(
@@ -311,7 +285,6 @@ test("two managers on one directory save the same index at once", async (t) => {
   );
   assert.equal(fresh.get("j3").status, "lost");
 });
-
 test("a job running when the server stopped is reported lost once its pid is gone", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-jobs-lost-"));
   try {
@@ -359,7 +332,6 @@ test("a job running when the server stopped is reported lost once its pid is gon
     await rm(dir, { recursive: true, force: true });
   }
 });
-
 test("the tools start, list, read and cancel jobs", async (t) => {
   const { dataDir, track } = await jobStore(t);
   const jobs = track(new JobManager(dataDir, cwd));
@@ -379,7 +351,7 @@ test("the tools start, list, read and cancel jobs", async (t) => {
       output = await run("job_output", { id });
       return /hi/.test(output);
     },
-    10_000,
+    10000,
     `job_output for ${id} to contain "hi"`,
   );
   assert.match(output, /hi/);
@@ -390,7 +362,6 @@ test("the tools start, list, read and cancel jobs", async (t) => {
   await jobs.flush();
   assert.match(await run("job_output", { id: "nope" }), /Unknown job/);
 });
-
 test("job_output reads lines like read and reports empty, unknown and past-end jobs", async (t) => {
   const { dataDir, track } = await jobStore(t);
   const jobs = track(new JobManager(dataDir, cwd));
@@ -399,7 +370,6 @@ test("job_output reads lines like read and reports empty, unknown and past-end j
   const notice = nextNotice(jobs);
   const job = jobs.start({ command: "printf 'a\\nb\\nc\\nd\\ne\\n'", name: "lines" });
   await notice;
-
   const api = { env: new NodeExecutionEnv({ cwd }) };
   const viaJob = await runJobTool(tools, "job_output", { id: job.id, offset: 2, limit: 2 });
   const viaRead = await createReadTool().execute(
@@ -410,17 +380,14 @@ test("job_output reads lines like read and reports empty, unknown and past-end j
   assert.equal(resultText(viaJob), "b\nc");
   assert.equal(resultText(viaJob), resultText(viaRead));
   assert.equal(viaJob.structuredOutput, viaRead.structuredOutput);
-
   const emptyJob = jobs.start({ command: "true", notify: false });
   await until(() => jobs.get(emptyJob.id).status !== "running");
   const empty = await runJobTool(tools, "job_output", { id: emptyJob.id });
   assert.notEqual(empty.isError, true);
   assert.equal(resultText(empty), `Job ${emptyJob.id} has no output yet.`);
-
   const unknown = await runJobTool(tools, "job_output", { id: "nope" });
   assert.equal(unknown.isError, true);
   assert.match(resultText(unknown), /Unknown job nope/);
-
   const beyond = await runJobTool(tools, "job_output", { id: emptyJob.id, offset: 999 });
   assert.equal(beyond.isError, true);
   assert.match(
@@ -429,15 +396,13 @@ test("job_output reads lines like read and reports empty, unknown and past-end j
   );
   await jobs.flush();
 });
-
 test("job_output pages a long log with the read continuation diagnostic", async (t) => {
   const { dataDir, track } = await jobStore(t);
   const jobs = track(new JobManager(dataDir, cwd));
   await jobs.load();
   const job = jobs.start({ command: "seq 1 5000", notify: false });
-  await until(() => jobs.get(job.id).status !== "running", 30_000, `job ${job.id} to finish`);
+  await until(() => jobs.get(job.id).status !== "running", 30000, `job ${job.id} to finish`);
   const tools = jobToolMap(jobs);
-
   const pages: string[] = [];
   let offset: number | undefined;
   for (let page = 0; page < 10; page += 1) {
@@ -455,13 +420,11 @@ test("job_output pages a long log with the read continuation diagnostic", async 
     if (next === null) break;
     offset = Number(next[1]);
   }
-
   assert.ok(pages.length >= 3, "the log takes more than one read page");
   assert.match(pages.at(-1) ?? "", /5000\n$/);
   const joined = pages.reduce((all, page, index) => (index === 0 ? page : `${all}\n${page}`), "");
   assert.equal(joined, await readFile(jobs.logPath(job.id), "utf8"));
 });
-
 test("job_output reads a growing log, then the same log after exit", async (t) => {
   const { dataDir, track } = await jobStore(t);
   const jobs = track(new JobManager(dataDir, cwd));
@@ -473,19 +436,17 @@ test("job_output reads a growing log, then the same log after exit", async (t) =
     notify: true,
   });
   const tools = jobToolMap(jobs);
-
   let early = "";
   await until(
     async () => {
       early = resultText(await runJobTool(tools, "job_output", { id: job.id }));
       return /one/.test(early);
     },
-    10_000,
+    10000,
     `job ${job.id} to print its first line`,
   );
   assert.equal(jobs.get(job.id).status, "running");
   assert.doesNotMatch(early, /two/);
-
   await writeFile(marker, "continue\n");
   await notice;
   const final = resultText(await runJobTool(tools, "job_output", { id: job.id }));
@@ -493,7 +454,6 @@ test("job_output reads a growing log, then the same log after exit", async (t) =
   assert.match(final, /two/);
   await jobs.flush();
 });
-
 test("the job_start limit counts only jobs started by job_start", async (t) => {
   const { dataDir, track } = await jobStore(t);
   const jobs = track(new JobManager(dataDir, cwd));
@@ -506,7 +466,6 @@ test("the job_start limit counts only jobs started by job_start", async (t) => {
   const normal = jobs.start({ command: "true", notify: false });
   await until(() => jobs.get(normal.id).status !== "running");
   for (const id of handedOff) jobs.cancel(id);
-
   const started: string[] = [];
   for (let index = 0; index < 8; index += 1) {
     started.push(jobs.start({ command: "sleep 30", notify: false }).id);
@@ -518,7 +477,6 @@ test("the job_start limit counts only jobs started by job_start", async (t) => {
   for (const id of started) jobs.cancel(id);
   await jobs.flush();
 });
-
 test("promotions share the one orphan watcher already running", async (t) => {
   const { dataDir, track } = await jobStore(t);
   const child = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
@@ -550,7 +508,11 @@ test("promotions share the one orphan watcher already running", async (t) => {
     );
     const jobs = track(new JobManager(dataDir, cwd));
     await jobs.load();
-    const watcher = (jobs as unknown as { orphanTimer?: NodeJS.Timeout }).orphanTimer;
+    const watcher = (
+      jobs as unknown as {
+        orphanTimer?: NodeJS.Timeout;
+      }
+    ).orphanTimer;
     assert.ok(watcher, "loading an orphan starts its watcher");
     for (let index = 0; index < 3; index += 1) {
       const job = jobs.begin({ command: "true", notify: false });
@@ -558,7 +520,11 @@ test("promotions share the one orphan watcher already running", async (t) => {
       await until(() => jobs.get(job.id).status !== "running");
     }
     assert.equal(
-      (jobs as unknown as { orphanTimer?: NodeJS.Timeout }).orphanTimer,
+      (
+        jobs as unknown as {
+          orphanTimer?: NodeJS.Timeout;
+        }
+      ).orphanTimer,
       watcher,
       "promoting another job must not replace the watcher",
     );
@@ -567,12 +533,9 @@ test("promotions share the one orphan watcher already running", async (t) => {
   } finally {
     try {
       if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-    } catch {
-      // Already gone.
-    }
+    } catch {}
   }
 });
-
 test("tailLines keeps the last lines within the character cap", () => {
   assert.equal(tailLines("a\nb\nc\n", 2, 100), "b\nc\n");
   assert.equal(tailLines("abcdef", 5, 3), "def");

@@ -1,8 +1,3 @@
-/**
- * Ordered scope rules for memory topics. The first matching rule wins; a section
- * that matches none belongs to `misc`. Keep the patterns structural rather than
- * tied to one operator's project names, so an invented fixture routes predictably.
- */
 export const SCOPE_RULES: ReadonlyArray<readonly [scope: string, pattern: RegExp]> = [
   ["core", /^(Standing rules|Who the user is|Operating role|Rules that always apply)\b/i],
   ["harness", /^(Pi|Skills|Harness)\b|\bpi MCP\b|\bqmd\b|skill discovery/i],
@@ -14,7 +9,6 @@ export const SCOPE_RULES: ReadonlyArray<readonly [scope: string, pattern: RegExp
   ["prefs", /^Contact note|preference|^Working style|End-of-turn|tmux status bar/i],
   ["projects", /^Project[: ]|^[A-Z][\w .-]*\b(service|app|project)\b/i],
 ];
-
 export const SCOPE_DESCRIPTIONS: Readonly<Record<string, string>> = {
   core: "who the user is, how to work",
   projects: "project knowledge",
@@ -24,14 +18,12 @@ export const SCOPE_DESCRIPTIONS: Readonly<Record<string, string>> = {
   prefs: "operator preferences",
   misc: "unclassified",
 };
-
 export function scopeOf(title: string): string {
   for (const [scope, pattern] of SCOPE_RULES) {
     if (pattern.test(title)) return scope;
   }
   return "misc";
 }
-
 export function slugify(value: string): string {
   return (
     value
@@ -42,7 +34,6 @@ export function slugify(value: string): string {
       .slice(0, 58) || "topic"
   );
 }
-
 export function describeScope(scope: string): string {
   return SCOPE_DESCRIPTIONS[scope] ?? "topics";
 }

@@ -1,13 +1,9 @@
 import { type TSchema, Type } from "typebox";
-
 type JsonSchema = Record<string, unknown>;
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-
 const warnedShapes = new Set<string>();
-
 function unknownSchema(schema: unknown, reason: string): TSchema {
   if (!warnedShapes.has(reason)) {
     warnedShapes.add(reason);
@@ -15,8 +11,6 @@ function unknownSchema(schema: unknown, reason: string): TSchema {
   }
   return Type.Unknown(isRecord(schema) ? schemaOptions(schema) : {});
 }
-
-/** Keywords TypeBox can carry straight through to the model. `format` is deliberately dropped. */
 function schemaOptions(schema: JsonSchema): Record<string, unknown> {
   const options: Record<string, unknown> = {};
   for (const key of [
@@ -32,13 +26,11 @@ function schemaOptions(schema: JsonSchema): Record<string, unknown> {
   }
   return options;
 }
-
 function copyNumberOptions(schema: JsonSchema, options: Record<string, unknown>): void {
   for (const key of ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"]) {
     if (typeof schema[key] === "number") options[key] = schema[key];
   }
 }
-
 function copyStringOptions(schema: JsonSchema, options: Record<string, unknown>): boolean {
   if (schema.enum !== undefined) {
     if (!Array.isArray(schema.enum) || !schema.enum.every((value) => typeof value === "string")) {
@@ -52,7 +44,6 @@ function copyStringOptions(schema: JsonSchema, options: Record<string, unknown>)
   if (typeof schema.pattern === "string") options.pattern = schema.pattern;
   return true;
 }
-
 function copyArrayOptions(schema: JsonSchema, options: Record<string, unknown>): void {
   for (const key of ["minItems", "maxItems", "uniqueItems"]) {
     if (typeof schema[key] === "number" || typeof schema[key] === "boolean") {
@@ -60,16 +51,9 @@ function copyArrayOptions(schema: JsonSchema, options: Record<string, unknown>):
     }
   }
 }
-
-/**
- * Convert an MCP tool's JSON Schema to TypeBox. Only the shapes MCP servers emit are
- * needed; anything else becomes `Unknown` so one odd tool never stops boot.
- */
 export function jsonSchemaToTypeBox(schema: unknown): TSchema {
   if (!isRecord(schema)) return unknownSchema(schema, "schema is not an object");
-
   const options = schemaOptions(schema);
-
   if (Array.isArray(schema.anyOf)) {
     if (schema.anyOf.length === 0) return unknownSchema(schema, "empty anyOf");
     return Type.Union(
@@ -77,7 +61,6 @@ export function jsonSchemaToTypeBox(schema: unknown): TSchema {
       options,
     );
   }
-
   if (schema.type === "object" || (schema.type === undefined && schema.properties !== undefined)) {
     if (schema.properties !== undefined && !isRecord(schema.properties)) {
       return unknownSchema(schema, "object properties are not an object");
@@ -94,7 +77,6 @@ export function jsonSchemaToTypeBox(schema: unknown): TSchema {
     }
     return Type.Object(properties, options);
   }
-
   switch (schema.type) {
     case "string": {
       const stringOptions = { ...options };

@@ -4,12 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-
 describe("queued follow-ups against one shared app", { serial: true }, () => {
   beforeEach(async ({ browser }) => {
     await browser.unrouteAll();
   });
-
   test("shows queued follow-ups immediately, cancels one, and keeps the survivor's id", async ({
     app,
     browser,
@@ -24,7 +22,6 @@ describe("queued follow-ups against one shared app", { serial: true }, () => {
     await composer.fill(`TOOLCALLS ${JSON.stringify(calls)}`);
     await screen.getByRole("button", "Send").tap();
     await expect(screen.getByRole("button", "Stop")).toBeVisible();
-
     const first = `queued first ${tag}`;
     const second = `queued second ${tag}`;
     const queued = await browser.evaluate(
@@ -38,12 +35,17 @@ describe("queued follow-ups against one shared app", { serial: true }, () => {
           });
           answers.push(await response.json());
         }
-        return answers as { queued: boolean; placed: boolean; queue: { id: string }[] }[];
+        return answers as {
+          queued: boolean;
+          placed: boolean;
+          queue: {
+            id: string;
+          }[];
+        }[];
       },
       { texts: [first, second] },
     );
     expect(queued.every((item) => item.queued && !item.placed)).toBe(true);
-
     const pending = browser.locator('[data-pending-queue="true"]');
     await expect(pending).toHaveCount(2);
     await expect(pending.nth(0)).toContainText(first);
@@ -55,17 +57,15 @@ describe("queued follow-ups against one shared app", { serial: true }, () => {
     );
     expect(ids[0]).not.toBeNull();
     expect(ids[1]).not.toBeNull();
-
-    // Cancelling the first removes exactly that bubble and leaves the second in order.
     await pending.nth(0).getByRole("button", { name: "cancel" }).tap();
     await expect(pending).toHaveCount(1);
     await expect(pending.nth(0)).toContainText(second);
-
-    // Watch the handoff: the bubble must never vanish between pending and placed.
     await browser.evaluate((needle: string) => {
       const watch = { gap: false };
       const target = window as unknown as {
-        __queueWatch?: { gap: boolean };
+        __queueWatch?: {
+          gap: boolean;
+        };
         __queueObserver?: MutationObserver;
       };
       target.__queueWatch = watch;
@@ -81,12 +81,11 @@ describe("queued follow-ups against one shared app", { serial: true }, () => {
       check();
       return true;
     }, second);
-
     writeFileSync(release, "");
     await expect(screen.getByText(`Echo: ${second}`, { exact: false })).toBeVisible({
-      timeout: 20_000,
+      timeout: 20000,
     });
-    await expect(screen.getByRole("button", { name: "Send" })).toBeVisible({ timeout: 15_000 });
+    await expect(screen.getByRole("button", { name: "Send" })).toBeVisible({ timeout: 15000 });
     await expect(pending).toHaveCount(0);
     await expect(screen.getByText(first, { exact: true })).toHaveCount(0);
     const survivorId = ids[1] as string;
@@ -94,7 +93,9 @@ describe("queued follow-ups against one shared app", { serial: true }, () => {
     await expect(browser.locator('[data-role="user"]').filter({ hasText: second })).toHaveCount(1);
     const gap = await browser.evaluate(() => {
       const target = window as unknown as {
-        __queueWatch?: { gap: boolean };
+        __queueWatch?: {
+          gap: boolean;
+        };
         __queueObserver?: MutationObserver;
       };
       target.__queueObserver?.disconnect();
@@ -102,19 +103,25 @@ describe("queued follow-ups against one shared app", { serial: true }, () => {
     });
     expect(gap).toBe(false);
   });
-
   test("keeps the client key on a send that loses the start race", async ({
     app,
     browser,
     screen,
   }) => {
     await app.open("/");
-    await expect(screen.getByRole("button", { name: "Send" })).toBeVisible({ timeout: 15_000 });
+    await expect(screen.getByRole("button", { name: "Send" })).toBeVisible({ timeout: 15000 });
     const tag = Date.now();
     const first = { text: `parallel A ${tag}`, queueKey: `race-a-${tag}` };
     const second = { text: `parallel B ${tag}`, queueKey: `race-b-${tag}` };
     const answers = await browser.evaluate(
-      async ({ requests }: { requests: { text: string; queueKey: string }[] }) => {
+      async ({
+        requests,
+      }: {
+        requests: {
+          text: string;
+          queueKey: string;
+        }[];
+      }) => {
         return Promise.all(
           requests.map(async (request) => {
             const response = await fetch("/api/message", {
@@ -131,7 +138,11 @@ describe("queued follow-ups against one shared app", { serial: true }, () => {
               body: (await response.json()) as {
                 queued: boolean;
                 placed: boolean;
-                queue: { id: string; text: string; key?: string }[];
+                queue: {
+                  id: string;
+                  text: string;
+                  key?: string;
+                }[];
               },
             };
           }),
@@ -139,7 +150,6 @@ describe("queued follow-ups against one shared app", { serial: true }, () => {
       },
       { requests: [first, second] },
     );
-
     const queued = answers.filter((answer) => answer.body.queued);
     expect(queued.length).toBeGreaterThanOrEqual(1);
     for (const answer of queued) {
@@ -151,14 +161,12 @@ describe("queued follow-ups against one shared app", { serial: true }, () => {
         browser.locator('[data-role="user"]').filter({ hasText: request.text }),
       ).toHaveCount(1);
     }
-
     await browser.evaluate(async () => {
       await fetch("/api/stop", { method: "POST" });
       return true;
     });
-    await expect(screen.getByRole("button", { name: "Send" })).toBeVisible({ timeout: 15_000 });
+    await expect(screen.getByRole("button", { name: "Send" })).toBeVisible({ timeout: 15000 });
   });
-
   test("keeps the composer focused after send on a coarse-pointer mobile viewport", async ({
     app,
     browser,
@@ -187,9 +195,8 @@ describe("queued follow-ups against one shared app", { serial: true }, () => {
     const composer = screen.getByRole("textbox", "Message");
     await composer.fill("MOBILE blur");
     await composer.press("Enter");
-
     await expect(screen.getByText("Echo: MOBILE blur", { exact: false })).toBeVisible({
-      timeout: 15_000,
+      timeout: 15000,
     });
     const activeTag = await browser.evaluate(() => document.activeElement?.tagName ?? "");
     expect(activeTag).toBe("TEXTAREA");

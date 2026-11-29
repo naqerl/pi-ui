@@ -2,7 +2,6 @@ import { type Browser, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { readActivitySurface } from "./activity-helpers";
 import { createOpenTask, openTaskChatTab, openTaskPlanTab, removeTasks } from "./tasks-helpers";
-
 const FIRST_QUESTIONS = [
   {
     id: "layout",
@@ -46,7 +45,6 @@ const FIRST_QUESTIONS = [
     ],
   },
 ] as const;
-
 const OTHER_QUESTIONS = [
   {
     id: "transport",
@@ -67,16 +65,21 @@ const OTHER_QUESTIONS = [
     ],
   },
 ] as const;
-
 interface AnswerSubmission {
   setId: string;
-  answers: Array<{ id: string; values: string[]; text: string }>;
+  answers: Array<{
+    id: string;
+    values: string[];
+    text: string;
+  }>;
 }
-
 async function taskIdFor(browser: Browser, title: string): Promise<string> {
   const id = await browser.evaluate(async (taskTitle) => {
     const ledger = (await (await fetch("/api/tasks", { cache: "no-store" })).json()) as {
-      tasks: Array<{ id: string; title: string }>;
+      tasks: Array<{
+        id: string;
+        title: string;
+      }>;
     };
     return ledger.tasks.find((task) => task.title === taskTitle)?.id ?? null;
   }, title);
@@ -84,7 +87,6 @@ async function taskIdFor(browser: Browser, title: string): Promise<string> {
   if (id === null) throw new Error("task was not created");
   return id;
 }
-
 async function postPlanMessage(browser: Browser, taskId: string, text: string): Promise<number> {
   return browser.evaluate(
     async ({ id, prompt }) => {
@@ -98,12 +100,15 @@ async function postPlanMessage(browser: Browser, taskId: string, text: string): 
     { id: taskId, prompt: text },
   );
 }
-
 async function answerQuestions(
   browser: Browser,
   taskId: string,
   setId: string,
-  answers: Array<{ id: string; values: string[]; text: string }>,
+  answers: Array<{
+    id: string;
+    values: string[];
+    text: string;
+  }>,
 ): Promise<number> {
   return browser.evaluate(
     async ({ id, set, payload }) => {
@@ -117,9 +122,8 @@ async function answerQuestions(
     { id: taskId, set: setId, payload: answers },
   );
 }
-
 test("questions live on the Plan tab and answering nudges the agent with a notice", {
-  timeout: 300_000,
+  timeout: 300000,
 }, async ({ app, browser, screen }) => {
   await browser.setViewport({ width: 390, height: 844 });
   await app.open("/?page=tasks");
@@ -127,7 +131,6 @@ test("questions live on the Plan tab and answering nudges the agent with a notic
   await createOpenTask(screen, title, { project: "pi-ui" });
   await openTaskPlanTab(screen);
   const taskId = await taskIdFor(browser, title);
-
   expect(
     await postPlanMessage(
       browser,
@@ -137,34 +140,28 @@ test("questions live on the Plan tab and answering nudges the agent with a notic
       ])}`,
     ),
   ).toBe(202);
-
   const panel = screen.getByTestId("task-questions-panel");
-  await expect(panel).toBeVisible({ timeout: 30_000 });
-
-  // The ask returned without parking the run: a normal message still gets its reply.
+  await expect(panel).toBeVisible({ timeout: 30000 });
   expect(await postPlanMessage(browser, taskId, "After questions still responsive")).toBe(202);
   await openTaskChatTab(screen);
   await expect(screen.getByTestId("task-agent-transcript")).toContainText(
     "Echo: After questions still responsive",
-    { timeout: 60_000 },
+    { timeout: 60000 },
   );
-  await expect(screen.getByTestId("working-status")).toHaveText("idle", { timeout: 60_000 });
-
-  // The Chat tab's waiting control must move the pager, not just relabel the tab.
+  await expect(screen.getByTestId("working-status")).toHaveText("idle", { timeout: 60000 });
   const waiting = screen.getByTestId("task-questions-waiting");
   await expect(waiting).toBeVisible();
   await waiting.tap();
-  await expect(panel).toBeVisible({ timeout: 30_000 });
+  await expect(panel).toBeVisible({ timeout: 30000 });
   await expect
     .poll(
       async () => {
         const box = await panel.boundingBox();
         return box !== null && box.x >= 0 && box.x + box.width <= 390;
       },
-      { timeout: 5_000 },
+      { timeout: 5000 },
     )
     .toBe(true);
-
   await screen.getByTestId("question-layout-split").tap();
   await screen.getByTestId("question-parts-sidebar").tap();
   await screen.getByTestId("question-notes-text").fill("SLOW keep the plan run open");
@@ -173,30 +170,25 @@ test("questions live on the Plan tab and answering nudges the agent with a notic
   const send = screen.getByTestId("task-questions-send");
   await expect(send).toBeEnabled();
   await send.tap();
-
-  await expect(panel).toHaveCount(0, { timeout: 30_000 });
+  await expect(panel).toHaveCount(0, { timeout: 30000 });
   await expect(screen.getByTestId(`task-detail-planning-${taskId}`)).toBeVisible({
-    timeout: 30_000,
+    timeout: 30000,
   });
-
   await openTaskChatTab(screen);
   await expect(screen.getByTestId("chat-notice")).toHaveAttribute("data-notice-kind", "questions", {
-    timeout: 30_000,
+    timeout: 30000,
   });
   await expect(screen.getByTestId("chat-notice-summary")).toHaveText("Answers sent · 5 questions");
-
   await removeTasks(browser, [title]);
 });
-
 test("a full question set scrolls into reach in the desktop Plan card", {
-  timeout: 300_000,
+  timeout: 300000,
 }, async ({ app, browser, screen }) => {
   await browser.setViewport({ width: 1280, height: 720 });
   await app.open("/?page=tasks");
   const title = `Plan questions desktop scroll ${Date.now()}`;
   await createOpenTask(screen, title, { project: "pi-ui" });
   const taskId = await taskIdFor(browser, title);
-
   expect(
     await postPlanMessage(
       browser,
@@ -206,13 +198,10 @@ test("a full question set scrolls into reach in the desktop Plan card", {
       ])}`,
     ),
   ).toBe(202);
-
   const panel = screen.getByTestId("task-questions-panel");
   const lastQuestion = screen.getByTestId("task-question-theme");
   const dismiss = screen.getByTestId("task-questions-dismiss");
-  await expect(panel).toBeVisible({ timeout: 30_000 });
-
-  // Scroll the Plan card with the wheel exactly as a pointer user would.
+  await expect(panel).toBeVisible({ timeout: 30000 });
   const panelBox = await panel.boundingBox();
   if (panelBox === null) throw new Error("question panel has no box");
   await browser.mouse.move(
@@ -224,23 +213,20 @@ test("a full question set scrolls into reach in the desktop Plan card", {
     if (box !== null && box.y >= 0 && box.y + box.height <= 720) break;
     await browser.mouse.wheel(0, 600);
   }
-
   const inViewport = async (testId: string) => {
     const box = await screen.getByTestId(testId).boundingBox();
     return box !== null && box.y >= 0 && box.y + box.height <= 720;
   };
-  await expect.poll(() => inViewport("task-question-theme"), { timeout: 5_000 }).toBe(true);
-  await expect.poll(() => inViewport("task-questions-send"), { timeout: 5_000 }).toBe(true);
-  await expect.poll(() => inViewport("task-questions-dismiss"), { timeout: 5_000 }).toBe(true);
+  await expect.poll(() => inViewport("task-question-theme"), { timeout: 5000 }).toBe(true);
+  await expect.poll(() => inViewport("task-questions-send"), { timeout: 5000 }).toBe(true);
+  await expect.poll(() => inViewport("task-questions-dismiss"), { timeout: 5000 }).toBe(true);
   await expect(lastQuestion).toBeVisible();
-
   await dismiss.tap();
-  await expect(panel).toHaveCount(0, { timeout: 30_000 });
+  await expect(panel).toHaveCount(0, { timeout: 30000 });
   await removeTasks(browser, [title]);
 });
-
 test("free text is always offered and replaces that question's choices", {
-  timeout: 300_000,
+  timeout: 300000,
 }, async ({ app, browser, screen }) => {
   await browser.setViewport({ width: 390, height: 844 });
   await browser.unrouteAll();
@@ -249,13 +235,11 @@ test("free text is always offered and replaces that question's choices", {
     submissions.push(JSON.parse(route.request.postData ?? "{}") as AnswerSubmission);
     await route.continue();
   });
-
   await app.open("/?page=tasks");
   const title = `Plan questions other ${Date.now()}`;
   await createOpenTask(screen, title, { project: "pi-ui" });
   await openTaskPlanTab(screen);
   const taskId = await taskIdFor(browser, title);
-
   expect(
     await postPlanMessage(
       browser,
@@ -265,14 +249,12 @@ test("free text is always offered and replaces that question's choices", {
       ])}`,
     ),
   ).toBe(202);
-
   const panel = screen.getByTestId("task-questions-panel");
-  await expect(panel).toBeVisible({ timeout: 30_000 });
+  await expect(panel).toBeVisible({ timeout: 30000 });
   const transportHttp = screen.getByTestId("question-transport-http");
   const transportWs = screen.getByTestId("question-transport-ws");
   const storageDisk = screen.getByTestId("question-storage-disk");
   const transportOther = screen.getByTestId("question-transport-other");
-
   await transportHttp.tap();
   await expect(transportHttp).toBeChecked();
   await transportOther.fill("Carrier pigeon");
@@ -280,24 +262,20 @@ test("free text is always offered and replaces that question's choices", {
   await expect(transportHttp).toBeDisabled();
   await expect(transportWs).toBeDisabled();
   await expect(storageDisk).toBeEnabled();
-
   await transportOther.fill("   ");
   await expect(transportHttp).toBeEnabled();
   await expect(transportWs).toBeEnabled();
   await expect(transportHttp).not.toBeChecked();
-
   await transportOther.fill("");
   await expect(transportHttp).toBeEnabled();
   await expect(transportHttp).not.toBeChecked();
-
   await transportOther.fill("Carrier pigeon");
   await storageDisk.tap();
   await expect(storageDisk).toBeChecked();
   const send = screen.getByTestId("task-questions-send");
   await expect(send).toBeEnabled();
   await send.tap();
-  await expect(panel).toHaveCount(0, { timeout: 30_000 });
-
+  await expect(panel).toHaveCount(0, { timeout: 30000 });
   await expect.poll(() => submissions.length).toBe(1);
   const payload = submissions[0] as AnswerSubmission;
   expect(payload.answers.map((answer) => answer.id)).toEqual(["transport", "storage"]);
@@ -312,13 +290,11 @@ test("free text is always offered and replaces that question's choices", {
     text: "",
   });
   expect(new Set(payload.answers.map((answer) => answer.id)).size).toBe(payload.answers.length);
-
   await browser.unrouteAll();
   await removeTasks(browser, [title]);
 });
-
 test("dismiss clears the set, nudges the agent, and a replayed answer is refused", {
-  timeout: 300_000,
+  timeout: 300000,
 }, async ({ app, browser, screen }) => {
   await browser.setViewport({ width: 390, height: 844 });
   await app.open("/?page=tasks");
@@ -326,7 +302,6 @@ test("dismiss clears the set, nudges the agent, and a replayed answer is refused
   await createOpenTask(screen, title, { project: "pi-ui" });
   await openTaskPlanTab(screen);
   const taskId = await taskIdFor(browser, title);
-
   expect(
     await postPlanMessage(
       browser,
@@ -336,9 +311,8 @@ test("dismiss clears the set, nudges the agent, and a replayed answer is refused
       ])}`,
     ),
   ).toBe(202);
-
   const panel = screen.getByTestId("task-questions-panel");
-  await expect(panel).toBeVisible({ timeout: 30_000 });
+  await expect(panel).toBeVisible({ timeout: 30000 });
   const setId = await browser.evaluate(
     () =>
       document.querySelector<HTMLElement>('[data-testid="task-questions-panel"]')?.dataset.setId ??
@@ -346,16 +320,18 @@ test("dismiss clears the set, nudges the agent, and a replayed answer is refused
   );
   expect(setId).not.toBeNull();
   if (setId === null) return;
-
   const carried = await browser.evaluate(async (id) => {
     const ledger = (await (await fetch("/api/tasks", { cache: "no-store" })).json()) as {
-      tasks: Array<{ id: string; questions?: { id: string } | null }>;
+      tasks: Array<{
+        id: string;
+        questions?: {
+          id: string;
+        } | null;
+      }>;
     };
     return ledger.tasks.find((task) => task.id === id)?.questions?.id ?? null;
   }, taskId);
   expect(carried).toBe(setId);
-
-  // A pending set blocks approval / moving the task to working until it is answered or dismissed.
   expect(
     await browser.evaluate(
       async (id) =>
@@ -369,29 +345,29 @@ test("dismiss clears the set, nudges the agent, and a replayed answer is refused
       taskId,
     ),
   ).toBe(409);
-
   await screen.getByTestId("task-questions-dismiss").tap();
-  await expect(panel).toHaveCount(0, { timeout: 30_000 });
-
+  await expect(panel).toHaveCount(0, { timeout: 30000 });
   const cleared = await browser.evaluate(async (id) => {
     const ledger = (await (await fetch("/api/tasks", { cache: "no-store" })).json()) as {
-      tasks: Array<{ id: string; questions?: { id: string } | null }>;
+      tasks: Array<{
+        id: string;
+        questions?: {
+          id: string;
+        } | null;
+      }>;
     };
     return ledger.tasks.find((task) => task.id === id)?.questions ?? null;
   }, taskId);
   expect(cleared).toBeNull();
-
-  // Reposting the same set is a conflict and must not add a second prompt entry.
   expect(
     await answerQuestions(browser, taskId, setId, [
       { id: "transport", values: ["http"], text: "" },
       { id: "storage", values: ["disk"], text: "" },
     ]),
   ).toBe(409);
-
   await openTaskChatTab(screen);
   await expect(screen.getByTestId("chat-notice-summary")).toHaveText("Questions dismissed", {
-    timeout: 30_000,
+    timeout: 30000,
   });
   await screen.getByTestId("chat-notice").tap();
   await expect(screen.getByTestId("notice-dialog")).toContainText(
@@ -406,26 +382,23 @@ test("dismiss clears the set, nudges the agent, and a replayed answer is refused
             document.querySelectorAll('[data-testid="chat-notice"][data-notice-kind="questions"]')
               .length,
         ),
-      { timeout: 30_000 },
+      { timeout: 30000 },
     )
     .toBe(1);
-
   await removeTasks(browser, [title]);
 });
-
 test("the plan chat renders the same activity surface as the chat page", {
-  timeout: 300_000,
+  timeout: 300000,
 }, async ({ app, browser, screen }) => {
   await browser.setViewport({ width: 1280, height: 900 });
   const prompt = `TOOLCALLS ${JSON.stringify([
     { name: "bash", arguments: { command: "printf plan-activity" } },
   ])}`;
-
   await app.open("/");
   const composer = screen.getByRole("textbox", "Message");
   await composer.fill(prompt);
   await screen.getByRole("button", { name: "Send" }).tap();
-  await expect(screen.getByText(/Tool result:/)).toBeVisible({ timeout: 60_000 });
+  await expect(screen.getByText(/Tool result:/)).toBeVisible({ timeout: 60000 });
   await expect
     .poll(
       () =>
@@ -434,35 +407,30 @@ test("the plan chat renders the same activity surface as the chat page", {
             document.querySelectorAll('[data-testid="chat-content"] [data-testid="run-info"]')
               .length,
         ),
-      { timeout: 30_000 },
+      { timeout: 30000 },
     )
     .toBeGreaterThan(0);
   const chat = await readActivitySurface(browser, '[data-testid="chat-content"]');
   expect(chat).not.toBeNull();
   if (chat === null) return;
-
   await app.open("/?page=tasks");
   const title = `Plan activity ${Date.now()}`;
   await createOpenTask(screen, title);
   await openTaskChatTab(screen);
   await expect(screen.getByTestId("task-agent-chat")).toBeVisible();
   const taskId = await taskIdFor(browser, title);
-
   expect(await postPlanMessage(browser, taskId, prompt)).toBe(202);
   const transcript = screen.getByTestId("task-agent-transcript");
-  await expect(transcript.getByTestId("run-info")).toBeVisible({ timeout: 60_000 });
-  await expect(screen.getByTestId("working-status")).toHaveText("idle", { timeout: 60_000 });
+  await expect(transcript.getByTestId("run-info")).toBeVisible({ timeout: 60000 });
+  await expect(screen.getByTestId("working-status")).toHaveText("idle", { timeout: 60000 });
   await expect(screen.getByTestId("task-agent-status")).toHaveCount(0);
   const plan = await readActivitySurface(browser, '[data-testid="task-agent-transcript"]');
   expect(plan).not.toBeNull();
   if (plan === null) return;
-
   expect(plan).toEqual(chat);
   expect(plan.rows).toEqual([{ name: "bash", summary: expect.any(String) }]);
   expect(plan.expands).toBe(true);
   expect(plan.collapses).toBe(true);
-
   await app.screenshot("plan-chat-activity");
-
   await removeTasks(browser, [title]);
 });

@@ -1,12 +1,10 @@
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { describeScope, scopeOf, slugify } from "./scopes.js";
-
 export interface FrontMatter {
   readonly data: Map<string, string>;
   readonly body: string;
 }
-
 export interface TopicRecord {
   readonly scope: string;
   readonly file: string;
@@ -15,7 +13,6 @@ export interface TopicRecord {
   readonly updated: string;
   readonly body: string;
 }
-
 export interface DreamState {
   version: number;
   lastRunAt: string | null;
@@ -23,23 +20,18 @@ export interface DreamState {
   consumed: string[];
   lastBlocks: number;
 }
-
 export interface UsageEntry {
   count: number;
   lastAt: string;
   lastQuery: string;
 }
-
 export interface UsageState {
   version: number;
   updatedAt?: string;
   hits: Record<string, UsageEntry>;
 }
-
-/** One writer at a time: read-modify-write of a topic or the index cannot interleave. */
 export class SerialQueue {
   private tail: Promise<unknown> = Promise.resolve();
-
   run<T>(task: () => Promise<T>): Promise<T> {
     const result = this.tail.then(task, task);
     this.tail = result.then(
@@ -49,13 +41,10 @@ export class SerialQueue {
     return result;
   }
 }
-
 let tempCounter = 0;
-
 export function todayIso(now = new Date()): string {
   return now.toISOString().slice(0, 10);
 }
-
 export function parseFrontMatter(raw: string): FrontMatter {
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw);
   if (match === null) return { data: new Map(), body: raw };
@@ -68,29 +57,23 @@ export function parseFrontMatter(raw: string): FrontMatter {
   }
   return { data, body: raw.slice(match[0].length) };
 }
-
 function unquote(value: string): string {
   if (value.startsWith('"') && value.endsWith('"')) {
     try {
       const parsed: unknown = JSON.parse(value);
       if (typeof parsed === "string") return parsed;
-    } catch {
-      // keep the raw value; an old file may not have valid JSON quoting
-    }
+    } catch {}
   }
   return value;
 }
-
 export function frontMatterValue(data: Map<string, string>, key: string): string | undefined {
   const value = data.get(key);
   return value === undefined ? undefined : unquote(value);
 }
-
 export function serializeFrontMatter(data: Map<string, string>, body: string): string {
   const lines = [...data].map(([key, value]) => `${key}: ${value}`);
   return `---\n${lines.join("\n")}\n---\n\n${body.replace(/^\s*\n/, "").trimEnd()}\n`;
 }
-
 export function firstHeading(body: string): string | undefined {
   const heading = body
     .split(/\r?\n/)
@@ -99,8 +82,6 @@ export function firstHeading(body: string): string | undefined {
     .trim();
   return heading !== undefined && heading.length > 0 ? heading : undefined;
 }
-
-/** Builds one dated block, using the body's first heading as its label. */
 export function topicAppendBlock(body: string, date = todayIso()): string {
   const cleanBody = body.trim();
   const headingMatch = /^#{1,3} (.+)$/m.exec(cleanBody);
@@ -108,14 +89,11 @@ export function topicAppendBlock(body: string, date = todayIso()): string {
   const withoutHeading =
     headingMatch === null
       ? cleanBody
-      : `${cleanBody.slice(0, headingMatch.index)}${cleanBody.slice(
-          headingMatch.index + headingMatch[0].length,
-        )}`.trim();
+      : `${cleanBody.slice(0, headingMatch.index)}${cleanBody.slice(headingMatch.index + headingMatch[0].length)}`.trim();
   if (heading === undefined || heading.length === 0) return withoutHeading;
   const label = `## ${date} — ${heading}`;
   return withoutHeading.length > 0 ? `${label}\n\n${withoutHeading}` : label;
 }
-
 function descriptionOf(body: string): string {
   const line =
     body
@@ -128,12 +106,9 @@ function descriptionOf(body: string): string {
     .replace(/\s+/g, " ")
     .slice(0, 90);
 }
-
 function jsonString(value: string): string {
   return JSON.stringify(value);
 }
-
-/** A memory tree rooted at `<cwd>/data/memory/`. All writes go through one serial queue. */
 export class MemoryStore {
   readonly root: string;
   readonly memoryFile: string;
@@ -145,7 +120,6 @@ export class MemoryStore {
   readonly stateFile: string;
   private readonly queue = new SerialQueue();
   private longTermRevision = 0;
-
   constructor(root: string) {
     this.root = resolve(root);
     this.memoryFile = join(this.root, "MEMORY.md");
@@ -156,17 +130,12 @@ export class MemoryStore {
     this.usageFile = join(this.root, ".usage.json");
     this.stateFile = join(this.root, ".dream-state.json");
   }
-
-  /** Run one read-modify-write against the tree without interleaving another writer. */
   exclusive<T>(task: () => Promise<T>): Promise<T> {
     return this.queue.run(task);
   }
-
-  /** Monotonic counter bumped only by a long-term topic write. */
   get checkpoint(): number {
     return this.longTermRevision;
   }
-
   async ensure(): Promise<void> {
     await Promise.all([
       mkdir(this.root, { recursive: true }),
@@ -174,7 +143,6 @@ export class MemoryStore {
       mkdir(this.dailyDir, { recursive: true }),
     ]);
   }
-
   resolvePath(rel: string): string {
     const path = isAbsolute(rel) ? resolve(rel) : resolve(this.root, rel);
     const within = relative(this.root, path);
@@ -183,18 +151,15 @@ export class MemoryStore {
     }
     return path;
   }
-
   topicRel(rel: string): string {
     const trimmed = rel.replace(/^\/+/, "");
     if (trimmed.startsWith("topics/")) return trimmed;
     if (trimmed.split(sep).length === 2 && trimmed.endsWith(".md")) return `topics/${trimmed}`;
     return trimmed;
   }
-
   async readMemory(): Promise<string> {
     return readFile(this.memoryFile, "utf8");
   }
-
   async readScratchpad(): Promise<string> {
     try {
       return await readFile(this.scratchpadFile, "utf8");
@@ -203,7 +168,6 @@ export class MemoryStore {
       throw error;
     }
   }
-
   async readDaily(date = todayIso()): Promise<string> {
     try {
       return await readFile(join(this.dailyDir, `${date}.md`), "utf8");
@@ -212,7 +176,6 @@ export class MemoryStore {
       throw error;
     }
   }
-
   async dailyDates(): Promise<string[]> {
     try {
       const names = await readdir(this.dailyDir);
@@ -225,7 +188,6 @@ export class MemoryStore {
       throw error;
     }
   }
-
   async openScratchpadItems(): Promise<string[]> {
     const raw = await this.readScratchpad();
     return raw
@@ -234,7 +196,6 @@ export class MemoryStore {
       .map((line) => line.replace(/^\s*-\s*\[ \]\s*/, "").trim())
       .filter((line) => line.length > 0);
   }
-
   async atomicWrite(file: string, contents: string): Promise<void> {
     await mkdir(dirname(file), { recursive: true });
     const tmp = `${file}.tmp-${process.pid}-${tempCounter++}`;
@@ -246,7 +207,6 @@ export class MemoryStore {
       throw error;
     }
   }
-
   async readTopic(rel: string): Promise<TopicRecord> {
     const normalized = this.topicRel(rel);
     const file = this.resolvePath(normalized);
@@ -266,7 +226,6 @@ export class MemoryStore {
       body: parsed.body,
     };
   }
-
   async listTopics(): Promise<TopicRecord[]> {
     const topics: TopicRecord[] = [];
     let scopes: string[];
@@ -293,20 +252,25 @@ export class MemoryStore {
     }
     return topics;
   }
-
-  /** One dated append block, using the body's first heading as its label. */
   async appendTopic(
     rel: string,
     body: string,
-    options: { scope?: string; title?: string; create?: boolean } = {},
+    options: {
+      scope?: string;
+      title?: string;
+      create?: boolean;
+    } = {},
   ): Promise<TopicRecord> {
     return this.queue.run(() => this.appendTopicUnlocked(rel, body, options));
   }
-
   private async appendTopicUnlocked(
     rel: string,
     body: string,
-    options: { scope?: string; title?: string; create?: boolean },
+    options: {
+      scope?: string;
+      title?: string;
+      create?: boolean;
+    },
   ): Promise<TopicRecord> {
     const normalized = this.topicRel(rel);
     const parts = normalized.split("/");
@@ -355,23 +319,25 @@ export class MemoryStore {
       body: bodyWithBlock,
     };
   }
-
-  /**
-   * The only topic write path: keep front matter, restamp `updated`, take the
-   * title from the body's first heading, sync the scope index, then temp+rename.
-   */
   async writeTopic(
     rel: string,
     body: string,
-    options: { scope?: string; title?: string; create?: boolean } = {},
+    options: {
+      scope?: string;
+      title?: string;
+      create?: boolean;
+    } = {},
   ): Promise<TopicRecord> {
     return this.queue.run(() => this.writeTopicUnlocked(rel, body, options));
   }
-
   private async writeTopicUnlocked(
     rel: string,
     body: string,
-    options: { scope?: string; title?: string; create?: boolean },
+    options: {
+      scope?: string;
+      title?: string;
+      create?: boolean;
+    },
   ): Promise<TopicRecord> {
     const normalized = this.topicRel(rel);
     const parts = normalized.split("/");
@@ -415,7 +381,6 @@ export class MemoryStore {
       body: cleanBody,
     };
   }
-
   async createTopic(input: {
     title: string;
     body: string;
@@ -438,7 +403,6 @@ export class MemoryStore {
       });
     });
   }
-
   async appendDaily(text: string, sessionId = "manual", at = new Date()): Promise<void> {
     await this.queue.run(async () => {
       await mkdir(this.dailyDir, { recursive: true });
@@ -446,14 +410,10 @@ export class MemoryStore {
       const current = (await fileExists(file)) ? await readFile(file, "utf8") : "";
       const stamp = `<!-- ${at.toISOString()} [${sessionId}] -->`;
       const block = `${stamp}\n${text.trim()}\n`;
-      const next = `${current}${current.length > 0 && !current.endsWith("\n") ? "\n" : ""}${
-        current.length > 0 ? "\n" : ""
-      }${block}`;
+      const next = `${current}${current.length > 0 && !current.endsWith("\n") ? "\n" : ""}${current.length > 0 ? "\n" : ""}${block}`;
       await this.atomicWrite(file, next);
-      // A daily write is deliberately not a snapshot checkpoint.
     });
   }
-
   async appendScratchpad(item: string): Promise<void> {
     await this.queue.run(async () => {
       const current = await this.readScratchpad();
@@ -462,7 +422,6 @@ export class MemoryStore {
       await this.atomicWrite(this.scratchpadFile, next);
     });
   }
-
   async readUsage(): Promise<UsageState> {
     try {
       const parsed: unknown = JSON.parse(await readFile(this.usageFile, "utf8"));
@@ -478,8 +437,12 @@ export class MemoryStore {
     }
     return { version: 1, hits: {} };
   }
-
-  async recordUsage(hits: readonly { rel: string; query: string }[]): Promise<void> {
+  async recordUsage(
+    hits: readonly {
+      rel: string;
+      query: string;
+    }[],
+  ): Promise<void> {
     if (hits.length === 0) return;
     await this.queue.run(async () => {
       const usage = await this.readUsage();
@@ -497,7 +460,6 @@ export class MemoryStore {
       await this.atomicWrite(this.usageFile, `${JSON.stringify(usage, null, 2)}\n`);
     });
   }
-
   async readDreamState(): Promise<DreamState> {
     try {
       const parsed: unknown = JSON.parse(await readFile(this.stateFile, "utf8"));
@@ -523,13 +485,11 @@ export class MemoryStore {
       lastBlocks: 0,
     };
   }
-
   async writeDreamState(state: DreamState): Promise<void> {
     await this.queue.run(async () => {
       await this.atomicWrite(this.stateFile, `${JSON.stringify(state, null, 2)}\n`);
     });
   }
-
   async scopeIndex(scope: string): Promise<string[]> {
     try {
       return (await readFile(join(this.topicsDir, scope, "INDEX.md"), "utf8")).split(/\r?\n/);
@@ -538,7 +498,6 @@ export class MemoryStore {
       throw error;
     }
   }
-
   async syncScopeIndex(scope: string, file: string, title: string, body: string): Promise<void> {
     const directory = join(this.topicsDir, scope);
     const indexPath = join(directory, "INDEX.md");
@@ -555,9 +514,11 @@ export class MemoryStore {
     await this.atomicWrite(indexPath, `${lines.join("\n").replace(/\n+$/, "")}\n`);
     await this.syncTopicsIndex();
   }
-
   async syncTopicsIndex(): Promise<void> {
-    const scopes: Array<{ scope: string; count: number }> = [];
+    const scopes: Array<{
+      scope: string;
+      count: number;
+    }> = [];
     let names: string[] = [];
     try {
       names = await readdir(this.topicsDir);
@@ -593,7 +554,6 @@ export class MemoryStore {
     ].join("\n");
     await this.atomicWrite(join(this.topicsDir, "INDEX.md"), contents);
   }
-
   async status(): Promise<{
     topics: number;
     scopes: number;
@@ -620,15 +580,12 @@ export class MemoryStore {
     };
   }
 }
-
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
-
 export function isMissing(error: unknown): boolean {
   return isRecord(error) && error.code === "ENOENT";
 }
-
 async function fileExists(path: string): Promise<boolean> {
   try {
     await stat(path);
@@ -638,8 +595,6 @@ async function fileExists(path: string): Promise<boolean> {
     throw error;
   }
 }
-
-/** CLI helper: `--memory=<dir>` wins over PI_MEMORY_DIR, then `<cwd>/data/memory`. */
 export function rootFromArgs(argv: readonly string[]): string {
   const flag = argv.find((arg) => arg.startsWith("--memory="));
   if (flag !== undefined) return resolve(flag.slice("--memory=".length));
@@ -647,7 +602,6 @@ export function rootFromArgs(argv: readonly string[]): string {
   if (env !== undefined && env.length > 0) return resolve(env);
   return resolve(process.cwd(), "data/memory");
 }
-
 export function isCli(metaUrl: string): boolean {
   const entry = process.argv[1];
   if (entry === undefined) return false;

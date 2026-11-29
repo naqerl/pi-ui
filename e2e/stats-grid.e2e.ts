@@ -1,19 +1,31 @@
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
-
 type PatchBody = {
   sections: {
     title?: string;
-    widgets: { id: string; span?: string; x?: number; y?: number; w?: number; h?: number }[];
+    widgets: {
+      id: string;
+      span?: string;
+      x?: number;
+      y?: number;
+      w?: number;
+      h?: number;
+    }[];
   }[];
 };
-
 type DashboardRead = {
   layout: PatchBody;
-  widgets: { id: string }[];
-  values: Record<string, { error?: string; view?: unknown }>;
+  widgets: {
+    id: string;
+  }[];
+  values: Record<
+    string,
+    {
+      error?: string;
+      view?: unknown;
+    }
+  >;
 };
-
 async function readDashboard(browser: {
   evaluate<T>(fn: () => Promise<T> | T): Promise<T>;
 }): Promise<DashboardRead> {
@@ -22,7 +34,6 @@ async function readDashboard(browser: {
     return (await response.json()) as DashboardRead;
   });
 }
-
 const EXTRA_DEFAULT_IDS = [
   "host-usage",
   "prefix-moments",
@@ -33,13 +44,10 @@ const EXTRA_DEFAULT_IDS = [
   "bg-jobs",
   "task-durations",
 ];
-
-/** This file's older grid assertions use the five-widget Session board. */
 type GridBrowser = {
   evaluate<T>(fn: (ids: string[]) => Promise<T> | T, ids: string[]): Promise<T>;
   evaluate<T>(fn: () => Promise<T> | T): Promise<T>;
 };
-
 async function resetMinimalDashboard(browser: GridBrowser) {
   await browser.evaluate(async (ids) => {
     const reset = await fetch("/api/dashboard/reset", { method: "POST" });
@@ -75,8 +83,6 @@ async function resetMinimalDashboard(browser: GridBrowser) {
     .poll(async () => (await readDashboard(browser)).widgets.map((widget) => widget.id))
     .toEqual(["context", "tokens", "mcp", "mcp-events", "task-reopens"]);
 }
-
-/** Drives the page's hold-to-drag pointer shim with the same synthetic events a touch or mouse test uses. */
 async function dragPointer(
   browser: {
     evaluate<T>(
@@ -87,7 +93,13 @@ async function dragPointer(
         dy: number;
         holdMs: number;
       }) => Promise<T> | T,
-      input: { from: string; to: string; dx: number; dy: number; holdMs: number },
+      input: {
+        from: string;
+        to: string;
+        dx: number;
+        dy: number;
+        holdMs: number;
+      },
     ): Promise<T>;
   },
   from: string,
@@ -134,8 +146,6 @@ async function dragPointer(
     { from, to, dx, dy, holdMs },
   );
 }
-
-/** A press that ends before the hold delay must stay a tap. */
 test("drags a widget into free space, resizes it to half, and keeps both after reload", async ({
   app,
   browser,
@@ -173,18 +183,15 @@ test("drags a widget into free space, resizes it to half, and keeps both after r
   });
   expect(status).toBe(200);
   await app.open("/?page=stats");
-  await expect(screen.getByTestId("widget-context")).toBeVisible({ timeout: 30_000 });
-  await expect(screen.getByTestId("widget-tokens")).toBeVisible({ timeout: 30_000 });
+  await expect(screen.getByTestId("widget-context")).toBeVisible({ timeout: 30000 });
+  await expect(screen.getByTestId("widget-tokens")).toBeVisible({ timeout: 30000 });
   patches.length = 0;
-
   const before = await readDashboard(browser);
   const slotsBefore = before.layout.sections.flatMap((section) => section.widgets);
   const tokensBefore = slotsBefore.find((slot) => slot.id === "tokens");
   const contextBefore = slotsBefore.find((slot) => slot.id === "context");
   expect(tokensBefore?.y).toBe(4);
   expect(contextBefore?.y).toBe(0);
-
-  // The target row is free: context ends at y=2, tokens starts at y=4.
   await dragPointer(browser, '[data-widget-id="tokens"]', '[data-widget-id="context"]', 0, 168);
   await expect
     .poll(async () => {
@@ -206,9 +213,7 @@ test("drags a widget into free space, resizes it to half, and keeps both after r
     ["mcp-events", 0, 16],
     ["task-reopens", 0, 22],
   ]);
-  await expect.poll(() => patches.length, { timeout: 5_000 }).toBe(1);
-
-  // Resize the full-width card down to half of the 12-column grid.
+  await expect.poll(() => patches.length, { timeout: 5000 }).toBe(1);
   await browser.evaluate(() => {
     const card = document.querySelector<HTMLElement>('[data-widget-id="tokens"]');
     const handle = card?.querySelector<HTMLElement>(".react-resizable-handle-se");
@@ -242,7 +247,6 @@ test("drags a widget into free space, resizes it to half, and keeps both after r
     fire("pointerup", x1, y1, 0);
     return true;
   });
-
   await expect
     .poll(
       async () => {
@@ -255,20 +259,18 @@ test("drags a widget into free space, resizes it to half, and keeps both after r
           context: context === undefined ? null : [context.x, context.y],
         };
       },
-      { timeout: 8_000 },
+      { timeout: 8000 },
     )
     .toEqual({ tokens: ["half", 6], context: [0, 0] });
-  await expect.poll(() => patches.length, { timeout: 5_000 }).toBe(2);
+  await expect.poll(() => patches.length, { timeout: 5000 }).toBe(2);
   const resized = patches
     .at(-1)
     ?.sections.flatMap((section) => section.widgets)
     .find((slot) => slot.id === "tokens");
   expect(resized?.span).toBe("half");
   expect(resized?.w).toBe(6);
-
-  // Polling re-renders must not move the committed cells after the drop.
   await browser.evaluate(
-    () => new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 2_000)),
+    () => new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 2000)),
   );
   expect(
     (await readDashboard(browser)).layout.sections.flatMap((section) =>
@@ -281,10 +283,8 @@ test("drags a widget into free space, resizes it to half, and keeps both after r
     ["mcp-events", 0, 16],
     ["task-reopens", 0, 22],
   ]);
-
-  // Reload: the stored coordinates and span drive the page again.
   await app.open("/?page=stats");
-  await expect(screen.getByTestId("widget-tokens")).toBeVisible({ timeout: 30_000 });
+  await expect(screen.getByTestId("widget-tokens")).toBeVisible({ timeout: 30000 });
   await expect
     .poll(() =>
       browser.evaluate(() => {
@@ -304,8 +304,5 @@ test("drags a widget into free space, resizes it to half, and keeps both after r
     ["mcp-events", 0, 16, "full"],
     ["task-reopens", 0, 22, "full"],
   ]);
-
-  // The route is only for this test's PATCH assertions; leaving it registered
-  // would intercept layout writes in every later test in the file.
   await browser.unroute("**/api/dashboard/layout");
 });

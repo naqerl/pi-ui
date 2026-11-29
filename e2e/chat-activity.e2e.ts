@@ -1,6 +1,5 @@
 import { beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-
 const activityAt = (second: number) => new Date(Date.UTC(2026, 0, 1, 12, 0, second)).toISOString();
 const activitySnapshot = {
   conversationId: "activity-modal-e2e",
@@ -56,13 +55,12 @@ const longRunSnapshot = {
     arguments: JSON.stringify({ command: `echo step ${index}` }),
     output: `step ${index}`,
     isError: false,
-    // One long wall time and spend keep the summary wider than a 390px row.
-    durationMs: index === 0 ? 1_234_567_000 : 0,
+    durationMs: index === 0 ? 1234567000 : 0,
     timestamp: activityAt(0),
     order: 20 + index,
     usage: {
-      input: index === 0 ? 12_345_678 : 0,
-      output: index === 0 ? 9_876_543 : 0,
+      input: index === 0 ? 12345678 : 0,
+      output: index === 0 ? 9876543 : 0,
     },
   })),
   run: "idle",
@@ -74,7 +72,6 @@ describe("activity surface against one shared app", { serial: true }, () => {
   beforeEach(async ({ browser }) => {
     await browser.unrouteAll();
   });
-
   test("opens run activity in a modal without navigating or unmounting the chat", async ({
     app,
     browser,
@@ -101,7 +98,6 @@ describe("activity surface against one shared app", { serial: true }, () => {
         scrollTop: main?.scrollTop ?? -1,
       };
     });
-
     await info.tap();
     await expect(screen.getByTestId("activity-dialog")).toBeVisible();
     await expect(screen.getByRole("heading", { name: "Activity", level: 1 })).toBeVisible();
@@ -113,7 +109,6 @@ describe("activity surface against one shared app", { serial: true }, () => {
         ),
       ),
     ).toEqual(["1.2s", "1.0s"]);
-
     const during = await browser.evaluate(() => {
       const dialog = document.querySelector<HTMLDialogElement>('[data-testid="activity-dialog"]');
       const main = document.querySelector<HTMLElement>("main");
@@ -134,7 +129,6 @@ describe("activity surface against one shared app", { serial: true }, () => {
     expect(during.scrollTop).toBe(transcriptBefore.scrollTop);
     expect(during.bodyOverflow).toBe("hidden");
     expect(during.htmlOverflow).toBe("hidden");
-
     const after = await composer.boundingBox();
     expect(after?.width ?? 0).toBeCloseTo(before?.width ?? -1, 0);
     expect(after?.height ?? 0).toBeCloseTo(before?.height ?? -1, 0);
@@ -155,18 +149,15 @@ describe("activity surface against one shared app", { serial: true }, () => {
         () => document.querySelector('[data-testid="composer-dock"]') !== null,
       ),
     ).toBe(true);
-
     await app.open("/activity?run=missing");
     await expect(screen.getByTestId("activity-dialog")).toBeVisible();
     await expect(screen.getByText("No activity in this run.", { exact: true })).toBeVisible();
-
     await app.open("/events");
     await expect(
       screen.getByRole("heading", { name: "MCP subscriptions", level: 1 }),
     ).toBeVisible();
     await expect(screen.getByTestId("activity-dialog")).toHaveCount(0);
   });
-
   test("the transcript activity chip is one box that contains every summary line", async ({
     app,
     browser,
@@ -197,7 +188,6 @@ describe("activity surface against one shared app", { serial: true }, () => {
         return {
           button: { top: box.top, right: box.right, bottom: box.bottom, left: box.left },
           ink,
-          // A Range fragment can return several rects for one line, so count line tops.
           lines: new Set(lines.map((rect) => Math.round(rect.top * 2) / 2)).size,
           overflows:
             button.scrollWidth > button.clientWidth + 1 ||
@@ -210,20 +200,16 @@ describe("activity surface against one shared app", { serial: true }, () => {
     const expectContained = async () => {
       const geometry = await measure();
       expect(geometry).not.toBeNull();
-      // The painted border box must own the ink on all four sides, not just the top.
       expect(geometry?.button.top).toBeLessThanOrEqual((geometry?.ink.top ?? 0) + 0.5);
       expect(geometry?.button.right).toBeGreaterThanOrEqual((geometry?.ink.right ?? 0) - 0.5);
       expect(geometry?.button.bottom).toBeGreaterThanOrEqual((geometry?.ink.bottom ?? 0) - 0.5);
       expect(geometry?.button.left).toBeLessThanOrEqual((geometry?.ink.left ?? 0) + 0.5);
       expect(geometry?.lines).toBeGreaterThanOrEqual(2);
       expect(geometry?.overflows).toBe(false);
-      // A second flex box inside the button is what let the slab drift from its ink.
       expect(geometry?.summaryDisplay).not.toBe("flex");
-      // The common chip-only row must own the same paint isolation as a memory group.
       expect(geometry?.insideGroup).toBe(true);
       expect(geometry?.isolation).toBe("isolate");
     };
-
     for (const scheme of ["light", "dark"] as const) {
       await browser.emulateMedia({ colorScheme: scheme });
       await app.open("/");
@@ -238,8 +224,6 @@ describe("activity surface against one shared app", { serial: true }, () => {
         await expect(screen.getByTestId("run-info")).toBeVisible();
         await expectContained();
       }
-      // Scroll the chip through the compositor before the evidence frame, so a
-      // stale background slab would show up instead of a freshly painted one.
       await browser.evaluate(async () => {
         const scroller = document.querySelector<HTMLElement>('[data-testid="chat-scroller"]');
         const chip = document.querySelector<HTMLElement>('[data-testid="run-info"]');
@@ -258,7 +242,6 @@ describe("activity surface against one shared app", { serial: true }, () => {
       await app.screenshot(`activity-chip-390-${scheme}-after`);
     }
   });
-
   test("an expanded /activity row is a four-sided panel with a gap to the next row", async ({
     app,
     browser,
@@ -272,7 +255,6 @@ describe("activity surface against one shared app", { serial: true }, () => {
     await screen.getByTestId("activity-row").nth(0).tap();
     const panel = screen.getByTestId("activity-panel");
     await expect(panel).toBeVisible();
-
     const geometry = await browser.evaluate(() => {
       const node = document.querySelector<HTMLElement>('[data-testid="activity-panel"]');
       const rows = document.querySelectorAll<HTMLElement>('[data-testid="activity-row"]');

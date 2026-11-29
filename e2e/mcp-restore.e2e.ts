@@ -7,11 +7,9 @@ import { fileURLToPath } from "node:url";
 import { beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import type { Snapshot } from "../src/shared/types";
-
 const root = fileURLToPath(new URL("..", import.meta.url));
 const backendEntry = fileURLToPath(new URL("./backend.mjs", import.meta.url));
 const restoreStub = fileURLToPath(new URL("./restore-mcp.mjs", import.meta.url));
-
 interface RestoreApp {
   readonly url: string;
   readonly dataDir: string;
@@ -19,7 +17,6 @@ interface RestoreApp {
   readonly pagedLogPath: string;
   readonly stop: () => Promise<void>;
 }
-
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const probe = createServer();
@@ -36,22 +33,18 @@ function freePort(): Promise<number> {
     });
   });
 }
-
 async function waitForHealth(baseUrl: string, child: ChildProcess, logs: () => string) {
-  const deadline = Date.now() + 90_000;
+  const deadline = Date.now() + 90000;
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(`app exited before it answered\n${logs()}`);
     try {
       const response = await fetch(`${baseUrl}/api/health`);
       if (response.ok) return;
-    } catch {
-      // The app is still booting.
-    }
+    } catch {}
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error(`app did not answer within 90 seconds\n${logs()}`);
 }
-
 function subscription(server: string, name: string, cursor: string, lastEventAt?: string) {
   return {
     server,
@@ -70,10 +63,8 @@ function subscription(server: string, name: string, cursor: string, lastEventAt?
     updatedAt: new Date().toISOString(),
   };
 }
-
 const OLD_BACKLOG_AT = "2026-11-05T20:33:23.582Z";
-const startedRecentAt = new Date(Date.now() - 3_000).toISOString();
-
+const startedRecentAt = new Date(Date.now() - 3000).toISOString();
 async function startRestoreApp(
   subscriptions = [
     subscription("restore", "gone-stream", "old:9"),
@@ -93,7 +84,6 @@ async function startRestoreApp(
     join(dataDir, "mcp-subscriptions.json"),
     JSON.stringify({ version: 1, subscriptions }, null, 2),
   );
-  // Membership is declared in the agent dir; the data dir holds only cursors.
   writeFileSync(
     join(agentDir, "subscriptions.json"),
     JSON.stringify(
@@ -131,7 +121,6 @@ async function startRestoreApp(
       2,
     ),
   );
-
   const port = await freePort();
   const child = spawn(process.execPath, ["--import", "tsx", backendEntry], {
     cwd: root,
@@ -147,11 +136,10 @@ async function startRestoreApp(
   });
   let log = "";
   const append = (chunk: Buffer) => {
-    log = `${log}${chunk.toString()}`.slice(-50_000);
+    log = `${log}${chunk.toString()}`.slice(-50000);
   };
   child.stdout?.on("data", append);
   child.stderr?.on("data", append);
-
   const url = `http://127.0.0.1:${port}`;
   try {
     await waitForHealth(url, child, () => log);
@@ -161,7 +149,6 @@ async function startRestoreApp(
     rmSync(agentDir, { recursive: true, force: true });
     throw error;
   }
-
   return {
     url,
     dataDir,
@@ -171,23 +158,26 @@ async function startRestoreApp(
       if (child.exitCode !== null) return;
       const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
       child.kill("SIGTERM");
-      await Promise.race([exited, new Promise<void>((resolve) => setTimeout(resolve, 5_000))]);
+      await Promise.race([exited, new Promise<void>((resolve) => setTimeout(resolve, 5000))]);
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
       rmSync(agentDir, { recursive: true, force: true });
     },
   };
 }
-
 async function readState(baseUrl: string): Promise<Snapshot> {
   const response = await fetch(new URL("/api/state", baseUrl), { cache: "no-store" });
   expect(response.ok).toBe(true);
   return (await response.json()) as Snapshot;
 }
-
 function mcpNotices(state: Snapshot) {
   return state.messages.map((message) => {
     const notice = message.notice as
-      | { kind?: string; events?: Array<{ id?: string | null }> }
+      | {
+          kind?: string;
+          events?: Array<{
+            id?: string | null;
+          }>;
+        }
       | undefined;
     return {
       kind: notice?.kind ?? "",
@@ -195,13 +185,10 @@ function mcpNotices(state: Snapshot) {
     };
   });
 }
-
 interface DeclarationApp {
   readonly url: string;
   readonly stop: () => Promise<void>;
 }
-
-/** Spawn the real backend at fixed agent/data dirs, without touching the agent dir. */
 async function startDeclarationApp(agentDir: string, dataDir: string): Promise<DeclarationApp> {
   writeFileSync(
     join(agentDir, "mcp.json"),
@@ -234,7 +221,7 @@ async function startDeclarationApp(agentDir: string, dataDir: string): Promise<D
   });
   let log = "";
   const append = (chunk: Buffer) => {
-    log = `${log}${chunk.toString()}`.slice(-50_000);
+    log = `${log}${chunk.toString()}`.slice(-50000);
   };
   child.stdout?.on("data", append);
   child.stderr?.on("data", append);
@@ -246,12 +233,11 @@ async function startDeclarationApp(agentDir: string, dataDir: string): Promise<D
       if (child.exitCode !== null) return;
       const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
       child.kill("SIGTERM");
-      await Promise.race([exited, new Promise<void>((resolve) => setTimeout(resolve, 5_000))]);
+      await Promise.race([exited, new Promise<void>((resolve) => setTimeout(resolve, 5000))]);
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     },
   };
 }
-
 async function sendToolCalls(
   baseUrl: string,
   calls: Array<Record<string, unknown>>,
@@ -263,30 +249,32 @@ async function sendToolCalls(
   });
   expect(response.ok).toBe(true);
 }
-
-function declarations(agentDir: string): Array<{ server: string; name: string }> {
+function declarations(agentDir: string): Array<{
+  server: string;
+  name: string;
+}> {
   try {
     const document = JSON.parse(readFileSync(join(agentDir, "subscriptions.json"), "utf8")) as {
-      subscriptions?: Array<{ server: string; name: string }>;
+      subscriptions?: Array<{
+        server: string;
+        name: string;
+      }>;
     };
     return document.subscriptions ?? [];
   } catch {
     return [];
   }
 }
-
 describe("durable restore against one shared browser", { serial: true }, () => {
   beforeEach(async ({ browser }) => {
     await browser.unrouteAll();
   });
-
   test("a restored subscription the server rejects is cancelled and never polled again", async ({
     app,
   }) => {
     const spawned = await startRestoreApp();
     try {
       await app.open(`${spawned.url}/`);
-
       await expect
         .poll(
           async () => {
@@ -302,7 +290,7 @@ describe("durable restore against one shared browser", { serial: true }, () => {
               restored: subscriptions.map((item) => item.name).sort(),
             };
           },
-          { timeout: 60_000 },
+          { timeout: 60000 },
         )
         .toEqual({
           gone: "cancelled",
@@ -321,8 +309,6 @@ describe("durable restore against one shared browser", { serial: true }, () => {
             "recent-stream",
           ],
         });
-
-      // The healthy restore still delivers its new event as a chat notice.
       await expect
         .poll(
           async () => {
@@ -331,16 +317,12 @@ describe("durable restore against one shared browser", { serial: true }, () => {
               (notice) => notice.kind === "mcp" && notice.ids.includes("live-1"),
             );
           },
-          { timeout: 30_000 },
+          { timeout: 30000 },
         )
         .toBe(true);
-
-      // Give the old backlog and the 22-event burst time to arrive.
-      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await new Promise((resolve) => setTimeout(resolve, 1500));
       const state = await readState(spawned.url);
       const notices = mcpNotices(state);
-      // Two backlogs are one gap status chip each, never a replayed event chip:
-      // the old one by its timestamp, the flood one by its size.
       expect(
         state.messages.filter(
           (message) =>
@@ -377,34 +359,32 @@ describe("durable restore against one shared browser", { serial: true }, () => {
       expect(
         notices.filter((notice) => notice.ids.some((id) => id.startsWith("gone-stream"))),
       ).toHaveLength(0);
-
       const calls = readFileSync(spawned.logPath, "utf8").split("\n").filter(Boolean);
-      // One rejection at boot, then the dropped id is remembered.
       expect(calls.filter((line) => line.startsWith("poll:gone-stream:"))).toHaveLength(1);
       expect(calls.filter((line) => line.startsWith("stream:gone-stream:"))).toHaveLength(0);
-      // An old backlog starts from now; a recent one still replays its cursor.
       expect(calls).toContain("stream:old-stream:null");
       expect(calls).not.toContain("stream:old-stream:old:42");
       expect(calls).toContain("stream:recent-stream:recent:41");
-      // A burst that fills the probe page is a backlog even when it is recent.
       expect(calls).toContain("stream:flood-stream:null");
       expect(calls).not.toContain("stream:flood-stream:flood:9");
-      // A zero position is not sent to events/poll either.
       expect(calls).toContain("poll:live-stream:null");
       expect(calls).toContain("poll:burst-stream:null");
       expect(calls).not.toContain("poll:live-stream:live:0");
       expect(calls).not.toContain("poll:burst-stream:burst:0");
-
-      // No events/poll on this server, so the catalog fallback must follow nextCursor.
       const pagedCalls = readFileSync(spawned.pagedLogPath, "utf8").split("\n").filter(Boolean);
       expect(pagedCalls).toContain("list:first");
       expect(pagedCalls).toContain("list:page-2");
       expect(pagedCalls).toContain("stream:paged-stream:null");
-
       await spawned.stop();
       const persisted = JSON.parse(
         readFileSync(join(spawned.dataDir, "mcp-subscriptions.json"), "utf8"),
-      ) as { subscriptions: Array<{ name: string; status: string; cursor: string | null }> };
+      ) as {
+        subscriptions: Array<{
+          name: string;
+          status: string;
+          cursor: string | null;
+        }>;
+      };
       expect(persisted.subscriptions.find((item) => item.name === "gone-stream")?.status).toBe(
         "cancelled",
       );
@@ -421,7 +401,6 @@ describe("durable restore against one shared browser", { serial: true }, () => {
     const spawned = await startRestoreApp();
     try {
       await app.open(`${spawned.url}/`);
-
       await expect
         .poll(
           async () => {
@@ -429,11 +408,9 @@ describe("durable restore against one shared browser", { serial: true }, () => {
             return state.mcpEvents?.subscriptions.find((item) => item.name === "recent-stream")
               ?.cursor;
           },
-          { timeout: 60_000 },
+          { timeout: 60000 },
         )
         .toBe("recent-stream:1");
-
-      // The cursor advances before the queued notice is committed to chat.
       await expect
         .poll(
           async () => {
@@ -442,7 +419,7 @@ describe("durable restore against one shared browser", { serial: true }, () => {
               .flatMap((notice) => notice.ids)
               .filter((id) => id === "recent-stream-backlog").length;
           },
-          { timeout: 30_000 },
+          { timeout: 30000 },
         )
         .toBe(1);
       const calls = readFileSync(spawned.logPath, "utf8").split("\n").filter(Boolean);
@@ -452,7 +429,6 @@ describe("durable restore against one shared browser", { serial: true }, () => {
       rmSync(spawned.dataDir, { recursive: true, force: true });
     }
   });
-
   test("a declared stream comes back on a fresh data dir and DELETE removes its line", async ({
     app,
   }) => {
@@ -473,7 +449,7 @@ describe("durable restore against one shared browser", { serial: true }, () => {
                 (item.output ?? "").includes("mcp_events"),
             );
           },
-          { timeout: 60_000 },
+          { timeout: 60000 },
         )
         .toBe(true);
       await sendToolCalls(first.url, [
@@ -483,14 +459,11 @@ describe("durable restore against one shared browser", { serial: true }, () => {
         },
       ]);
       await expect
-        .poll(() => declarations(agentDir), { timeout: 60_000 })
+        .poll(() => declarations(agentDir), { timeout: 60000 })
         .toEqual([{ server: "restore", name: "live-stream", arguments: {} }]);
     } finally {
       await first.stop();
     }
-
-    // A different, empty data dir still opens the declared stream: membership
-    // is configuration, not the runtime registry.
     const freshData = mkdtempSync(join(tmpdir(), "pi-ui-declaration-fresh-"));
     const second = await startDeclarationApp(agentDir, freshData);
     try {
@@ -502,21 +475,19 @@ describe("durable restore against one shared browser", { serial: true }, () => {
             const row = state.mcpEvents?.subscriptions.find((item) => item.name === "live-stream");
             return row?.status;
           },
-          { timeout: 60_000 },
+          { timeout: 60000 },
         )
         .toBe("active");
-
       const response = await fetch(
         new URL(`/api/mcp/subscriptions/${encodeURIComponent("restore/live-stream")}`, second.url),
         { method: "DELETE" },
       );
       expect(response.ok).toBe(true);
       expect(await response.json()).toMatchObject({ declaredAfter: false });
-      await expect.poll(() => declarations(agentDir), { timeout: 30_000 }).toEqual([]);
+      await expect.poll(() => declarations(agentDir), { timeout: 30000 }).toEqual([]);
     } finally {
       await second.stop();
     }
-
     const thirdData = mkdtempSync(join(tmpdir(), "pi-ui-declaration-third-"));
     const third = await startDeclarationApp(agentDir, thirdData);
     try {
@@ -529,7 +500,7 @@ describe("durable restore against one shared browser", { serial: true }, () => {
               (item) => item.name === "live-stream",
             );
           },
-          { timeout: 30_000 },
+          { timeout: 30000 },
         )
         .toBe(false);
     } finally {

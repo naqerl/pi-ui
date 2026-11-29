@@ -78,14 +78,12 @@ import { liveDataDirInTestError } from "./test-mode.js";
 import { injectTheme, resolveTheme, themeManifest, writeThemeSlug } from "./themes.js";
 import { windowRequestFromQuery } from "./transcript-window.js";
 import { readAppVersion } from "./version-notice.js";
-
 const here = dirname(fileURLToPath(import.meta.url));
 const builtClientDir = resolve(here, "../client");
 const fallbackClientDir = resolve(process.cwd(), "dist/client");
 const clientDir = existsSync(resolve(builtClientDir, "index.html"))
   ? builtClientDir
   : fallbackClientDir;
-
 const cwd = resolve(process.env.PI_CWD?.trim() || process.cwd());
 const dataDir = resolve(cwd, process.env.DATA_DIR?.trim() || "data");
 const testModeDataDirError = liveDataDirInTestError(dataDir);
@@ -101,7 +99,6 @@ const operatorNotices: {
 const taskNotices: {
   current?: (record: TaskDecisionNoticeRecord) => void | Promise<void>;
 } = {};
-/** Filled with the manager; before that no plan-agent question set can be pending. */
 let pendingQuestionsFor = (_taskId: string): TaskQuestionSet | null => null;
 const openQuestionsBlocker =
   "Answer or dismiss this task's open questions before approving it or sending it to a worker";
@@ -123,14 +120,13 @@ const taskActivity = new TaskActivityTracker(
 );
 await taskActivity.load();
 taskActivity.observeLedger(taskStore.ledger().tasks);
-/** The heartbeat carries the retry budget, so a client freezes animation on the same clock. */
-function livenessFrame(): { at: string; quietAfterMs: number } {
+function livenessFrame(): {
+  at: string;
+  quietAfterMs: number;
+} {
   return { at: new Date().toISOString(), quietAfterMs: retryBudgetMs() };
 }
-
-/** Filled once the task-agent manager exists; before that no plan run can be live. */
 let planningTaskIds = (): string[] => [];
-/** The ledger as clients see it: tasks plus what the runs measured and planned for them. */
 function taskView(ledger: TaskLedger = taskStore.ledger()): TaskLedger {
   const planning = planningTaskIds();
   const live = new Set(planning);
@@ -172,19 +168,14 @@ const dashboard = new DashboardManager(dataDir, {
     : {}),
 });
 await dashboard.load();
-
 const port = Number(process.env.PORT || 8787);
 if (!Number.isInteger(port) || port < 0 || port > 65535) {
   throw new Error(`Invalid PORT: ${process.env.PORT}`);
 }
-
-// Install billion-context before the durable harness exists, so the first
-// provider request already goes through the in-process wire engine.
 process.env.BILI_PI_INLINE ??= "1";
 const bili = await installBillionContextInline({
   currentPath: resolve(cwd, process.env.DATA_DIR?.trim() || "data", "current.json"),
 });
-
 const catalog = await createModelCatalog();
 const delegates = new DelegateManager({
   dataDir,
@@ -197,7 +188,9 @@ await delegates.load();
 const memory = new MemoryStore(resolve(dataDir, "memory"));
 await memory.ensure();
 const memorySnapshot = new SnapshotCache();
-const memoryWrites: { current?: (record: MemoryWriteRecord) => void | Promise<void> } = {};
+const memoryWrites: {
+  current?: (record: MemoryWriteRecord) => void | Promise<void>;
+} = {};
 const memoryBlock = await memorySnapshot.get(memory, "first_turn");
 const CHAT_EXTRA_INSTRUCTIONS = `Tasks are a shared todo ledger on the tasks page. You can list them with task_list, mark one done with task_done (with evidence a reviewer can check), reopen a done task with task_reopen when the operator says it is still wrong, edit a title, body or project with task_edit, state or clear a task's "Depends on" list with task_depends, and create a blocker for one with task_block. Every task needs human approval: write down work you think is worth doing with propose_task, which takes the prompt for the work and starts the plan agent on a planning draft, and a human approves that draft from the tasks page when its body is ready. There is no rationale or flag to pass. Existing proposals are not tasks and do not appear in task_list; use task_proposals to read them. A task may only start after every task it depends on is implemented and marked done; task_working refuses a pending dependency, and a dependency cycle is refused. A task with an open subtask cannot be marked done. You cannot add a task that blocks nothing or delete one. Keep the task you are doing in the working state with task_working: while exactly one task is working, the tools you call are measured against its time and cost. If no task or several tasks are working, calls are not charged to any task. When the work is parked — queued, scheduled or waiting on another task — or when a working claim turns out to be wrong, release it with task_release and a reason; never use a release as a way to stop tracking real work. A released task is open again and no longer counts as working.
 
@@ -284,7 +277,6 @@ memoryCheckpoints = new SnapshotController(
   memorySnapshot,
   instructions,
 );
-/** The browser suite may read the live instructions and drive a memory checkpoint. */
 const e2eMemoryHook = process.env.PI_E2E_DATA_DIR !== undefined;
 const hub = new StreamHub();
 taskBridge.publish = (ledger) => {
@@ -292,7 +284,6 @@ taskBridge.publish = (ledger) => {
   hub.broadcast({ event: "tasks", data: taskView(ledger) });
   dashboard.broadcast();
 };
-// Tool calls arrive in bursts; one refresh per half second keeps the tasks page live enough.
 let activityTimer: NodeJS.Timeout | undefined;
 taskActivity.onChange(() => {
   if (activityTimer !== undefined) return;
@@ -350,14 +341,11 @@ boot.mcp.setLiveIdCancel((stableId) => {
   events.cancel(stableId);
 });
 boot.mcp.setLiveStateLookup((stableId) => {
-  // Match the Events page's health rule: opening/reconnecting are recovering,
-  // not live, and a dead row must stop counting as declared-live immediately.
   const row = events.findByStableId(stableId);
   if (row === undefined) return false;
   return row.state === "active";
 });
 boot.mcp.setSubscriptionConfigListener(() => {
-  // A declaration write or a reload is membership news for every open tab.
   hub.broadcast({ event: "mcp.status", data: boot.mcp.status });
   hub.broadcast({ event: "mcp.events", data: events.state });
 });
@@ -371,7 +359,6 @@ const drainGenerationClears = (): void => {
   for (const stableId of events.takeGenerationClears()) forgetMcpGeneration(stableId);
 };
 const generationRefreshes = new Map<string, Promise<void>>();
-/** An adapter reconnect can reuse its protocol session; refresh before its events. */
 const refreshGeneration = (server: string): Promise<void> => {
   const existing = generationRefreshes.get(server);
   if (existing !== undefined) return existing;
@@ -413,24 +400,16 @@ const refreshGenerationForStatus = (notice: { customType?: string; details?: unk
   for (const server of servers) void refreshGeneration(server);
 };
 boot.mcp.setObserver((notice) => {
-  // Event batches cross the durable outbox boundary in the message sink below.
-  // Never advance delivered IDs/cursors before their retryable text is on disk.
   if (notice.customType === "mcp-events") return;
   const previous = events.state;
   const changed = events.ingest(notice);
   drainGenerationClears();
   refreshGenerationForStatus(notice);
-  // A protocol connection can clear a boot failure, so keep the live status
-  // in every tab instead of leaving the snapshot from startup on screen.
   hub.broadcast({ event: "mcp.status", data: boot.mcp.status });
   if (events.state.revision !== previous.revision) {
-    // A replay can change the visible log without being news, so broadcast
-    // any state change but only submit a turn when `changed` says it is new.
     hub.broadcast({ event: "mcp.events", data: events.state });
   }
   if (!changed) {
-    // A pure replay has no chat notice. Do not submit its extension message,
-    // or it would wake the model for history that was already announced.
     return notice.customType === "mcp-events" ? false : undefined;
   }
   return undefined;
@@ -460,8 +439,6 @@ const taskAgents = new TaskAgentManager({
   memory: { store: memory, snapshot: memorySnapshot },
   jobs,
 });
-// Do not hold HTTP or the main chat behind sessions that were live at the last stop;
-// shutdown awaits this promise so an in-flight open cannot race the close.
 const restoring = taskAgents.restore().catch((error: unknown) => {
   console.error("[task-agent] could not restore live plan turns", error);
   return [] as string[];
@@ -530,7 +507,6 @@ jobs.setNotifier((job, tail) => {
     void delegates
       .submitJobNotice(job.owner.runId, text)
       .then((delivered) => {
-        // A run that already ended is not woken for a job result; the activity row remains.
         if (!delivered) return chat.recordNotice(text);
       })
       .catch((error: unknown) => {
@@ -542,7 +518,6 @@ jobs.setNotifier((job, tail) => {
     void taskAgents
       .submitJobNotice(job.owner.taskId, text)
       .then((delivered) => {
-        // A closed plan pane is not woken for a job result; the activity row remains.
         if (!delivered) return chat.recordNotice(text);
       })
       .catch((error: unknown) => {
@@ -578,8 +553,6 @@ boot.mcp.setSubmit((text, options) => {
   const envelope = mcpEventEnvelope(text);
   if (envelope !== null) {
     mcpIntake.enqueue(async () => {
-      // A reconnect status may have started a generation read. Let it finish
-      // before judging novelty, so the renumbered first event uses the new key.
       const eventServers = new Set<string>();
       for (const item of envelope.items) {
         if (isRecord(item) && typeof item.server === "string") eventServers.add(item.server);
@@ -589,10 +562,6 @@ boot.mcp.setSubmit((text, options) => {
         return pending === undefined ? [] : [pending];
       });
       if (refreshes.length > 0) await Promise.all(refreshes);
-      // A stream can hand over its adapter's retained history, and a subscribe
-      // can hand us a retained history. Age first, then bound: an old sibling
-      // must not occupy a slot or evict a fresh event. The feed applies the same
-      // gate again when it ingests the original batch, so its gap count matches.
       const aged = events.filterStaleEvents(envelope.items, false);
       const batch = boundMcpEventBatch(aged.items);
       const dropped = envelope.dropped + aged.dropped + batch.dropped;
@@ -601,20 +570,9 @@ boot.mcp.setSubmit((text, options) => {
         .filter((item) => !mcpOutbox.has(events.eventKey(item)));
       const boundedNovel = boundMcpEventBatch(novel);
       const deliveryDropped = dropped + boundedNovel.dropped;
-      // A batch made only of events older than the grace has no news to report.
-      // The feed still records the gap and the debug log, but the stream's old
-      // history must not create a chat entry (or a turn) on its own.
       const staleOnly = envelope.dropped === 0 && aged.dropped > 0 && aged.items.length === 0;
-      // Persist a gap-only batch when something other than age was dropped:
-      // missing data must stay visible in chat too.
       if (!staleOnly && (boundedNovel.items.length > 0 || deliveryDropped > 0)) {
-        // Adapter items have no generation of their own. Carry the current one
-        // into the delivery copy so outbox merges cannot fold a new epoch into
-        // an old pending text just because the cursor text is the same.
         const deliveryItems = boundedNovel.items.map((item) => events.withEventGeneration(item));
-        // A restore may be replaying a continuous backlog. Give it one bounded
-        // chip plus a gap instead of one busy delivery per replayed event; the
-        // outbox merger cannot be relied on when batches arrive continuously.
         const restored = events.isRestoreBatch(deliveryItems);
         const texts = restored
           ? mcpRestoreDeliveryTexts({
@@ -641,17 +599,9 @@ boot.mcp.setSubmit((text, options) => {
     return;
   }
   if (isMcpNotice(text)) {
-    // The observer above already ingested this notice. A status that names no
-    // tracked subscription is not news about this app: the adapter mints a new
-    // id per connection, so a dead pre-restart generation must stay silent even
-    // when it is the same stream. With no id to attribute, the existing
-    // `(server, name)` supersession rule still decides. Only authentic notices
-    // reach the outbox.
     const gate = acceptMcpStatusNotice(events, text, options.details, options.customType);
     if (gate.mode === "drop") return;
     if (gate.mode === "chip") {
-      // A status transition is display-only. It never enters the durable
-      // outbox: a restart must not replay yesterday's blip into the prompt.
       void chat.recordMcpStatusChip(gate.text).catch((error: unknown) => {
         console.error("[pi] MCP status chip failed", error);
       });
@@ -668,7 +618,6 @@ boot.mcp.setSubmit((text, options) => {
   }
 });
 mcpOutbox.start();
-
 const biliIdentity = bili.currentConversationId() ?? String(boot.conversation.id);
 void bili
   .registerIdentity(biliIdentity)
@@ -680,13 +629,9 @@ void bili
   .catch((error: unknown) => {
     console.warn(`billion-context: identity registration failed: ${String(error)}`);
   });
-
 const app = new Hono();
-
 app.get("/api/health", async (c) => c.json({ ok: true, version: await readAppVersion() }));
-
 app.get("/api/push/key", async (c) => c.json({ key: await pushPublicKey() }));
-
 app.post("/api/push/subscribe", async (c) => {
   let body: unknown;
   try {
@@ -698,7 +643,6 @@ app.post("/api/push/subscribe", async (c) => {
   if (replaced === null) return c.text("endpoint and keys are required", 400);
   return c.json({ ok: true, replaced });
 });
-
 app.delete("/api/push/subscribe", async (c) => {
   let body: unknown;
   try {
@@ -717,11 +661,7 @@ app.delete("/api/push/subscribe", async (c) => {
   await unsubscribePush(endpoint);
   return c.json({ ok: true });
 });
-
 app.get("/api/push/status", async (c) => c.json(await pushStatus()));
-
-// The browser suite has no real push service. In its shards the server records
-// each delivered payload here, and the test asserts what the notification said.
 if (e2ePushSinkEnabled()) {
   const sink = () => {
     const notifications = readPushSink();
@@ -741,11 +681,8 @@ if (e2ePushSinkEnabled()) {
   app.get("/api/test/push", (c) => c.json(sink()));
   app.delete("/api/test/push", clear);
 }
-
 app.get("/api/themes", async (c) => c.json((await resolveTheme(themeFile)).themes));
-
 app.get("/api/models", async (c) => c.json(await chat.modelsView()));
-
 app.post("/api/model", async (c) => {
   let body: unknown;
   try {
@@ -774,7 +711,6 @@ app.post("/api/model", async (c) => {
     return c.text("Could not switch model", 500);
   }
 });
-
 app.post("/api/theme", async (c) => {
   let body: unknown;
   try {
@@ -794,7 +730,6 @@ app.post("/api/theme", async (c) => {
   hub.broadcast({ event: "theme", data });
   return c.json(data);
 });
-
 app.post("/api/run/error/dismiss", async (c) => {
   let body: unknown;
   try {
@@ -809,7 +744,6 @@ app.post("/api/run/error/dismiss", async (c) => {
   chat.dismissRunError(id);
   return c.json({ ok: true, runError: chat.getRunStatus().runError ?? null });
 });
-
 app.get("/api/state", async (c) => {
   const snapshot = await chat.getSnapshot(windowRequestFromQuery(c.req.query()));
   const live = e2eMemoryHook ? await boot.conversation.agent(SESSION_CONTEXT) : undefined;
@@ -821,17 +755,13 @@ app.get("/api/state", async (c) => {
     ...(live?.instructions === undefined ? {} : { instructions: live.instructions }),
   });
 });
-
 app.get("/api/delegates", (c) => c.json(delegates.list()));
-
 app.get("/api/jobs", (c) => c.json(builtinJobs()));
-
 app.get("/api/jobs/:id", (c) => {
   const id = c.req.param("id");
   const job = jobs.list().find((item) => item.id === id);
   return job === undefined ? c.notFound() : c.json(job);
 });
-
 app.get("/api/jobs/:id/output", async (c) => {
   const tail = Number(c.req.query("tail"));
   try {
@@ -845,21 +775,17 @@ app.get("/api/jobs/:id/output", async (c) => {
     throw error;
   }
 });
-
 app.get("/api/delegates/:id/result", async (c) => {
   const text = await delegates.read(c.req.param("id"), "result");
   if (text === undefined) return c.notFound();
   return c.text(text, 200, { "Cache-Control": "no-store" });
 });
-
 app.get("/api/delegates/:id/activity", async (c) => {
   const text = await delegates.read(c.req.param("id"), "activity");
   if (text === undefined) return c.notFound();
   return c.text(text, 200, { "Cache-Control": "no-store" });
 });
-
 const MCP_SUBSCRIPTIONS_PATH = "/api/mcp/subscriptions/";
-
 function stableIdFromPath(path: string): string {
   const raw = path.startsWith(MCP_SUBSCRIPTIONS_PATH)
     ? path.slice(MCP_SUBSCRIPTIONS_PATH.length)
@@ -870,14 +796,11 @@ function stableIdFromPath(path: string): string {
     return raw;
   }
 }
-
 app.delete("/api/mcp/subscriptions/*", async (c) => {
   const stableId = stableIdFromPath(c.req.path);
   if (stableId.length === 0) return c.text("stableId is required", 400);
   const live = events.findByStableId(stableId);
   const liveIds = events.adapterIdsForStableId(stableId);
-  // A pending or missing-server declaration has no cache row and no feed row;
-  // deleting its line still succeeded even though nothing was cancelled.
   const declaredBefore =
     boot.mcp.status.subscriptionConfig?.entries.some((entry) => entry.stableId === stableId) ??
     false;
@@ -898,17 +821,13 @@ app.delete("/api/mcp/subscriptions/*", async (c) => {
     id: events.findByStableId(stableId)?.id ?? null,
   });
 });
-
 app.get("/api/history", async (c) => {
   const request = windowRequestFromQuery(c.req.query());
   if (request.before === undefined) return c.text("before is required", 400);
   return c.json(await chat.getHistory(request));
 });
-
 app.get("/api/tasks", (c) => c.json(taskView()));
-
 app.get("/api/dashboard", (c) => c.json(dashboard.state()));
-
 app.get("/api/dashboard/sources", async (c) => {
   try {
     return c.json({ sources: await dashboard.sources() });
@@ -917,7 +836,6 @@ app.get("/api/dashboard/sources", async (c) => {
     return c.text("Could not list dashboard sources", 500);
   }
 });
-
 app.post("/api/dashboard/reset", async (c) => {
   try {
     return c.json(await dashboard.reset());
@@ -926,7 +844,6 @@ app.post("/api/dashboard/reset", async (c) => {
     return c.text("Could not reset the dashboard", 500);
   }
 });
-
 app.patch("/api/dashboard/layout", async (c) => {
   let body: unknown;
   try {
@@ -943,7 +860,6 @@ app.patch("/api/dashboard/layout", async (c) => {
     return c.text("Could not save the dashboard layout", 500);
   }
 });
-
 app.delete("/api/dashboard/widgets/:id", async (c) => {
   try {
     await dashboard.remove(c.req.param("id"));
@@ -952,11 +868,9 @@ app.delete("/api/dashboard/widgets/:id", async (c) => {
     return c.text(error instanceof Error ? error.message : String(error), 404);
   }
 });
-
 app.post("/api/dashboard/viewer", async (c) => {
   let body: unknown;
   try {
-    // sendBeacon posts text/plain, so parse the raw text.
     body = JSON.parse(await c.req.text());
   } catch {
     return c.text("Expected a JSON body", 400);
@@ -971,12 +885,10 @@ app.post("/api/dashboard/viewer", async (c) => {
   dashboard.setViewer(viewer, visible);
   return c.json({ polling: dashboard.polling() });
 });
-
 function publishTasks(ledger: TaskLedger) {
   taskBridge.publish(ledger);
   return taskView(ledger);
 }
-
 function taskFailure(c: Context, error: unknown) {
   if (error instanceof TaskError) return c.text(error.message, error.status as 400);
   if (error instanceof MediaError)
@@ -984,7 +896,6 @@ function taskFailure(c: Context, error: unknown) {
   console.error("[pi] tasks failed", error);
   return c.text("Could not update tasks", 500);
 }
-
 function taskAgentFailure(c: Context, error: unknown) {
   if (error instanceof TaskAgentError) return c.text(error.message, error.status as 400);
   if (error instanceof TaskError) return c.text(error.message, error.status as 400);
@@ -992,7 +903,6 @@ function taskAgentFailure(c: Context, error: unknown) {
   console.error("[pi] task agent failed", error);
   return c.text("Could not update the task agent", 500);
 }
-
 app.post("/api/tasks", async (c) => {
   let body: unknown;
   try {
@@ -1102,7 +1012,6 @@ app.post("/api/tasks", async (c) => {
     return taskFailure(c, error);
   }
 });
-
 app.patch("/api/tasks/:id", async (c) => {
   let body: unknown;
   try {
@@ -1172,7 +1081,6 @@ app.patch("/api/tasks/:id", async (c) => {
     if (!parsed.ok) return c.text(parsed.error, 400);
     patch.releaseReason = parsed.reason;
   }
-  // Evidence is optional here: a human ticking a task off may have nothing to point at.
   if ("completion" in body && body.completion !== null && body.completion !== undefined) {
     if (patch.status !== "done") return c.text('completion requires status "done"', 400);
     const parsed = parseCompletion(body.completion);
@@ -1191,8 +1099,6 @@ app.patch("/api/tasks/:id", async (c) => {
     const ledger = await taskStore.update(id, patch);
     const after = ledger.tasks.find((task) => task.id === id);
     if ("attachments" in patch) {
-      // A screenshot attached while the plan chat is open is in its context now,
-      // not only after the next session open.
       void taskAgents.syncTaskAttachments(id).catch((error: unknown) => {
         console.error(`[pi] could not sync the task images for ${id}`, error);
       });
@@ -1210,7 +1116,6 @@ app.patch("/api/tasks/:id", async (c) => {
     return taskFailure(c, error);
   }
 });
-
 app.delete("/api/tasks/:id", async (c) => {
   try {
     const id = c.req.param("id");
@@ -1218,8 +1123,6 @@ app.delete("/api/tasks/:id", async (c) => {
       console.error(`[pi] could not clear the questions for ${id}`, error);
     });
     const ledger = await taskStore.remove(id);
-    // Close the planning session in the background so deleting a task
-    // stays a ledger write, even if the harness is still shutting down.
     void taskAgents.remove(id).catch((error: unknown) => {
       console.error(`[pi] could not remove the task agent for ${id}`, error);
     });
@@ -1228,7 +1131,6 @@ app.delete("/api/tasks/:id", async (c) => {
     return taskFailure(c, error);
   }
 });
-
 app.get("/api/tasks/:id/chat", async (c) => {
   try {
     return c.json(await taskAgents.snapshot(c.req.param("id")));
@@ -1236,7 +1138,6 @@ app.get("/api/tasks/:id/chat", async (c) => {
     return taskAgentFailure(c, error);
   }
 });
-
 app.post("/api/tasks/:id/chat", async (c) => {
   let body: unknown;
   try {
@@ -1267,7 +1168,6 @@ app.post("/api/tasks/:id/chat", async (c) => {
     return taskAgentFailure(c, error);
   }
 });
-
 app.post("/api/tasks/:id/chat/queue/:queueId", async (c) => {
   let body: unknown;
   try {
@@ -1294,7 +1194,6 @@ app.post("/api/tasks/:id/chat/queue/:queueId", async (c) => {
     return taskAgentFailure(c, error);
   }
 });
-
 app.post("/api/tasks/:id/chat/steer/:steerId", async (c) => {
   try {
     const result = await taskAgents.unsendSteer(c.req.param("id"), c.req.param("steerId"));
@@ -1308,7 +1207,6 @@ app.post("/api/tasks/:id/chat/steer/:steerId", async (c) => {
     return taskAgentFailure(c, error);
   }
 });
-
 app.get("/api/tasks/:id/questions", async (c) => {
   try {
     return c.json({ questions: taskAgents.pendingQuestions(c.req.param("id")) });
@@ -1316,14 +1214,12 @@ app.get("/api/tasks/:id/questions", async (c) => {
     return taskAgentFailure(c, error);
   }
 });
-
 function questionSetId(body: unknown): string {
   if (typeof body !== "object" || body === null) return "";
   if ("setId" in body && typeof body.setId === "string") return body.setId;
   if ("id" in body && typeof body.id === "string") return body.id;
   return "";
 }
-
 async function answerTaskQuestions(c: Context) {
   let body: unknown;
   try {
@@ -1344,7 +1240,6 @@ async function answerTaskQuestions(c: Context) {
     return taskAgentFailure(c, error);
   }
 }
-
 async function dismissTaskQuestions(c: Context) {
   let body: unknown;
   try {
@@ -1361,11 +1256,9 @@ async function dismissTaskQuestions(c: Context) {
     return taskAgentFailure(c, error);
   }
 }
-
 app.post("/api/tasks/:id/questions/answer", (c) => answerTaskQuestions(c));
 app.post("/api/tasks/:id/questions", (c) => answerTaskQuestions(c));
 app.post("/api/tasks/:id/questions/dismiss", (c) => dismissTaskQuestions(c));
-
 app.post("/api/tasks/:id/chat/stop", async (c) => {
   try {
     const id = c.req.param("id");
@@ -1376,7 +1269,6 @@ app.post("/api/tasks/:id/chat/stop", async (c) => {
     return taskAgentFailure(c, error);
   }
 });
-
 app.post("/api/tasks/:id/chat/error/dismiss", async (c) => {
   let body: unknown;
   try {
@@ -1394,7 +1286,6 @@ app.post("/api/tasks/:id/chat/error/dismiss", async (c) => {
     return taskAgentFailure(c, error);
   }
 });
-
 app.post("/api/message", async (c) => {
   let body: unknown;
   try {
@@ -1438,7 +1329,6 @@ app.post("/api/message", async (c) => {
   ) {
     return c.text("queueKey must be a short stable identifier", 400);
   }
-
   try {
     return c.json(
       await chat.submit(text, mode, {
@@ -1453,7 +1343,6 @@ app.post("/api/message", async (c) => {
     throw error;
   }
 });
-
 app.post("/api/media", async (c) => {
   const mimeType = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
   const declared = Number(c.req.header("content-length") ?? "0");
@@ -1466,7 +1355,6 @@ app.post("/api/media", async (c) => {
     throw error;
   }
 });
-
 app.get("/api/diagrams/:id", async (c) => {
   const diagram = diagrams.get(c.req.param("id"));
   if (diagram === undefined) return c.notFound();
@@ -1475,7 +1363,6 @@ app.get("/api/diagrams/:id", async (c) => {
     "Cache-Control": "no-store",
   });
 });
-
 app.get("/api/media/:id", async (c) => {
   try {
     const { bytes, mimeType } = await media.read(c.req.param("id"));
@@ -1489,7 +1376,6 @@ app.get("/api/media/:id", async (c) => {
     throw error;
   }
 });
-
 app.post("/api/queue/:id", async (c) => {
   const id = c.req.param("id");
   let body: unknown;
@@ -1513,8 +1399,6 @@ app.post("/api/queue/:id", async (c) => {
   }
   return c.text('Action must be "cancel" or "steer"', 400);
 });
-
-// Takes back a steer the run has not reached yet; a delivered one is in the transcript and stays.
 app.post("/api/steer/:id", async (c) => {
   const id = c.req.param("id");
   let body: unknown;
@@ -1536,7 +1420,6 @@ app.post("/api/steer/:id", async (c) => {
     queueRevision: status.queueRevision,
   });
 });
-
 app.post("/api/session/reset", async (c) => {
   try {
     await chat.resetSession();
@@ -1546,15 +1429,11 @@ app.post("/api/session/reset", async (c) => {
     return c.text("Could not reset the session", 500);
   }
 });
-
 app.post("/api/stop", async (c) => {
   await chat.stop();
   return c.json({ ok: true, queue: (await chat.getSnapshot()).queue });
 });
-
 app.get("/api/stream", (c) => {
-  // State changes are written as they happen. A buffering reverse proxy would otherwise
-  // hold a small frame until the next heartbeat, so tell it not to buffer this stream.
   c.header("X-Accel-Buffering", "no");
   return streamSSE(c, async (stream) => {
     let tail = Promise.resolve();
@@ -1571,11 +1450,7 @@ app.get("/api/stream", (c) => {
         enqueue(() => stream.writeSSE({ event: frame.event, data: JSON.stringify(frame.data) })),
     };
     hub.add(client);
-
-    // Keepalive only: a change is pushed by its own `hub.broadcast`, not by this tick.
     const heartbeat = setInterval(() => {
-      // The event, not the comment alone, tells the browser the server's own
-      // liveness is still current and clears a stale connection header.
       void enqueue(async () => {
         await stream.write(": heartbeat\n\n");
         await stream.writeSSE({
@@ -1583,8 +1458,7 @@ app.get("/api/stream", (c) => {
           data: JSON.stringify(livenessFrame()),
         });
       });
-    }, 20_000);
-
+    }, 20000);
     const closed = new Promise<void>((resolveClosed) => {
       stream.onAbort(resolveClosed);
       if (c.req.raw.signal.aborted) {
@@ -1593,7 +1467,6 @@ app.get("/api/stream", (c) => {
         c.req.raw.signal.addEventListener("abort", () => resolveClosed(), { once: true });
       }
     });
-
     try {
       try {
         const { active } = await resolveTheme(themeFile);
@@ -1623,7 +1496,6 @@ app.get("/api/stream", (c) => {
     }
   });
 });
-
 function sharedText(title: string, text: string, url: string): string {
   const body = text.trim() || title.trim();
   const link = url.trim();
@@ -1632,14 +1504,12 @@ function sharedText(title: string, text: string, url: string): string {
   }
   return body || link;
 }
-
 async function submitShared(c: Context, title: string, text: string, url: string) {
   const message = sharedText(title, text, url);
   if (message.length === 0) return c.redirect("/", 303);
   await chat.submit(message);
   return c.redirect("/", 303);
 }
-
 app.post("/share", async (c) => {
   const body = await c.req.parseBody();
   return submitShared(
@@ -1649,7 +1519,6 @@ app.post("/share", async (c) => {
     typeof body.url === "string" ? body.url : "",
   );
 });
-
 app.get("/share", async (c) => {
   return submitShared(
     c,
@@ -1658,7 +1527,6 @@ app.get("/share", async (c) => {
     c.req.query("url") ?? "",
   );
 });
-
 const indexPath = resolve(clientDir, "index.html");
 const serveIndex = async (c: Context) => {
   try {
@@ -1677,16 +1545,11 @@ const serveIndex = async (c: Context) => {
     return c.text("Client build not found. Run `npm run build` before starting the server.", 503);
   }
 };
-
 app.get("/", serveIndex);
 app.get("/activity", serveIndex);
 app.get("/activity/", serveIndex);
 app.get("/events", serveIndex);
 app.get("/events/", serveIndex);
-// A push carries a page route, so a document request to /tasks or /chat must
-// boot the app shell and let the client pager take over. A task detail route is
-// the path alias of the task-plan hash route. Unknown paths still fall through
-// to serveStatic and a real 404.
 app.get("/tasks/:id", serveIndex);
 app.get("/tasks/:id/", serveIndex);
 for (const id of PAGE_IDS) {
@@ -1694,7 +1557,6 @@ for (const id of PAGE_IDS) {
   app.get(path, serveIndex);
   app.get(`${path}/`, serveIndex);
 }
-
 app.get("/manifest.webmanifest", async (c) => {
   try {
     let manifest = await readFile(resolve(clientDir, "manifest.webmanifest"), "utf8");
@@ -1711,7 +1573,6 @@ app.get("/manifest.webmanifest", async (c) => {
     return c.notFound();
   }
 });
-
 app.get("/sw.js", async (c) => {
   try {
     const worker = await readFile(resolve(clientDir, "sw.js"), "utf8");
@@ -1723,9 +1584,7 @@ app.get("/sw.js", async (c) => {
     return c.notFound();
   }
 });
-
 app.use("/*", serveStatic({ root: clientDir }));
-
 const server = serve({ fetch: app.fetch, port }, (info) => {
   console.log(`pi-ui listening on http://localhost:${info.port}`);
   console.log(`working directory: ${cwd}`);
@@ -1760,14 +1619,8 @@ const server = serve({ fetch: app.fetch, port }, (info) => {
   }
   console.log(`tools: ${toolParts.join(" + ")}`);
 });
-
-/**
- * One line every five minutes naming what the process holds. The heap sits under a
- * container-derived cap, and reaching it turned a send into a 700 ms GC pause; these
- * numbers are what tell the next report of slowness apart from a guess.
- */
-const MEMORY_LOG_MS = 5 * 60_000;
-const megabytes = (bytes: number) => Math.round(bytes / 1_048_576);
+const MEMORY_LOG_MS = 5 * 60000;
+const megabytes = (bytes: number) => Math.round(bytes / 1048576);
 function logMemory(): void {
   const usage = process.memoryUsage();
   const counts = chat.memoryReport();
@@ -1782,7 +1635,6 @@ function logMemory(): void {
 const memoryLog = setInterval(logMemory, MEMORY_LOG_MS);
 memoryLog.unref?.();
 logMemory();
-
 let shuttingDown = false;
 async function shutdown(): Promise<void> {
   clearInterval(memoryLog);
@@ -1809,8 +1661,7 @@ async function shutdown(): Promise<void> {
     console.error("[pi] shutdown failed", error);
   }
   server.close(() => process.exit(0));
-  setTimeout(() => process.exit(0), 2_000).unref();
+  setTimeout(() => process.exit(0), 2000).unref();
 }
-
 process.on("SIGINT", () => void shutdown());
 process.on("SIGTERM", () => void shutdown());

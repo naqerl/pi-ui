@@ -2,21 +2,17 @@ import { readFile } from "node:fs/promises";
 import { buildIndexMap, MAP_BEGIN, MAP_END } from "./index-map.js";
 import { describeScope, scopeOf, slugify } from "./scopes.js";
 import { isCli, MemoryStore, rootFromArgs, todayIso } from "./store.js";
-
 export const MAX_TOPIC_CHARS = 8000;
-
 export interface SourceSection {
   readonly title: string;
   readonly body: string;
 }
-
 export interface PlannedTopic {
   readonly scope: string;
   readonly file: string;
   readonly title: string;
   readonly body: string;
 }
-
 export interface MigrationPlan {
   readonly sourceChars: number;
   readonly preamble: string;
@@ -24,9 +20,14 @@ export interface MigrationPlan {
   readonly topics: readonly PlannedTopic[];
   readonly movedChars: number;
 }
-
-function parseSections(raw: string): { preamble: string; sections: SourceSection[] } {
-  const marks: Array<{ title: string; start: number }> = [];
+function parseSections(raw: string): {
+  preamble: string;
+  sections: SourceSection[];
+} {
+  const marks: Array<{
+    title: string;
+    start: number;
+  }> = [];
   const re = /^## (.+)$/gm;
   for (let match = re.exec(raw); match !== null; match = re.exec(raw)) {
     marks.push({ title: (match[1] ?? "").trim(), start: match.index });
@@ -39,7 +40,6 @@ function parseSections(raw: string): { preamble: string; sections: SourceSection
   });
   return { preamble, sections };
 }
-
 function splitOnParagraphs(body: string): string[] {
   const paragraphs = body.split(/\n\s*\n/);
   const parts: string[] = [];
@@ -50,8 +50,6 @@ function splitOnParagraphs(body: string): string[] {
       buffer = "";
     }
     buffer += `${paragraph}\n\n`;
-    // A single paragraph can itself exceed the cap; it stays whole rather than
-    // losing a character to an arbitrary cut.
     if (buffer.length > MAX_TOPIC_CHARS) {
       parts.push(buffer);
       buffer = "";
@@ -60,12 +58,17 @@ function splitOnParagraphs(body: string): string[] {
   if (buffer.trim().length > 0) parts.push(buffer);
   return parts;
 }
-
-function carve(section: SourceSection): Array<{ title: string; body: string }> {
+function carve(section: SourceSection): Array<{
+  title: string;
+  body: string;
+}> {
   if (section.body.length <= MAX_TOPIC_CHARS) return [section];
   let parts = section.body.split(/^(?=#{1,3} )/m).filter((part) => part.trim().length > 0);
   if (parts.length <= 1) parts = splitOnParagraphs(section.body);
-  const carved: Array<{ title: string; body: string }> = [];
+  const carved: Array<{
+    title: string;
+    body: string;
+  }> = [];
   for (const part of parts) {
     const heading = (part.match(/^#{1,3} (.+)$/m) ?? [])[1]?.trim();
     const title =
@@ -82,11 +85,16 @@ function carve(section: SourceSection): Array<{ title: string; body: string }> {
   }
   return carved;
 }
-
 export function planMigration(raw: string): MigrationPlan {
   const { preamble, sections } = parseSections(raw);
   const inline = sections.filter((section) => /^Standing rules\b/i.test(section.title));
-  const buckets = new Map<string, Array<{ title: string; body: string }>>();
+  const buckets = new Map<
+    string,
+    Array<{
+      title: string;
+      body: string;
+    }>
+  >();
   for (const section of sections) {
     if (inline.includes(section)) continue;
     const scope = scopeOf(section.title);
@@ -94,7 +102,6 @@ export function planMigration(raw: string): MigrationPlan {
     list.push(...carve(section));
     buckets.set(scope, list);
   }
-
   const topics: PlannedTopic[] = [];
   const used = new Set<string>();
   for (const [scope, list] of [...buckets].sort(([a], [b]) => a.localeCompare(b))) {
@@ -118,7 +125,6 @@ export function planMigration(raw: string): MigrationPlan {
     movedChars: topics.reduce((sum, topic) => sum + topic.body.length, 0),
   };
 }
-
 function indexOnlyMemory(plan: MigrationPlan): string {
   const preamble = plan.preamble.trimEnd();
   const head =
@@ -133,16 +139,19 @@ function indexOnlyMemory(plan: MigrationPlan): string {
       : "## Standing rules\n\n(none yet)";
   return `${head}\n\n${note}\n\n${rules}\n\n${MAP_BEGIN}\n## Memory map\n\n(no topics yet)\n${MAP_END}\n`;
 }
-
 export interface MigrationResult {
   readonly applied: boolean;
   readonly plan: MigrationPlan;
-  readonly scopes: ReadonlyArray<{ scope: string; count: number }>;
+  readonly scopes: ReadonlyArray<{
+    scope: string;
+    count: number;
+  }>;
 }
-
 export async function migrateMemory(
   store: MemoryStore,
-  options: { apply?: boolean } = {},
+  options: {
+    apply?: boolean;
+  } = {},
 ): Promise<MigrationResult> {
   const raw = await readFile(store.memoryFile, "utf8");
   const plan = planMigration(raw);
@@ -157,7 +166,6 @@ export async function migrateMemory(
       scopes: [...counts].map(([scope, count]) => ({ scope, count })),
     };
   }
-
   await store.ensure();
   for (const topic of plan.topics) {
     await store.writeTopic(`topics/${topic.scope}/${topic.file}`, topic.body, {
@@ -178,14 +186,10 @@ export async function migrateMemory(
     scopes: [...counts].map(([scope, count]) => ({ scope, count })),
   };
 }
-
 export function describeMigration(plan: MigrationPlan): string {
   const lines = [
     `source ${plan.sourceChars} chars, ${plan.topics.length} topic file(s)`,
-    `inline: ${plan.inline.length} section(s), ${plan.inline.reduce(
-      (sum, section) => sum + section.body.length,
-      0,
-    )} chars`,
+    `inline: ${plan.inline.length} section(s), ${plan.inline.reduce((sum, section) => sum + section.body.length, 0)} chars`,
   ];
   const byScope = new Map<string, PlannedTopic[]>();
   for (const topic of plan.topics) {
@@ -195,9 +199,7 @@ export function describeMigration(plan: MigrationPlan): string {
   }
   for (const [scope, topics] of [...byScope].sort(([a], [b]) => a.localeCompare(b))) {
     lines.push(
-      `${scope.padEnd(9)} ${String(topics.length).padStart(2)} topics ${String(
-        topics.reduce((sum, topic) => sum + topic.body.length, 0),
-      ).padStart(7)} chars (${describeScope(scope)})`,
+      `${scope.padEnd(9)} ${String(topics.length).padStart(2)} topics ${String(topics.reduce((sum, topic) => sum + topic.body.length, 0)).padStart(7)} chars (${describeScope(scope)})`,
     );
     for (const topic of topics) {
       lines.push(
@@ -207,7 +209,6 @@ export function describeMigration(plan: MigrationPlan): string {
   }
   return lines.join("\n");
 }
-
 if (isCli(import.meta.url)) {
   const apply = process.argv.includes("--apply");
   const store = new MemoryStore(rootFromArgs(process.argv));
