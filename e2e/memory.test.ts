@@ -21,7 +21,6 @@ import {
   todayIso,
 } from "../src/server/memory/store.js";
 import { createMemoryTools, type MemoryWriteRecord } from "../src/server/memory/tools.js";
-
 async function freshStore(t: { after: (fn: () => Promise<void>) => void }): Promise<MemoryStore> {
   const root = await mkdtemp(join(tmpdir(), "pi-memory-"));
   t.after(async () => {
@@ -31,7 +30,6 @@ async function freshStore(t: { after: (fn: () => Promise<void>) => void }): Prom
   await store.ensure();
   return store;
 }
-
 const FIXTURE = `# MEMORY
 
 Operator notes for example.test. Invented fixture, no live install data.
@@ -62,19 +60,15 @@ Short answers first, then a compact rationale. Prefer measured values over adjec
 
 The widget-service queue is drained by a single worker in this fixture.
 `;
-
 async function writeMemory(store: MemoryStore, contents: string): Promise<void> {
   await store.atomicWrite(store.memoryFile, contents);
 }
-
 function nonWhitespace(value: string): string {
   return value.replace(/\s+/g, "");
 }
-
 function isoDaysAgo(days: number): string {
-  return new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+  return new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
 }
-
 test("migrate dry-runs without writing and --apply produces one topic per section", async (t) => {
   const store = await freshStore(t);
   await writeMemory(store, FIXTURE);
@@ -82,7 +76,6 @@ test("migrate dry-runs without writing and --apply produces one topic per sectio
   assert.equal(dry.applied, false);
   assert.equal(dry.plan.topics.length, 5);
   await assert.rejects(readFile(join(store.topicsDir, "INDEX.md"), "utf8"));
-
   const applied = await migrateMemory(store, { apply: true });
   assert.equal(applied.applied, true);
   assert.equal(applied.plan.topics.length, 5);
@@ -100,7 +93,6 @@ test("migrate dry-runs without writing and --apply produces one topic per sectio
   assert.doesNotMatch(memory, /widget API on example\.test/);
   assert.doesNotMatch(memory, /build-box-01 has 4 cpus/);
 });
-
 test("migrate loses no non-whitespace character from the source", async (t) => {
   const store = await freshStore(t);
   await writeMemory(store, FIXTURE);
@@ -123,7 +115,6 @@ test("migrate loses no non-whitespace character from the source", async (t) => {
     nonWhitespace(plan.topics.map((topic) => topic.body).join("")),
   );
 });
-
 test("carve splits an oversized body on headings before paragraph boundaries", async () => {
   let body = "## Project: big-service\n\n";
   for (let index = 0; index < 18; index += 1) {
@@ -142,7 +133,6 @@ test("carve splits an oversized body on headings before paragraph boundaries", a
     await rm(root, { recursive: true, force: true });
   }
 });
-
 test("carve falls back to paragraph boundaries when headings alone cannot split", () => {
   let body = "## Project: paragraph-service\n\n";
   for (let index = 0; index < 40; index += 1) {
@@ -152,7 +142,6 @@ test("carve falls back to paragraph boundaries when headings alone cannot split"
   assert.ok(plan.topics.length > 1);
   assert.ok(plan.topics.every((topic) => topic.body.length <= MAX_TOPIC_CHARS));
 });
-
 test("two index builds are byte-identical and leave the standing rules untouched", async (t) => {
   const store = await freshStore(t);
   await writeMemory(store, FIXTURE);
@@ -176,7 +165,6 @@ test("two index builds are byte-identical and leave the standing rules untouched
   assert.match(twice, /topics\/machines\/INDEX\.md/);
   assert.ok(twice.length < 4000);
 });
-
 test("find ranks an exact token above a prefix-only match and excludes INDEX.md", async (t) => {
   const store = await freshStore(t);
   await writeMemory(store, "# MEMORY\n\n## Standing rules\n\n- none\n");
@@ -201,18 +189,15 @@ test("find ranks an exact token above a prefix-only match and excludes INDEX.md"
   const prefix = await findMemory(store, "verif", { record: false });
   assert.ok(prefix.some((result) => result.title === "Alpha"));
   assert.ok(prefix.some((result) => result.title === "Beta"));
-
   const usage = await store.readUsage();
   await findMemory(store, "unrelated queues");
   const recorded = await store.readUsage();
   assert.ok(Object.keys(recorded.hits).length >= Object.keys(usage.hits).length);
-
   const index = join(store.topicsDir, "projects", "INDEX.md");
   await writeFile(index, `${await readFile(index, "utf8")}\n- [verify](fake.md) — verify\n`);
   const all = await findMemory(store, "verify", { record: false, limit: 20 });
   assert.ok(all.every((result) => !result.rel.endsWith("INDEX.md")));
 });
-
 test("dream attaches a journal block to its best topic", async (t) => {
   const store = await freshStore(t);
   await seedDreamTree(store);
@@ -233,7 +218,6 @@ Operators should watch the widget-service verifier metric during the rollout win
   );
   assert.equal(report.attached.get(target)?.blocks.length, 1);
 });
-
 test("dream flags two near-identical blocks within one target", async (t) => {
   const store = await freshStore(t);
   await seedDreamTree(store);
@@ -258,7 +242,6 @@ The rollout window is watched by the widget-service verifier dashboard every min
   assert.ok(report.duplicates.length >= 1);
   assert.ok(report.duplicates[0]?.score >= 0.7);
 });
-
 test("dream --emit writes one work item per merge target", async (t) => {
   const store = await freshStore(t);
   await seedDreamTree(store);
@@ -283,7 +266,6 @@ Operators should watch the widget-service verifier metric during the rollout win
   assert.match(first, /## Blocks to fold/);
   assert.match(first, /Merge into topics\//);
 });
-
 test("dream --commit archives every daily log except today and records consumed", async (t) => {
   const store = await freshStore(t);
   await writeMemory(store, "# MEMORY\n\n## Standing rules\n\n- none\n");
@@ -315,7 +297,6 @@ test("dream --commit archives every daily log except today and records consumed"
   assert.ok(archived.includes(`${oldOne}.md`));
   assert.ok(archived.includes(`${oldTwo}.md`));
 });
-
 test("a second topic write is a clean overwrite without duplication", async (t) => {
   const store = await freshStore(t);
   const created = await store.createTopic({
@@ -335,7 +316,6 @@ test("a second topic write is a clean overwrite without duplication", async (t) 
   const lines = index.split("\n").filter((line) => line.includes(`](${created.file})`));
   assert.equal(lines.length, 1);
 });
-
 test("appendTopic keeps existing text and front matter and appends in order", async (t) => {
   const store = await freshStore(t);
   const created = await store.createTopic({
@@ -346,7 +326,6 @@ test("appendTopic keeps existing text and front matter and appends in order", as
   const path = join(store.topicsDir, created.rel);
   const before = await readFile(path, "utf8");
   await writeFile(path, before.replace(/^updated: .*$/m, "updated: 2000-01-01"));
-
   const appended = await store.appendTopic(
     created.rel,
     "# Widget service update\n\nthe second fact is new.",
@@ -357,7 +336,6 @@ test("appendTopic keeps existing text and front matter and appends in order", as
   assert.match(appended.body, /the second fact is new/);
   assert.ok(appended.body.indexOf("first fact") < appended.body.indexOf("second fact"));
   assert.match(appended.body, new RegExp(`## ${todayIso()} — Widget service update`));
-
   const raw = await readFile(path, "utf8");
   const parsed = parseFrontMatter(raw);
   assert.equal((raw.match(/^---$/gm) ?? []).length, 2);
@@ -366,7 +344,6 @@ test("appendTopic keeps existing text and front matter and appends in order", as
   assert.match(parsed.body, /the first fact stays put/);
   assert.match(parsed.body, /the second fact is new/);
 });
-
 test("appendTopic creates a missing topic with one valid block", async (t) => {
   const store = await freshStore(t);
   const appended = await store.appendTopic(
@@ -379,7 +356,6 @@ test("appendTopic creates a missing topic with one valid block", async (t) => {
   assert.match(appended.body, new RegExp(`^## ${todayIso()} — Widget cache`));
   assert.match(appended.body, /the cache keeps the last 200 responses/);
   assert.equal((appended.body.match(/^## /gm) ?? []).length, 1);
-
   const raw = await readFile(join(store.topicsDir, appended.rel), "utf8");
   const parsed = parseFrontMatter(raw);
   assert.equal((raw.match(/^---$/gm) ?? []).length, 2);
@@ -387,7 +363,6 @@ test("appendTopic creates a missing topic with one valid block", async (t) => {
   assert.equal(frontMatterValue(parsed.data, "scope"), "projects");
   assert.match(parsed.body, /the cache keeps the last 200 responses/);
 });
-
 test("appendTopic twice produces three ordered blocks and one updated value", async (t) => {
   const store = await freshStore(t);
   const created = await store.createTopic({
@@ -411,7 +386,6 @@ test("appendTopic twice produces three ordered blocks and one updated value", as
     2,
   );
 });
-
 test("appendTopic rebuilds the scope INDEX", async (t) => {
   const store = await freshStore(t);
   const created = await store.createTopic({
@@ -426,7 +400,6 @@ test("appendTopic rebuilds the scope INDEX", async (t) => {
   assert.match(index, new RegExp(`\\[Widget service\\]\\(${created.file}\\)`));
   assert.equal((index.match(new RegExp(`\\]\\(${created.file}\\)`, "g")) ?? []).length, 1);
 });
-
 test("the snapshot is byte-identical across calls without a checkpoint", async (t) => {
   const store = await freshStore(t);
   await writeMemory(store, FIXTURE);
@@ -442,7 +415,6 @@ test("the snapshot is byte-identical across calls without a checkpoint", async (
   const third = await cache.get(store, "first_turn");
   assert.equal(third, first);
 });
-
 test("the snapshot changes after a long-term write", async (t) => {
   const store = await freshStore(t);
   await writeMemory(store, FIXTURE);
@@ -458,7 +430,6 @@ test("the snapshot changes after a long-term write", async (t) => {
   assert.notEqual(after, before);
   assert.match(after, /long_term_write/);
 });
-
 test("the snapshot honours its caps and truncates in the middle", async (t) => {
   const store = await freshStore(t);
   await writeMemory(store, `# MEMORY\n\n${"index line\n".repeat(2000)}`);
@@ -470,7 +441,6 @@ test("the snapshot honours its caps and truncates in the middle", async (t) => {
   assert.ok(middleTruncate("x".repeat(5000), 1800).length <= 1800);
   assert.ok(tailTruncate("y".repeat(5000), 1200).length <= 1200);
 });
-
 test("writeTopic rejects a scope that disagrees with the topic path", async (t) => {
   const store = await freshStore(t);
   const created = await store.createTopic({
@@ -489,7 +459,6 @@ test("writeTopic rejects a scope that disagrees with the topic path", async (t) 
   assert.match(unchanged.body, /original body stays put/);
   assert.deepEqual(await store.scopeIndex("machines"), []);
 });
-
 test("concurrent same-title creates keep both bodies and choose distinct files", async (t) => {
   const store = await freshStore(t);
   const [first, second] = await Promise.all([
@@ -513,7 +482,6 @@ test("concurrent same-title creates keep both bodies and choose distinct files",
     "# Widget service\n\nsecond concurrent body.",
   ]);
 });
-
 test("dream keeps short journal lines and emits the full block text", async (t) => {
   const store = await freshStore(t);
   await seedDreamTree(store);
@@ -538,7 +506,6 @@ widget-service queue fine.
   assert.match(emitted, /verifier rejects unsigned\./);
   assert.match(emitted, /widget-service queue fine\./);
 });
-
 test("a snapshot controller keeps instructions stable on a long-term write", async (t) => {
   const store = await freshStore(t);
   await writeMemory(store, FIXTURE);
@@ -554,7 +521,6 @@ test("a snapshot controller keeps instructions stable on a long-term write", asy
   const second = await controller.refresh();
   assert.equal(second, first);
   assert.equal(applied.length, 1);
-
   await store.createTopic({
     title: "Widget cache",
     body: "# Widget cache\n\nthe cache keeps 200 responses.",
@@ -569,8 +535,6 @@ test("a snapshot controller keeps instructions stable on a long-term write", asy
     "a long-term write rebuilds the cache but not the live instructions",
   );
   assert.ok(third.startsWith("BASE INSTRUCTIONS\n\n"));
-
-  // The cache still saw the write, so the next forced rebuild carries it.
   const fourth = await controller.refresh("compaction");
   assert.notEqual(fourth, third);
   assert.match(fourth, /compaction/);
@@ -580,7 +544,6 @@ test("a snapshot controller keeps instructions stable on a long-term write", asy
   assert.equal(fifth, fourth);
   assert.equal(applied.length, 2, "a later ordinary turn stays stable");
 });
-
 test("a day rollover still reconfigures with the fresh block", async (t) => {
   const store = await freshStore(t);
   await writeMemory(store, FIXTURE);
@@ -596,7 +559,6 @@ test("a day rollover still reconfigures with the fresh block", async (t) => {
   assert.match(next, /day_rollover/);
   assert.equal(applied.length, 2);
 });
-
 test("a successful memory_write reports its path and written text", async (t) => {
   const store = await freshStore(t);
   const writes: MemoryWriteRecord[] = [];
@@ -611,7 +573,6 @@ test("a successful memory_write reports its path and written text", async (t) =>
   assert.ok(write);
   const run = (args: Record<string, unknown>) =>
     write.execute(args as never, {} as never, {} as never);
-
   await run({
     target: "long_term",
     topic: "widget-cache",
@@ -623,17 +584,14 @@ test("a successful memory_write reports its path and written text", async (t) =>
   assert.equal(writes[0]?.title, "Widget cache");
   assert.equal(writes[0]?.chars, "# Widget cache\n\nthe cache keeps 200 responses.".length);
   assert.equal(writes[0]?.updated, todayIso());
-
   await run({ target: "daily", body: "a daily note" });
   assert.equal(writes[1]?.path, `daily/${todayIso()}.md`);
   assert.equal(writes[1]?.text, "a daily note");
   assert.equal(writes[1]?.title, undefined);
-
   await run({ target: "scratchpad", body: "an open item" });
   assert.equal(writes[2]?.path, "SCRATCHPAD.md");
   assert.equal(writes[2]?.text, "an open item");
 });
-
 test("memory_write append adds a block and overwrite still replaces the body", async (t) => {
   const store = await freshStore(t);
   const writes: MemoryWriteRecord[] = [];
@@ -648,7 +606,6 @@ test("memory_write append adds a block and overwrite still replaces the body", a
   assert.ok(write);
   const run = (args: Record<string, unknown>) =>
     write.execute(args as never, {} as never, {} as never);
-
   await run({
     target: "long_term",
     topic: "widget-cache",
@@ -671,11 +628,9 @@ test("memory_write append adds a block and overwrite still replaces the body", a
   assert.match(writes[1]?.text ?? "", new RegExp(`## ${todayIso()} — Widget cache`));
   assert.match(writes[1]?.text ?? "", /the cache now also keeps headers/);
   assert.doesNotMatch(writes[1]?.text ?? "", /the cache keeps 200 responses/);
-
   const body = (await store.readTopic("projects/widget-cache.md")).body;
   assert.match(body, /the cache keeps 200 responses/);
   assert.match(body, /the cache now also keeps headers/);
-
   await run({
     target: "long_term",
     topic: "widget-cache",
@@ -688,7 +643,6 @@ test("memory_write append adds a block and overwrite still replaces the body", a
   assert.doesNotMatch(overwritten, /the cache now also keeps headers/);
   assert.match(overwritten, /the cache was reset/);
 });
-
 test("the memory tool set is the six documented tools", async (t) => {
   const store = await freshStore(t);
   const names = createMemoryTools(store).map((tool) => tool.name);
@@ -701,7 +655,6 @@ test("the memory tool set is the six documented tools", async (t) => {
     "memory_status",
   ]);
 });
-
 async function seedDreamTree(store: MemoryStore): Promise<void> {
   await store.createTopic({
     title: "Widget service",

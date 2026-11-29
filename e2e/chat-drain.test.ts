@@ -4,7 +4,6 @@ import { ChatService } from "../src/server/chat-service.js";
 import { JOB_NOTICE_ENTRY_KIND, TASK_DECISION_ENTRY_KIND } from "../src/server/session.js";
 import type { DurableRunFacts } from "../src/shared/run-health.js";
 import type { StreamMessageDone, StreamNotice } from "../src/shared/types.js";
-
 type InternalChat = {
   runState: string;
   queued: Map<string, unknown>;
@@ -12,10 +11,12 @@ type InternalChat = {
   handleEvent(event: { type: "run_end" }): Promise<void>;
   drainQueuedInputs(facts?: DurableRunFacts): Promise<void>;
 };
-
 function makeChat(facts: DurableRunFacts) {
   const submitted: unknown[] = [];
-  const frames: { event: string; data: unknown }[] = [];
+  const frames: {
+    event: string;
+    data: unknown;
+  }[] = [];
   const conversation = {
     id: 1,
     submit: async (submission: unknown) => {
@@ -27,8 +28,17 @@ function makeChat(facts: DurableRunFacts) {
     {} as never,
     conversation as never,
     {
-      broadcast: (frame: { event: string; data: unknown } | { event: string; data: unknown }[]) =>
-        frames.push(...(Array.isArray(frame) ? frame : [frame])),
+      broadcast: (
+        frame:
+          | {
+              event: string;
+              data: unknown;
+            }
+          | {
+              event: string;
+              data: unknown;
+            }[],
+      ) => frames.push(...(Array.isArray(frame) ? frame : [frame])),
     } as never,
     undefined,
     false,
@@ -47,7 +57,6 @@ function makeChat(facts: DurableRunFacts) {
   internal.durableRunFacts = async () => facts;
   return { chat, internal, submitted, frames };
 }
-
 test("a finished run starts the inputs it left queued instead of waiting for a nudge", async () => {
   const { chat, internal, submitted } = makeChat({ run: false, inbox: 1, submitting: 0 });
   try {
@@ -59,7 +68,6 @@ test("a finished run starts the inputs it left queued instead of waiting for a n
     await chat.close();
   }
 });
-
 test("a live run or an empty inbox never asks for a continue", async () => {
   for (const facts of [
     { run: true, inbox: 2, submitting: 0 },
@@ -76,7 +84,6 @@ test("a live run or an empty inbox never asks for a continue", async () => {
     }
   }
 });
-
 test("an approval chip is pushed when its entry is placed, before the run ends", async () => {
   const { chat, internal, frames } = makeChat({ run: true, inbox: 0, submitting: 0 });
   try {
@@ -100,7 +107,11 @@ test("an approval chip is pushed when its entry is placed, before the run ends",
         },
       ],
     };
-    await (internal as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent({
+    await (
+      internal as unknown as {
+        handleEvent(event: unknown): Promise<void>;
+      }
+    ).handleEvent({
       type: "message_end",
       entry,
     });
@@ -111,18 +122,34 @@ test("an approval chip is pushed when its entry is placed, before the run ends",
     assert.ok(pushed);
     const message = (pushed.data as StreamMessageDone).message;
     assert.equal(message?.notice?.kind, "decision");
-    const notice = message?.notice as { proposalId?: string } | undefined;
+    const notice = message?.notice as
+      | {
+          proposalId?: string;
+        }
+      | undefined;
     assert.equal(notice?.proposalId, "p1");
   } finally {
     await chat.close();
   }
 });
-
 test("a delivered job result is submitted to the model exactly once", async () => {
   const { chat } = makeChat({ run: true, inbox: 0, submitting: 0 });
-  const calls: Array<{ text: string; entry?: { kind?: string } }> = [];
+  const calls: Array<{
+    text: string;
+    entry?: {
+      kind?: string;
+    };
+  }> = [];
   const internalSubmit = chat as unknown as {
-    submit(text: string, mode: string, options: { entry?: { kind?: string } }): Promise<unknown>;
+    submit(
+      text: string,
+      mode: string,
+      options: {
+        entry?: {
+          kind?: string;
+        };
+      },
+    ): Promise<unknown>;
   };
   internalSubmit.submit = async (text, _mode, options) => {
     calls.push({ text, ...(options.entry === undefined ? {} : { entry: options.entry }) });
@@ -138,7 +165,6 @@ test("a delivered job result is submitted to the model exactly once", async () =
     await chat.close();
   }
 });
-
 test("a queued job notice is pushed with the pending chip's id when placed", async () => {
   const { chat, internal, frames } = makeChat({ run: true, inbox: 0, submitting: 0 });
   try {
@@ -159,7 +185,11 @@ test("a queued job notice is pushed with the pending chip's id when placed", asy
         },
       ],
     };
-    await (internal as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent({
+    await (
+      internal as unknown as {
+        handleEvent(event: unknown): Promise<void>;
+      }
+    ).handleEvent({
       type: "message_end",
       entry,
     });
@@ -175,7 +205,6 @@ test("a queued job notice is pushed with the pending chip's id when placed", asy
     await chat.close();
   }
 });
-
 test("a recorded job notice pushes both its chat chip and its activity row", async () => {
   const { chat, internal, frames } = makeChat({ run: false, inbox: 0, submitting: 0 });
   try {
@@ -188,7 +217,11 @@ test("a recorded job notice pushes both its chat chip and its activity row", asy
         createdAt: "2026-11-11T00:00:00.000Z",
       },
     };
-    await (internal as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent({
+    await (
+      internal as unknown as {
+        handleEvent(event: unknown): Promise<void>;
+      }
+    ).handleEvent({
       type: "entry_appended",
       entry,
     });
@@ -199,7 +232,12 @@ test("a recorded job notice pushes both its chat chip and its activity row", asy
     assert.equal(message?.id, "m-44");
     assert.equal(message?.notice?.kind, "job");
     const activity = frames.find((frame) => frame.event === "activity")?.data as
-      | { activity: { kind: string; id: string } }
+      | {
+          activity: {
+            kind: string;
+            id: string;
+          };
+        }
       | undefined;
     assert.equal(activity?.activity.kind, "job");
     assert.equal(activity?.activity.id, "j-44");
@@ -207,13 +245,11 @@ test("a recorded job notice pushes both its chat chip and its activity row", asy
     await chat.close();
   }
 });
-
 test("an early-returning drain does not poison the next wake", async () => {
   const { chat, internal, submitted } = makeChat({ run: false, inbox: 0, submitting: 0 });
   try {
     internal.runState = "idle";
     internal.queued.set("7", {});
-    // This known-facts pass returns immediately: a live guard must not outlive it.
     await internal.drainQueuedInputs({ run: false, inbox: 0, submitting: 0 });
     assert.deepEqual(submitted, []);
     internal.durableRunFacts = async () => ({ run: false, inbox: 1, submitting: 0 });
@@ -223,12 +259,15 @@ test("an early-returning drain does not poison the next wake", async () => {
     await chat.close();
   }
 });
-
 test("a drain already in flight is shared instead of submitting twice", async () => {
   let release: (() => void) | undefined;
   const { chat, internal, submitted } = makeChat({ run: false, inbox: 1, submitting: 0 });
   const conversation = (
-    chat as unknown as { conversation: { submit(submission: unknown): Promise<unknown> } }
+    chat as unknown as {
+      conversation: {
+        submit(submission: unknown): Promise<unknown>;
+      };
+    }
   ).conversation;
   conversation.submit = async (submission: unknown) => {
     submitted.push(submission);

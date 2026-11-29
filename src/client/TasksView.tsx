@@ -52,58 +52,43 @@ import { useTaskDetailFixture } from "./task-detail-query";
 import { TaskLinkProvider } from "./task-link";
 import { useTaskMedia } from "./use-task-media";
 import { useWide, WIDE_QUERY } from "./use-wide";
-
 export { useWide, WIDE_QUERY };
-
 const LONG_PRESS_MS = 500;
-/** A pointer sequence this long after the menu opened cannot still be the dismissing tap. */
 const CARD_CLICK_IGNORE_MS = 700;
-/** Past days of the done list shown at first; "Show older days" adds this many more. */
 const DAY_PAGE = 7;
-/** TaskRow also renders on its own in tests, where no plan run is live. */
 const EMPTY_PLANNING: ReadonlySet<string> = new Set();
-/** One vertical rhythm for every header and card stack on the tasks page. */
 const TASK_STACK = STACK_8;
-/** Same type as a stats widget section title. */
 const STATS_SECTION_TITLE =
   "text-[11px] tracking-wide text-muted-foreground [overflow-wrap:anywhere]";
-/** Reserve the scrollbar's gutter so content never reflows or slides under the thumb. */
 const SCROLLBAR_GUTTER = "[scrollbar-gutter:stable]";
 const NOOP_TAB_CHANGE = () => {};
-
-/** A painted create whose request failed: the row stays until Retry succeeds. */
 export interface TaskCreateFailure {
   error: string;
   retrying: boolean;
   onRetry: () => void;
 }
-
 interface TasksViewProps {
   tasks: Task[];
-  /** Task ids whose plan agent currently has a live run. */
   planning?: readonly string[];
   activity?: TaskActivity;
   ready: boolean;
   footerClearance: number;
   onLedger: (ledger: TaskLedger) => void;
-  /** A task id another page asked to open, with a request count so repeats still open it. */
-  selection?: { id: string; request: number } | null;
-  /** Called on every open, including a deep link and a row a page asked to show. */
+  selection?: {
+    id: string;
+    request: number;
+  } | null;
   onOpenTask?: (id: string) => void;
-  /** Called when the open detail changes, including its close. */
   onTaskDetailChange?: (id: string | null) => void;
-  /** True while a task detail covers the mobile list, so the page composer can hide. */
   onMobileDetailChange?: (open: boolean) => void;
-  /** Which composer belongs in the shared float footer on the Tasks page. */
   onComposerMode?: (mode: "create" | "task-chat" | "task-plan" | "collapsed") => void;
-  /** Failed optimistic creates keyed by their client task id. */
   createFailures?: Record<string, TaskCreateFailure>;
 }
-
-/** Root tasks split into one group per project, A–Z, with "No project" (null) last. */
-export function groupByProject<T extends { project?: string }>(
-  items: T[],
-): Array<[string | null, T[]]> {
+export function groupByProject<
+  T extends {
+    project?: string;
+  },
+>(items: T[]): Array<[string | null, T[]]> {
   const groups = new Map<string, T[]>();
   const names = new Map<string, string>();
   const loose: T[] = [];
@@ -122,17 +107,16 @@ export function groupByProject<T extends { project?: string }>(
   const named = [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
   return loose.length > 0 ? [...named, [null, loose]] : named;
 }
-
-type TaskDetailHistoryState = Record<string, unknown> & { piTaskDetailId?: string };
-
-/** The current history state, when it is an object we can add the detail marker to. */
+type TaskDetailHistoryState = Record<string, unknown> & {
+  piTaskDetailId?: string;
+};
 function taskDetailHistory(): TaskDetailHistoryState | null {
   const state: unknown = window.history.state;
   return state !== null && typeof state === "object" ? (state as TaskDetailHistoryState) : null;
 }
-
-/** One pointerdown/up/click sequence; the token is shared by every handler on that event. */
-type CardPointerToken = { sequence: number };
+type CardPointerToken = {
+  sequence: number;
+};
 type CardClickGuard = {
   pointer: CardPointerToken | null;
   ignore: CardPointerToken | null;
@@ -140,7 +124,6 @@ type CardClickGuard = {
 };
 let cardPointerSequence = 0;
 const cardPointerTokens = new WeakMap<Event, CardPointerToken>();
-
 function cardPointerToken(event: Event): CardPointerToken {
   const known = cardPointerTokens.get(event);
   if (known !== undefined) return known;
@@ -148,16 +131,12 @@ function cardPointerToken(event: Event): CardPointerToken {
   cardPointerTokens.set(event, token);
   return token;
 }
-
-/** A local calendar day as `YYYY-MM-DD`, the key the day groups sort and match on. */
 export function dayKey(value: string | Date): string {
   const at = typeof value === "string" ? new Date(value) : value;
   const month = String(at.getMonth() + 1).padStart(2, "0");
   const day = String(at.getDate()).padStart(2, "0");
   return `${at.getFullYear()}-${month}-${day}`;
 }
-
-/** "Today", "Yesterday", or a short weekday and date such as "Thu, Oct 29". */
 export function dayLabel(key: string, now: Date): string {
   if (key === dayKey(now)) return "Today";
   const yesterday = new Date(now);
@@ -167,8 +146,6 @@ export function dayLabel(key: string, now: Date): string {
   const date = new Date(year ?? 1970, (month ?? 1) - 1, day ?? 1);
   return formatDay(date, now.getFullYear());
 }
-
-/** The heading for one done day: "Done today", "Done yesterday", then "Done <date>". */
 export function doneDayLabel(key: string, now: Date): string {
   if (key === dayKey(now)) return "Done today";
   const yesterday = new Date(now);
@@ -178,8 +155,6 @@ export function doneDayLabel(key: string, now: Date): string {
   const date = new Date(year ?? 1970, (month ?? 1) - 1, day ?? 1);
   return `Done ${formatMonthDay(date, now.getFullYear())}`;
 }
-
-/** Items grouped by the local day of `at`, newest day first, keeping each group's order. */
 export function groupByDay<T>(items: T[], at: (item: T) => string): Array<[string, T[]]> {
   const groups = new Map<string, T[]>();
   for (const item of items) {
@@ -190,13 +165,11 @@ export function groupByDay<T>(items: T[], at: (item: T) => string): Array<[strin
   }
   return [...groups.entries()].sort(([a], [b]) => (a < b ? 1 : a > b ? -1 : 0));
 }
-
 function byCompletedDesc(a: Task, b: Task): number {
   const left = a.completedAt ?? a.createdAt;
   const right = b.completedAt ?? b.createdAt;
   return left === right ? 0 : left < right ? 1 : -1;
 }
-
 function Heading({
   children,
   count,
@@ -225,7 +198,6 @@ function Heading({
     </h2>
   );
 }
-
 function Section({
   id,
   title,
@@ -279,7 +251,6 @@ function Section({
     </section>
   );
 }
-
 function ErrorText({
   id,
   className,
@@ -300,7 +271,6 @@ function ErrorText({
     </p>
   );
 }
-
 function Chevron({ open, className }: { open: boolean; className?: string }) {
   return (
     <svg
@@ -321,9 +291,7 @@ function Chevron({ open, className }: { open: boolean; className?: string }) {
     </svg>
   );
 }
-
 export const TasksView = memo(TasksViewImpl);
-
 function TasksViewImpl({
   tasks: incomingTasks,
   planning: planningIds = [],
@@ -344,8 +312,15 @@ function TasksViewImpl({
     typeof window === "undefined" ? null : taskDeepLinkFromLocation(window.location.href),
   );
   const serverTasks = fixtureOn ? mergeFixtureTasks(incomingTasks) : incomingTasks;
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
-  const [problem, setProblem] = useState<{ id: string; message: string } | null>(null);
+  const [menu, setMenu] = useState<{
+    id: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [problem, setProblem] = useState<{
+    id: string;
+    message: string;
+  } | null>(null);
   const [statusPending, setStatusPending] = useState<Record<string, boolean>>({});
   const [openTaskId, setOpenTaskId] = useState<string | null>(() =>
     fixtureOn ? FIXTURE_PLAN_ID : (linkedTask.current?.id ?? null),
@@ -364,17 +339,19 @@ function TasksViewImpl({
   );
   const [reopenTaskId, setReopenTaskId] = useState<string | null>(null);
   const [dayLimit, setDayLimit] = useState(DAY_PAGE);
-  // A decision paints its row before the request returns; null means the row is gone.
   const [optimisticTasks, setOptimisticTasks] = useState<Record<string, Task | null>>({});
   const optimisticSequence = useRef<Record<string, number>>({});
   const cardClickGuard = useRef<CardClickGuard>({ pointer: null, ignore: null, timer: null });
   const lastSelectionRequest = useRef<number | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
-  const returnTo = useRef<{ id: string | null; offset: number; top: number } | null>(null);
+  const returnTo = useRef<{
+    id: string | null;
+    offset: number;
+    top: number;
+  } | null>(null);
   const openTaskIdRef = useRef(openTaskId);
   openTaskIdRef.current = openTaskId;
   const now = new Date();
-
   const tasks = useMemo(
     () =>
       serverTasks.flatMap((task) => {
@@ -424,8 +401,6 @@ function TasksViewImpl({
       const right = b.proposedAt ?? b.createdAt;
       return left === right ? (a.id < b.id ? -1 : 1) : left < right ? -1 : 1;
     });
-  // A failed create is still the operator's problem, including a plan draft that never
-  // reached the server. It must stay in the retryable row instead of a phantom draft.
   const failedTasks = tasks.filter(
     (task) => task.status !== "done" && task.status !== "proposed" && state(task) === "failed",
   );
@@ -434,21 +409,16 @@ function TasksViewImpl({
     .filter((task) => task.parentId === null || !ids.has(task.parentId))
     .sort(rowIndex.compare);
   const hasChildren = (task: Task) => (rowIndex.children.get(task.id)?.length ?? 0) > 0;
-  // A failed leaf already sits under "Needs you"; a failed parent stays in the tree with its subtasks.
   const activeRoots = roots.filter(
     (task) => task.status !== "done" && !(state(task) === "failed" && !hasChildren(task)),
   );
-  // Decisions stay in the project's own list, above its open work. Each block keeps its
-  // existing order; only the concatenation puts proposals first, then drafts, then open.
   const listRoots = [...proposedTasks, ...draftTasks, ...activeRoots];
-  // Work is grouped by project once any task has one; grouped rows drop the label.
   const projectGroups = groupByProject(listRoots);
   const grouped = projectGroups.some(([name]) => name !== null);
   const doneRoots = roots.filter((task) => task.status === "done").sort(byCompletedDesc);
   const days = groupByDay(doneRoots, (task) => task.completedAt ?? task.createdAt);
   const today = dayKey(now);
   if (days.length > 0 && days[0]?.[0] !== today) days.unshift([today, []]);
-
   const apply = async (
     id: string,
     outcome: Promise<TaskOutcome>,
@@ -464,7 +434,6 @@ function TasksViewImpl({
       }
     }
     const next = await outcome;
-    // A newer action for this row owns the result now.
     if (optimisticSequence.current[id] !== sequence) return;
     setOptimisticTasks((current) => {
       if (!(id in current)) return current;
@@ -479,7 +448,6 @@ function TasksViewImpl({
     setProblem((current) => (current?.id === id ? null : current));
     onLedger(next.ledger);
   };
-
   const approve = (task: Task) =>
     void apply(task.id, updateTask(task.id, { status: "open" }), (current) => ({
       ...current,
@@ -487,9 +455,7 @@ function TasksViewImpl({
       proposedAt: null,
     }));
   const dismiss = (task: Task) => void apply(task.id, removeTask(task.id), () => null);
-
   const menuTask = menu === null ? undefined : activeTasks.find((task) => task.id === menu.id);
-  // A failed create only exists on the client until Retry succeeds; its pending id has no detail.
   const openTask =
     openTaskId === null || createFailures?.[openTaskId] !== undefined
       ? undefined
@@ -497,12 +463,8 @@ function TasksViewImpl({
   const detailTaskId = openTask?.id ?? null;
   const reopenTask =
     reopenTaskId === null ? undefined : tasks.find((task) => task.id === reopenTaskId);
-  // A narrow detail is a history entry of its own, so the OS back gesture closes
-  // it. Replacing an open detail keeps one entry, not a stack of them.
   const openDetail = useCallback(
     (id: string) => {
-      // Every fresh open starts on its linked tab, or Plan. The tab a previous
-      // visit left behind must not decide what the footer does on this one.
       if (openTaskIdRef.current !== id) {
         setDetailTabByTask({
           taskId: id,
@@ -511,11 +473,12 @@ function TasksViewImpl({
       }
       if (!wide) {
         const page = pageRef.current;
-        // Only the list -> detail step owns a return position. Opening a child
-        // from a parent detail keeps pointing at the original list position.
         if (openTaskIdRef.current === null && page !== null) {
           const pageRect = page.getBoundingClientRect();
-          let anchor: { id: string; offset: number } | null = null;
+          let anchor: {
+            id: string;
+            offset: number;
+          } | null = null;
           for (const card of page.querySelectorAll<HTMLElement>("[data-task-card]")) {
             const row = card.closest<HTMLElement>('li[data-testid^="task-"]');
             const testId = row?.dataset.testid;
@@ -547,31 +510,22 @@ function TasksViewImpl({
     },
     [onOpenTask, wide],
   );
-
-  // A deep link starts as open-task state rather than going through openDetail; it is
-  // still a task the operator opened here, so the recent ring learns it too.
   useEffect(() => {
     const link = linkedTask.current;
     if (link !== null) onOpenTask?.(link.id);
   }, [onOpenTask]);
-
-  // The chat asks for a task by id after moving the pager to this page. The request count
-  // lets the same id open again without the wide layout's first-row default replacing it.
   useEffect(() => {
     if (selection === null || lastSelectionRequest.current === selection.request) return;
     lastSelectionRequest.current = selection.request;
     openDetail(selection.id);
   }, [openDetail, selection]);
-
   useEffect(() => {
     onMobileDetailChange?.(!wide && openTaskId !== null);
     return () => onMobileDetailChange?.(false);
   }, [onMobileDetailChange, openTaskId, wide]);
-
   useEffect(() => {
     onTaskDetailChange?.(detailTaskId);
   }, [detailTaskId, onTaskDetailChange]);
-
   const closeDetail = useCallback(() => {
     if (!wide && taskDetailHistory()?.piTaskDetailId !== undefined) {
       window.history.back();
@@ -579,13 +533,10 @@ function TasksViewImpl({
     }
     setOpenTaskId(null);
   }, [wide]);
-
   useEffect(() => {
     const onPop = (event: PopStateEvent) => {
       if (wide) return;
       const state = event.state as TaskDetailHistoryState | null;
-      // Our own detail entry can surface as a popstate around a pager or a
-      // replaceState; only a genuine back to an entry without this detail closes it.
       setOpenTaskId((current) =>
         current !== null && state?.piTaskDetailId === current ? current : null,
       );
@@ -593,28 +544,23 @@ function TasksViewImpl({
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, [wide]);
-
   useEffect(() => {
     if (!ready) return;
     if (openTaskId !== null && !tasks.some((task) => task.id === openTaskId)) {
       setOpenTaskId(null);
     }
   }, [openTaskId, ready, tasks]);
-
   useEffect(() => {
     if (fixtureOn) {
       openDetail(FIXTURE_PLAN_ID);
       return;
     }
-    // A notification's task link owns the first render. Later layout changes
-    // keep the existing narrow-list behaviour.
     if (!wide && linkedTask.current?.id === openTaskIdRef.current) {
       linkedTask.current = null;
       return;
     }
     if (!wide) setOpenTaskId(null);
   }, [wide, fixtureOn, openDetail]);
-
   useEffect(() => {
     const openLinkedTask = () => {
       const link =
@@ -624,7 +570,6 @@ function TasksViewImpl({
     window.addEventListener("hashchange", openLinkedTask);
     return () => window.removeEventListener("hashchange", openLinkedTask);
   }, [openDetail]);
-
   const armCardClickIgnore = useCallback((token: CardPointerToken) => {
     const guard = cardClickGuard.current;
     guard.ignore = token;
@@ -634,23 +579,18 @@ function TasksViewImpl({
       if (guard.ignore === token) guard.ignore = null;
     }, CARD_CLICK_IGNORE_MS);
   }, []);
-
   useEffect(() => {
     return () => {
       const timer = cardClickGuard.current.timer;
       if (timer !== null) window.clearTimeout(timer);
     };
   }, []);
-
   useEffect(() => {
     if (menu === null) return;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Node)) return;
       if (document.getElementById("task-menu")?.contains(target)) return;
-      // A tap that only dismisses the menu must not also open the row. The token
-      // belongs to this pointer sequence, so a missing click cannot poison the
-      // next tap, which carries a new token.
       if (target instanceof Element && target.closest("[data-task-card]") !== null) {
         armCardClickIgnore(cardPointerToken(event));
       } else if (cardClickGuard.current.ignore !== null) {
@@ -670,21 +610,17 @@ function TasksViewImpl({
       document.removeEventListener("keydown", onKey);
     };
   }, [armCardClickIgnore, menu]);
-
   useEffect(() => {
     if (openTaskId === null || menu !== null) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       const target = event.target;
-      // Title, body, and other fields use Escape to cancel an edit.
       if (
         target instanceof HTMLElement &&
         target.closest("input, textarea, select, [contenteditable='true']") !== null
       ) {
         return;
       }
-      // Capture while a portaled menu still exists so Escape closes the menu,
-      // not the task detail behind it.
       if (
         document.querySelector(
           "[data-slot='dropdown-menu-content'], [data-testid='task-detail-menu-content'], [data-testid='task-project-menu']",
@@ -697,7 +633,6 @@ function TasksViewImpl({
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
   }, [closeDetail, openTaskId, menu]);
-
   const openMenu = (id: string, x: number, y: number) => {
     if (createFailures?.[id] !== undefined) return;
     setMenu({ id, x, y });
@@ -726,7 +661,6 @@ function TasksViewImpl({
       });
     }
   };
-
   const rowProps = {
     tasks: activeTasks,
     index: rowIndex,
@@ -743,7 +677,6 @@ function TasksViewImpl({
     showProject: true,
     createFailures,
   };
-
   const card = (task: Task, showProject: boolean) =>
     task.status === "proposed" || task.status === "planning" ? (
       <ProposedTask
@@ -759,7 +692,6 @@ function TasksViewImpl({
     ) : (
       <TaskRow key={task.id} task={task} depth={0} {...rowProps} showProject={showProject} />
     );
-
   const list = (
     <div
       className={cn(TASK_STACK, "min-w-0", ready && tasks.length === 0 && "flex h-full min-h-0")}
@@ -838,7 +770,6 @@ function TasksViewImpl({
       )}
     </div>
   );
-
   const detail =
     openTask === undefined ? null : (
       <TaskDetail
@@ -869,7 +800,6 @@ function TasksViewImpl({
         }}
       />
     );
-
   const mobilePlan = !wide && openTask !== undefined && detailTab === "plan";
   const composerMode: "create" | "task-chat" | "task-plan" | "collapsed" =
     openTask === undefined
@@ -879,11 +809,7 @@ function TasksViewImpl({
         : openTask.status === "done"
           ? "collapsed"
           : "task-chat";
-
   const detailOpen = openTaskId !== null;
-
-  // A narrow detail and the list share one scroller. Open the detail at its top,
-  // then put the list back under the same card when the detail closes.
   useLayoutEffect(() => {
     const page = pageRef.current;
     if (page === null) return;
@@ -910,9 +836,6 @@ function TasksViewImpl({
     const frame = window.requestAnimationFrame(restore);
     return () => window.cancelAnimationFrame(frame);
   }, [detailOpen]);
-
-  // The browser keeps its own scroll for a history entry. A narrow detail owns
-  // the scroll while it is present, so stop the back navigation from fighting it.
   useEffect(() => {
     if (wide || !detailOpen) return;
     const previous = window.history.scrollRestoration;
@@ -921,14 +844,12 @@ function TasksViewImpl({
       window.history.scrollRestoration = previous;
     };
   }, [detailOpen, wide]);
-
   useLayoutEffect(() => {
     onComposerMode?.(composerMode);
   }, [composerMode, onComposerMode]);
   useLayoutEffect(() => {
     return () => onComposerMode?.("create");
   }, [onComposerMode]);
-
   const content = (
     <div
       className={cn(
@@ -941,7 +862,6 @@ function TasksViewImpl({
       data-layout={wide ? "split" : "stack"}
       ref={pageRef}
     >
-      {/* Pane step is 8px; the list's mr-lg leaves 16px only at the section boundary. */}
       <div
         className={
           wide
@@ -1035,14 +955,12 @@ function TasksViewImpl({
         )}
     </div>
   );
-
   return (
     <TaskLinkProvider tasks={tasks} openTask={openDetail}>
       {content}
     </TaskLinkProvider>
   );
 }
-
 function Group({
   testId,
   label,
@@ -1093,8 +1011,6 @@ function Group({
     </Collapsible>
   );
 }
-
-/** What a task and all its subtasks measured, summed. */
 export function subtreeMeasured(
   tasks: Task[],
   id: string,
@@ -1120,23 +1036,18 @@ export function subtreeMeasured(
   visit(id);
   return sum;
 }
-
 function measuredSummary(measured: TaskMeasured | undefined): string {
   if (measured === undefined || measured.runs === 0) return "";
   const parts = [formatActiveTime(measured.activeMs)];
   if (measured.tokens > 0) parts.push(`${formatTokenCount(measured.tokens)} tokens`);
   return parts.join(" · ");
 }
-
 function failureLabel(trace: TaskTrace | undefined): string {
   return trace?.lastRun?.outcome === "interrupted" ? "Interrupted" : "Failed";
 }
-
-/** The short task id, the handle cards and the detail share. */
 export function shortTaskId(id: string): string {
   return id.slice(0, 4);
 }
-
 function TaskIdChip({ id, className }: { id: string; className?: string }) {
   return (
     <span
@@ -1154,8 +1065,6 @@ function TaskIdChip({ id, className }: { id: string; className?: string }) {
     </span>
   );
 }
-
-/** How many times a task has come back, shown beside its id. */
 function ReopenBadge({ task, testId }: { task: Task; testId?: string }) {
   const count = task.reopens?.length ?? 0;
   if (count === 0) return null;
@@ -1171,8 +1080,6 @@ function ReopenBadge({ task, testId }: { task: Task; testId?: string }) {
     </Badge>
   );
 }
-
-/** The quiet marker that says a working badge has not been touched for over an hour. */
 function StaleMarker({ id }: { id: string }) {
   return (
     <Badge
@@ -1184,8 +1091,6 @@ function StaleMarker({ id }: { id: string }) {
     </Badge>
   );
 }
-
-/** The status word for a badge, or null for a plain open task. */
 export function stateBadge(state: TaskState, trace: TaskTrace | undefined): string | null {
   switch (state) {
     case "working":
@@ -1206,8 +1111,6 @@ export function stateBadge(state: TaskState, trace: TaskTrace | undefined): stri
       return null;
   }
 }
-
-/** The compact row badge that says the plan agent is waiting for the operator's answers. */
 function TaskQuestionsBadge({
   taskId,
   count,
@@ -1231,8 +1134,6 @@ function TaskQuestionsBadge({
     </Badge>
   );
 }
-
-/** The one muted line under a row's title, or "" for none. */
 function rowNote(
   task: Task,
   tasks: Task[],
@@ -1270,7 +1171,6 @@ function rowNote(
       return subtasks;
   }
 }
-
 export function TaskRow({
   task,
   tasks,
@@ -1294,20 +1194,22 @@ export function TaskRow({
   task: Task;
   tasks: Task[];
   index?: TaskIndex;
-  /** Task ids whose plan agent currently has a live run. */
   planning?: ReadonlySet<string>;
   activity: TaskActivity | undefined;
   state: (task: Task) => TaskState;
   depth: number;
   flat?: boolean;
-  /** A row in the done-by-day list: no status badge, the day already says it. */
   history?: boolean;
-  /** Name the project on the row, for lists not already grouped by project. */
   showProject?: boolean;
   selectedId: string | null;
-  cardClickGuard: { current: CardClickGuard };
+  cardClickGuard: {
+    current: CardClickGuard;
+  };
   armCardClickIgnore: (token: CardPointerToken) => void;
-  problem: { id: string; message: string } | null;
+  problem: {
+    id: string;
+    message: string;
+  } | null;
   menuTaskId: string | null;
   onOpenMenu: (id: string, x: number, y: number) => void;
   onOpen: (id: string) => void;
@@ -1329,7 +1231,6 @@ export function TaskRow({
   const selected = selectedId === task.id;
   const trace = activity?.traces[task.id];
   const badge = history || (done && depth > 0) ? null : stateBadge(current, trace);
-  // The per-task field is the durable snapshot; the id set carries live broadcasts.
   const planningLive =
     (planning.has(task.id) || task.planning === true) &&
     (isActiveStatus(task.status) || task.status === "planning");
@@ -1341,7 +1242,6 @@ export function TaskRow({
     `task-id-${task.id}`,
     notice !== null || createFailure !== null ? `task-error-${task.id}` : null,
   ].filter((id) => id !== null);
-
   const clearPress = () => {
     if (press.current === null) return;
     window.clearTimeout(press.current);
@@ -1350,13 +1250,11 @@ export function TaskRow({
   const openMenu = (x: number, y: number) => {
     onOpenMenu(task.id, x, y);
   };
-
   useEffect(() => {
     return () => {
       if (press.current !== null) window.clearTimeout(press.current);
     };
   }, []);
-
   return (
     <li
       className="min-w-0"
@@ -1365,7 +1263,6 @@ export function TaskRow({
       data-pending-task={task.id.startsWith("pending-") ? "true" : undefined}
       data-create-failed={createFailure !== null ? "true" : undefined}
     >
-      {/* biome-ignore lint/a11y/useSemanticElements: the card is a row of block content. */}
       <div
         data-task-card=""
         role="button"
@@ -1410,8 +1307,6 @@ export function TaskRow({
           const guard = cardClickGuard.current;
           const suppress = guard.ignore !== null && guard.ignore === guard.pointer;
           clearPress();
-          // Only the gesture that opened or dismissed a menu suppresses its
-          // pointerup; a plain tap must keep the browser's following click.
           if (suppress) event.preventDefault();
         }}
         onPointerCancel={clearPress}
@@ -1539,7 +1434,6 @@ export function TaskRow({
     </li>
   );
 }
-
 export function ProposedTask({
   task,
   showProject,
@@ -1554,12 +1448,9 @@ export function ProposedTask({
   selected: boolean;
   notice: string | null;
   onOpen: () => void;
-  /** A plan draft is approved into open work, not a proposed idea. */
   draft?: boolean;
-  /** The plan agent has a live run, so the decision tag is not yet the operator's turn. */
   planningLive?: boolean;
 }) {
-  // The task's own field is the durable plan-run state; the prop carries live broadcasts.
   const live = planningLive || task.planning === true;
   return (
     <li
@@ -1567,7 +1458,6 @@ export function ProposedTask({
       data-state={draft ? "planning" : "proposed"}
       className="min-w-0"
     >
-      {/* biome-ignore lint/a11y/useSemanticElements: the title may hold inline markdown links. */}
       <div
         data-task-card=""
         role="button"
@@ -1625,8 +1515,6 @@ export function ProposedTask({
     </li>
   );
 }
-
-/** One clipped line of card metadata: markers, project, times and the task id. */
 function TaskCardMeta({
   task,
   project,
@@ -1635,7 +1523,6 @@ function TaskCardMeta({
 }: {
   task: Task;
   project?: string;
-  /** Keep the extra chip on the existing meta line even at phone width. */
   planning?: boolean;
   children?: ReactNode;
 }) {
@@ -1662,8 +1549,6 @@ function TaskCardMeta({
     </span>
   );
 }
-
-/** The compact created/closed clock on a task card; the detail keeps the long form. */
 export function TaskCardTimes({ task }: { task: Task }) {
   const created = formatTime(task.createdAt);
   const createdFull = formatDateTime(task.createdAt);
@@ -1690,8 +1575,6 @@ export function TaskCardTimes({ task }: { task: Task }) {
     </span>
   );
 }
-
-/** Created and closed instants of a task, in the browser's own zone. */
 export function TaskTimes({ task }: { task: Task }) {
   const created = formatDateTime(task.createdAt);
   const closed =
@@ -1714,7 +1597,6 @@ export function TaskTimes({ task }: { task: Task }) {
     </span>
   );
 }
-
 export function TaskDetail({
   task,
   tasks,
@@ -1739,9 +1621,7 @@ export function TaskDetail({
   state: TaskState;
   trace: TaskTrace | undefined;
   wide: boolean;
-  /** Bottom clearance for the plan scroller while the dock floats over it. */
   dockClearance?: number;
-  /** This task's plan agent currently has a live run. */
   planning?: boolean;
   statusPending?: boolean;
   notice: string | null;
@@ -1752,7 +1632,6 @@ export function TaskDetail({
   onApprove: () => void;
   onDismiss: () => void;
   onRemove: () => void;
-  /** Called after an inline edit saves, so the tasks page takes the new ledger. */
   onLedger?: (ledger: TaskLedger) => void;
 }) {
   const [editingTitle, setEditingTitle] = useState(false);
@@ -1760,7 +1639,6 @@ export function TaskDetail({
   const [titleError, setTitleError] = useState<string | null>(null);
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const titleBusy = useRef(false);
-
   const [editingBody, setEditingBody] = useState(false);
   const [bodyDraft, setBodyDraft] = useState(task.body ?? "");
   const [bodyError, setBodyError] = useState<string | null>(null);
@@ -1768,7 +1646,6 @@ export function TaskDetail({
   const bodyEditorRef = useRef<HTMLDivElement>(null);
   const bodyIgnoreBlur = useRef(false);
   const bodyBusy = useRef(false);
-
   const [projectDraft, setProjectDraft] = useState(task.project ?? "");
   const [projectError, setProjectError] = useState<string | null>(null);
   const [projectOpen, setProjectOpen] = useState(false);
@@ -1781,9 +1658,6 @@ export function TaskDetail({
   const projectMatches =
     projectOpen && projectDraft.trim().length > 0 ? projectSuggestions(projects, projectQuery) : [];
   const activeProject = Math.min(projectActive, Math.max(0, projectMatches.length - 1));
-
-  // A different task starts with a clean editor; a saved edit refreshes its draft.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset only when the open task changes
   useEffect(() => {
     setEditingTitle(false);
     setTitleDraft(task.title);
@@ -1795,23 +1669,18 @@ export function TaskDetail({
     setProjectError(null);
     setProjectOpen(false);
   }, [task.id]);
-
   useEffect(() => {
     if (!editingTitle) setTitleDraft(task.title);
   }, [task.title, editingTitle]);
-
   useEffect(() => {
     if (!editingBody) setBodyDraft(task.body ?? "");
   }, [task.body, editingBody]);
-
   useEffect(() => {
     if (!projectBusy.current) setProjectDraft(task.project ?? "");
   }, [task.project]);
-
   useEffect(() => {
     if (editingTitle) titleRef.current?.focus();
   }, [editingTitle]);
-
   useEffect(() => {
     if (!editingBody) return;
     const element = bodyRef.current;
@@ -1819,8 +1688,6 @@ export function TaskDetail({
     element.focus({ preventScroll: true });
     element.setSelectionRange(element.value.length, element.value.length);
   }, [editingBody]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the draft changes the height being measured
   useLayoutEffect(() => {
     if (!editingTitle) return;
     const element = titleRef.current;
@@ -1828,8 +1695,6 @@ export function TaskDetail({
     element.style.height = "0px";
     element.style.height = `${element.scrollHeight}px`;
   }, [editingTitle, titleDraft]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: bodyDraft, wide and bodyError change the height being measured
   useLayoutEffect(() => {
     if (!editingBody) return;
     const element = bodyRef.current;
@@ -1845,7 +1710,6 @@ export function TaskDetail({
       element.style.overflowY = "auto";
     }
   }, [editingBody, bodyDraft, bodyError, wide]);
-
   const saveTitle = async (value = titleDraft) => {
     if (titleBusy.current) return;
     const next = value.trim();
@@ -1876,7 +1740,6 @@ export function TaskDetail({
     setEditingTitle(false);
     onLedger?.(outcome.ledger);
   };
-
   const saveBody = async (value = bodyDraft) => {
     if (bodyBusy.current) return;
     const next = value.trim();
@@ -1904,7 +1767,6 @@ export function TaskDetail({
     setEditingBody(false);
     onLedger?.(outcome.ledger);
   };
-
   const beginBodyEdit = () => {
     if (editingBody) return;
     bodyIgnoreBlur.current = false;
@@ -1912,7 +1774,6 @@ export function TaskDetail({
     setBodyError(null);
     setEditingBody(true);
   };
-
   const saveProject = async (value = projectDraft) => {
     if (projectBusy.current) return;
     const typed = value.trim().replace(/^@/, "");
@@ -1938,7 +1799,6 @@ export function TaskDetail({
     setProjectOpen(false);
     onLedger?.(outcome.ledger);
   };
-
   const acceptProject = (name: string) => {
     setProjectDraft(name);
     setProjectActive(0);
@@ -2035,7 +1895,6 @@ export function TaskDetail({
     return <TaskDetailVariant model={model} />;
   }
 }
-
 function TaskMenu({
   task,
   tasks,
@@ -2047,7 +1906,10 @@ function TaskMenu({
 }: {
   task: Task;
   tasks: Task[];
-  point: { x: number; y: number };
+  point: {
+    x: number;
+    y: number;
+  };
   notice: string | null;
   statusPending: boolean;
   onStatus: (task: Task, status: Task["status"]) => void;
@@ -2059,7 +1921,6 @@ function TaskMenu({
   const top = Math.max(8, Math.min(point.y, window.innerHeight - 200));
   const item =
     "flex min-h-8 w-full items-center rounded-sm px-lg text-left text-sm leading-5 hover:bg-muted";
-
   return (
     <div
       id="task-menu"
@@ -2114,8 +1975,6 @@ function TaskMenu({
     </div>
   );
 }
-
-/** A small prompt for the reason a done task is coming back. */
 function ReopenPrompt({
   task,
   onCancel,
@@ -2131,11 +1990,9 @@ function ReopenPrompt({
   const reasonRef = useRef<HTMLTextAreaElement>(null);
   const trimmed = reason.trim();
   const valid = trimmed.length > 0 && trimmed.length <= TASK_REOPEN_REASON_MAX_LENGTH;
-
   useEffect(() => {
     reasonRef.current?.focus();
   }, []);
-
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -2145,7 +2002,6 @@ function ReopenPrompt({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [onCancel]);
-
   const submit = async () => {
     if (!valid || busy) return;
     setBusy(true);
@@ -2156,7 +2012,6 @@ function ReopenPrompt({
       setBusy(false);
     }
   };
-
   return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-background/60 p-2xl backdrop-blur-sm"

@@ -1,19 +1,13 @@
 #!/usr/bin/env node
-// A stub hub for the restored-subscription tests. It answers the cursor probe
-// differently per stream: one subscription is gone, one has a pre-restart
-// backlog, one is healthy, and one emits a burst that lies about `replayed`.
 import { appendFileSync } from "node:fs";
 import { ProtocolError, Server } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
-
 const logPath = process.env.RESTORE_MCP_LOG;
 const mode = process.env.RESTORE_MCP_MODE === "paged" ? "paged" : "poll";
 const oldTimestamp = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-// A stream can hand over a backlog from its adapter, not only a fresh replay.
 const staleBatchTimestamp = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
-// A restart a moment ago: the missed event is seconds old, so replay is right.
-const recentTimestamp = new Date(Date.now() - 2_000).toISOString();
+const recentTimestamp = new Date(Date.now() - 2000).toISOString();
 const names =
   mode === "paged"
     ? ["first-a", "first-b", "paged-stream"]
@@ -27,22 +21,16 @@ const names =
         "stale-batch-stream",
         "mixed-batch-stream",
         "fresh-batch-stream",
-        // events/poll probes this stream too, and events/subscribe rejects a
-        // name its catalog does not list, so the catalog must include it.
         "flood-stream",
       ];
-
 function log(line) {
   if (logPath !== undefined && logPath.length > 0) appendFileSync(logPath, `${line}\n`);
 }
-
 const server = new Server(
   { name: "restore-mcp", version: "1.0.0" },
   { capabilities: { tools: {}, experimental: { events: {} } } },
 );
-
 server.setRequestHandler("tools/list", async () => ({ tools: [] }));
-
 server.setRequestHandler(
   "events/list",
   { params: z.object({ cursor: z.string().optional() }).passthrough() },
@@ -64,7 +52,6 @@ server.setRequestHandler(
     return { events: names.map(catalog) };
   },
 );
-
 if (mode !== "paged") {
   server.setRequestHandler(
     "events/poll",
@@ -115,8 +102,6 @@ if (mode !== "paged") {
         };
       }
       if (params.name === "flood-stream") {
-        // A busy hub after a short outage: twenty-five events, every one of
-        // them recent. Only the size gives it away as a backlog.
         return {
           events: Array.from({ length: 25 }, (_, index) => ({
             event: {
@@ -140,7 +125,6 @@ if (mode !== "paged") {
     },
   );
 }
-
 server.setRequestHandler(
   "events/stream",
   {
@@ -165,19 +149,15 @@ server.setRequestHandler(
       }
       ctx.mcpReq.signal.addEventListener("abort", () => resolve(), { once: true });
     });
-
     setTimeout(() => {
       void notify("notifications/events/active", {
         cursor: params.cursor ?? null,
-        // Only a client that kept the stale cursor is told its replay is truncated.
         ...(params.name === "old-stream" && params.cursor === "old:42" ? { truncated: true } : {}),
       });
     }, 10);
-
     if (params.name === "old-stream") {
       setTimeout(() => {
         if (params.cursor === "old:42") {
-          // Only a process that kept the stale cursor sees the backlog.
           void notify("notifications/events/event", {
             eventId: "old-stream-backlog",
             name: "old-stream",
@@ -190,7 +170,6 @@ server.setRequestHandler(
         }
       }, 50);
     }
-
     if (params.name === "recent-stream") {
       setTimeout(() => {
         if (params.cursor === "recent:41") {
@@ -205,13 +184,11 @@ server.setRequestHandler(
         void notify("notifications/events/heartbeat", { cursor: "recent-stream:1" });
       }, 50);
     }
-
     if (params.name === "idle-stream") {
       setTimeout(() => {
         void notify("notifications/events/heartbeat", { cursor: "idle:7" });
       }, 50);
     }
-
     if (params.name === "live-stream") {
       setTimeout(() => {
         void notify("notifications/events/event", {
@@ -222,15 +199,13 @@ server.setRequestHandler(
           data: { kind: "live-stream.event", id: "live-1", state: "created" },
         });
         void notify("notifications/events/heartbeat", { cursor: "live-stream:1" });
-      }, 3_000);
+      }, 3000);
     }
-
     if (params.name === "paged-stream") {
       setTimeout(() => {
         void notify("notifications/events/heartbeat", { cursor: params.cursor ?? null });
       }, 50);
     }
-
     if (params.name === "burst-stream") {
       setTimeout(() => {
         for (let index = 1; index <= 22; index += 1) {
@@ -243,9 +218,8 @@ server.setRequestHandler(
           });
         }
         void notify("notifications/events/heartbeat", { cursor: "burst-stream:22" });
-      }, 2_000);
+      }, 2000);
     }
-
     if (params.name.endsWith("-batch-stream")) {
       const prefix = params.name.replace(/-stream$/, "");
       const batch = Array.from({ length: 40 }, (_, index) => {
@@ -265,10 +239,8 @@ server.setRequestHandler(
         void notify("notifications/events/heartbeat", { cursor: `${params.name}:40` });
       }, 500);
     }
-
     await closed;
     return {};
   },
 );
-
 await server.connect(new StdioServerTransport());

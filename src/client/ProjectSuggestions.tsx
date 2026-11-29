@@ -2,16 +2,11 @@ import { type RefObject, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { matchProjects, normalizeProject, sameProject } from "../shared/project";
 import { cn } from "./lib/utils";
-
 const MAX_SUGGESTIONS = 6;
-
 export interface ProjectSuggestion {
   name: string;
-  /** True for a name no task uses yet: accepting it starts a new project. */
   create: boolean;
 }
-
-/** Known projects matching what follows `@`, then "Create" for a new valid name. */
 export function projectSuggestions(
   projects: readonly string[],
   query: string,
@@ -25,8 +20,6 @@ export function projectSuggestions(
   }
   return items;
 }
-
-/** The `@` autocomplete: a listbox floating just above the composer row. */
 export function ProjectSuggestions({
   anchor,
   items,
@@ -40,8 +33,11 @@ export function ProjectSuggestions({
   onHover: (index: number) => void;
   onAccept: (item: ProjectSuggestion) => void;
 }) {
-  const [box, setBox] = useState<{ left: number; top: number; width: number } | null>(null);
-
+  const [box, setBox] = useState<{
+    left: number;
+    top: number;
+    width: number;
+  } | null>(null);
   useLayoutEffect(() => {
     const measure = () => {
       const element = anchor.current;
@@ -60,7 +56,6 @@ export function ProjectSuggestions({
       window.removeEventListener("scroll", measure, true);
     };
   }, [anchor]);
-
   if (box === null) return null;
   return createPortal(
     <div
@@ -72,7 +67,6 @@ export function ProjectSuggestions({
       style={{ left: box.left, top: box.top, width: box.width }}
     >
       {items.map((item, index) => (
-        // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useKeyWithClickEvents: focus stays in the composer; it points here with aria-activedescendant.
         <div
           key={`${item.create ? "new" : "known"}-${item.name}`}
           id={`project-suggestion-${index}`}
@@ -83,7 +77,6 @@ export function ProjectSuggestions({
             "flex min-h-9 cursor-pointer items-center gap-lg rounded-sm px-lg py-md text-sm leading-5 [overflow-wrap:anywhere]",
             index === active && "bg-muted",
           )}
-          // Keep focus (and the phone keyboard) in the composer while tapping a suggestion.
           onPointerDown={(event) => event.preventDefault()}
           onMouseDown={(event) => event.preventDefault()}
           onPointerEnter={() => onHover(index)}

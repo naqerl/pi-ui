@@ -1,8 +1,6 @@
 import { type Browser, beforeEach, describe as describeGroup, test } from "@e2e-dev/web";
 import { expect, type Screen } from "e2e";
-
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
-
 const fixture = {
   conversationId: "chat-page-switch-e2e",
   messages: Array.from({ length: 72 }, (_, index) => ({
@@ -18,8 +16,7 @@ const fixture = {
   usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: 0 },
   context: { tokens: 0, window: null, percent: null },
   tasks: {
-    // Far ahead of the live server so its stream cannot replace this ledger.
-    revision: 1_000_000,
+    revision: 1000000,
     tasks: [
       {
         id: "page-switch-open",
@@ -42,27 +39,24 @@ const fixture = {
     ],
   },
 };
-
 interface Device {
   name: string;
   width: number;
   height: number;
   hasTouch: boolean;
 }
-
 const devices: Device[] = [
   { name: "desktop", width: 1280, height: 900, hasTouch: false },
   { name: "phone", width: 390, height: 844, hasTouch: true },
 ];
-
-/** The built app registers /sw.js, and a worker's requests bypass Playwright routes. */
 async function openThread(
-  app: { open: (path: string) => Promise<void> },
+  app: {
+    open: (path: string) => Promise<void>;
+  },
   browser: Browser,
   screen: Screen,
   device: Device,
 ) {
-  // The dock animation is part of the reported mechanism, so keep motion on.
   await browser.emulateMedia({ reducedMotion: "no-preference" });
   await browser.setViewport({ width: device.width, height: device.height });
   await browser.addInitScript(() => {
@@ -73,8 +67,6 @@ async function openThread(
     });
   });
   if (device.hasTouch) {
-    // The web engine has no context-level hasTouch option; expose the capability the
-    // phone case asks for so touch-only UI code sees a touch device.
     await browser.addInitScript(() => {
       Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 });
       Object.defineProperty(window, "ontouchstart", { configurable: true, value: null });
@@ -86,7 +78,6 @@ async function openThread(
   await app.open("/");
   await expect(screen.getByText("Thread message 71", { exact: false })).toBeVisible();
 }
-
 interface ReadingPosition {
   scrollTop: number;
   scrollHeight: number;
@@ -97,7 +88,6 @@ interface ReadingPosition {
   anchorId: string | null;
   anchorTop: number | null;
 }
-
 function readPosition(browser: Browser): Promise<ReadingPosition | null> {
   return browser.evaluate(() => {
     const scroller = document.querySelector<HTMLElement>('[data-testid="chat-scroller"]');
@@ -128,12 +118,9 @@ function readPosition(browser: Browser): Promise<ReadingPosition | null> {
     };
   });
 }
-
 function describe(label: string, before: ReadingPosition | null, after: ReadingPosition | null) {
   return `${label}: before=${JSON.stringify(before)} after=${JSON.stringify(after)}`;
 }
-
-/** Let the 220 ms dock transition finish before measuring the settled position. */
 async function settleDock(browser: Browser) {
   await browser.evaluate(async () => {
     await new Promise<void>((resolve) => {
@@ -145,7 +132,6 @@ async function settleDock(browser: Browser) {
     return true;
   });
 }
-
 async function pinToEnd(browser: Browser) {
   await browser.evaluate(async () => {
     const scroller = document.querySelector<HTMLElement>('[data-testid="chat-scroller"]');
@@ -162,7 +148,6 @@ async function pinToEnd(browser: Browser) {
     .poll(async () => (await readPosition(browser))?.distance ?? 99)
     .toBeLessThanOrEqual(1);
 }
-
 async function detach(browser: Browser, gap = 300) {
   await browser.evaluate(async (distance) => {
     const scroller = document.querySelector<HTMLElement>('[data-testid="chat-scroller"]');
@@ -178,7 +163,6 @@ async function detach(browser: Browser, gap = 300) {
     .poll(async () => (await readPosition(browser))?.distance ?? 0)
     .toBeGreaterThanOrEqual(gap - 2);
 }
-
 async function switchTo(browser: Browser, screen: Screen, id: string) {
   await screen.getByTestId(`page-dot-${id}`).tap();
   await expect(screen.getByTestId(`page-dot-${id}`)).toHaveAttribute("aria-selected", "true");
@@ -191,7 +175,6 @@ async function switchTo(browser: Browser, screen: Screen, id: string) {
     .toBe(id);
   await settleDock(browser);
 }
-
 async function roundTrip(browser: Browser, screen: Screen, target = "tasks") {
   await switchTo(browser, screen, target);
   await switchTo(browser, screen, "chat");
@@ -200,7 +183,6 @@ describeGroup("page switch scroll restore against one shared app", { serial: tru
   beforeEach(async ({ browser }) => {
     await browser.unrouteAll();
   });
-
   for (const device of devices) {
     test(`${device.name}: a detached reader keeps the same row at the same offset`, async ({
       app,
@@ -212,9 +194,7 @@ describeGroup("page switch scroll restore against one shared app", { serial: tru
       await detach(browser);
       const before = await readPosition(browser);
       expect(before).not.toBeNull();
-
       await roundTrip(browser, screen);
-
       const after = await readPosition(browser);
       expect(after).not.toBeNull();
       expect(

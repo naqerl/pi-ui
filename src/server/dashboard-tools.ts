@@ -7,22 +7,18 @@ import { Type } from "typebox";
 import { CHART_FORMATS, CHART_TYPES, WIDGET_KINDS, WIDGET_SPANS } from "../shared/dashboard.js";
 import { BUILTIN_SOURCES, listSources } from "../shared/dashboard-sources.js";
 import { DashboardError, type DashboardManager } from "./dashboard.js";
-
 function text(value: string, isError = false): ToolExecutionResult {
   return { output: [{ type: "text", text: value }], ...(isError ? { isError: true } : {}) };
 }
-
 function json(value: unknown, isError = false): ToolExecutionResult {
   return text(JSON.stringify(value, null, 1), isError);
 }
-
 function failure(error: unknown): ToolExecutionResult {
   return text(
     error instanceof DashboardError ? error.message : `Dashboard tool failed: ${String(error)}`,
     true,
   );
 }
-
 const KINDS_DOC = `Kinds and their mapping fields (* required):
 - stat: value*, label, delta (number or "+3"; shows a trend arrow), unit, progress (0-100 meter)
 - list: items* (array), key, label, value (paths relative to each item)
@@ -31,7 +27,6 @@ const KINDS_DOC = `Kinds and their mapping fields (* required):
 - markdown: text* (markdown; raw HTML is shown as text)
 - status: items (array) with label, state, detail, key per item; or a single state* and label. States: ok/running/up/healthy… = green, warn/starting/off/pending… = amber, anything else = red.
 list, table and status also take empty (text shown when there are no items).`;
-
 const CHART_DOC = `Sparkline chart spec (all keys except series/reference are optional):
 {type (area|line|bar, default area for every series), color (legacy single-series colour), height (12-400, default 40), legend (default true when more than one series), showTooltip, yDomain ([min,max] or "auto"), y {format: number|currency|percent|bytes, ticks: 0-10, currency: symbol (default €)}, x {labels: string[], format}, series: [{key (1-64 chars), label (≤40), color, type, dashed, fillOpacity (0-1, area default 0.35), stack (≤24)}] (1-6), reference: [{value, label, color, dashed}] (0-4)}.
 Colours default to var(--chart-1) through var(--chart-6), cycling by series index. A reference line defaults to var(--chart-4) and dashed. Series keys index the mapped series data. Colours must be var(--token) references or color-mix(in srgb, …) expressions built from them; literal colours are rejected.
@@ -39,9 +34,7 @@ Examples:
 - two curves, projection dashed: mapping {series:"series", labels:"labels"}, data {series:{actual:[1,4,7], projection:[2,5,9]}, labels:["Mon","Tue","Wed"]}, chart {type:"line", x:{labels:["Mon","Tue","Wed"]}, series:[{key:"actual",label:"Actual",color:"var(--chart-1)"},{key:"projection",label:"Projection",color:"var(--chart-2)",dashed:true}]}
 - stacked bars: mapping {series:"series"}, data {series:{used:[2,3],free:[5,4]}}, chart {type:"bar", series:[{key:"used",label:"Used",stack:"cost"},{key:"free",label:"Free",stack:"cost"}]}
 - threshold line: mapping {series:"spend"}, data {spend:[12,18,31]}, chart {type:"area", y:{format:"currency",ticks:4}, reference:[{value:25,label:"Budget",color:"var(--chart-4)"}]}`;
-
 const MAPPING_DOC = `Mapping values are path expressions into the source data: "a.b", "servers[].name" (one value per element), "items[0]", "items[-1]", "$" for the whole value, "list.length". A value starting with "=" is a literal: "label": "=servers".`;
-
 const SOURCE_DOC = `Sources:
 - {"type":"builtin","name":one of ${listSources()
   .map((spec) => spec.name)
@@ -50,8 +43,6 @@ const SOURCE_DOC = `Sources:
   )}}: live pi-ui data. GET /api/dashboard/sources describes each one and shows a real sample payload. Call dashboard_upsert with a builtin source to see its fields in "sample" too.
 - {"type":"poll","script":"…","intervalSec":60,"timeoutSec":10}: script is the body of an async function (fetch, env, prev, log) that returns JSON. env is the read-only server environment: read tokens from it (e.g. env.HCLOUD_TOKEN), never write them into the script. prev is the last result; log(...) lines come back from dashboard_upsert. Runs in an isolated worker, at least every 30s, only while the dashboard page is open; 10 poll widgets at most, results capped at 128 KB, so return only what the widget shows. A failure keeps the last good value with an error badge; after 5 failures in a row polling backs off and you get one message.
 - {"type":"static"}: data you send with dashboard_push.`;
-
-/** Tools that let the agent build the dashboard page. Not deferred. */
 export function createDashboardTools(dashboard: DashboardManager): ToolRegistration[] {
   return [
     defineTool({
@@ -162,8 +153,6 @@ ${MAPPING_DOC}`,
                     Type.Literal("auto"),
                   ],
                   {
-                    // A tuple schema (`items: [A, B]`) is rejected by the model provider, so the
-                    // pair is described as a two-element array of numbers instead.
                     description: 'Fixed y-axis range as [min, max], or "auto".',
                   },
                 ),

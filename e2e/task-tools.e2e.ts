@@ -1,6 +1,5 @@
 import { type Browser, beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-
 type TaskRead = {
   id: string;
   title: string;
@@ -10,13 +9,14 @@ type TaskRead = {
   releasedAt?: string;
   releaseReason?: string;
 };
-
-// The e2e server and its task store are shared by every test file: leave no tasks behind.
 async function removeTasks(browser: Browser, titles: readonly string[]) {
   await browser.evaluate(async (names) => {
     const matching = async () =>
       (
-        (await (await fetch("/api/tasks")).json()).tasks as Array<{ id: string; title: string }>
+        (await (await fetch("/api/tasks")).json()).tasks as Array<{
+          id: string;
+          title: string;
+        }>
       ).filter((task) => names.includes(task.title));
     for (const task of await matching()) {
       await fetch(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "DELETE" });
@@ -24,7 +24,6 @@ async function removeTasks(browser: Browser, titles: readonly string[]) {
     return null;
   }, titles);
 }
-
 async function createTask(browser: Browser, title: string): Promise<string> {
   return browser.evaluate(async (name) => {
     const response = await fetch("/api/tasks", {
@@ -32,11 +31,12 @@ async function createTask(browser: Browser, title: string): Promise<string> {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ title: name }),
     });
-    const ledger = (await response.json()) as { tasks: TaskRead[] };
+    const ledger = (await response.json()) as {
+      tasks: TaskRead[];
+    };
     return ledger.tasks.find((task) => task.title === name)?.id ?? "";
   }, title);
 }
-
 async function runWorking(
   browser: Browser,
   id: string,
@@ -65,7 +65,10 @@ async function runWorking(
         output = await browser.evaluate(
           async (args) => {
             const state = (await (await fetch("/api/state", { cache: "no-store" })).json()) as {
-              activity?: Array<{ name?: string; output?: string }>;
+              activity?: Array<{
+                name?: string;
+                output?: string;
+              }>;
             };
             const result = (state.activity ?? []).find(
               (entry) =>
@@ -80,7 +83,7 @@ async function runWorking(
         );
         return output !== null;
       },
-      { timeout: 20_000 },
+      { timeout: 20000 },
     )
     .toBe(true);
   expect(output).toContain(title);
@@ -88,7 +91,6 @@ async function runWorking(
   expect(output).toContain(note);
   return output ?? "";
 }
-
 async function runRelease(
   browser: Browser,
   id: string,
@@ -117,7 +119,10 @@ async function runRelease(
         output = await browser.evaluate(
           async (args) => {
             const state = (await (await fetch("/api/state", { cache: "no-store" })).json()) as {
-              activity?: Array<{ name?: string; output?: string }>;
+              activity?: Array<{
+                name?: string;
+                output?: string;
+              }>;
             };
             const result = (state.activity ?? []).find(
               (entry) =>
@@ -132,7 +137,7 @@ async function runRelease(
         );
         return output !== null;
       },
-      { timeout: 20_000 },
+      { timeout: 20000 },
     )
     .toBe(true);
   expect(output).toContain(title);
@@ -140,21 +145,20 @@ async function runRelease(
   expect(output).toContain(`released: ${reason}`);
   return output ?? "";
 }
-
 async function readTask(browser: Browser, id: string): Promise<TaskRead | null> {
   return browser.evaluate(async (taskId) => {
     const state = (await (await fetch("/api/state", { cache: "no-store" })).json()) as {
-      tasks: { tasks: TaskRead[] };
+      tasks: {
+        tasks: TaskRead[];
+      };
     };
     return state.tasks.tasks.find((task) => task.id === taskId) ?? null;
   }, id);
 }
-
 describe("task tool routes against one shared app", { serial: true }, () => {
   beforeEach(async ({ browser }) => {
     await browser.unrouteAll();
   });
-
   test("task_working persists its start, repeats idempotently and clears on close", async ({
     app,
     browser,
@@ -165,7 +169,6 @@ describe("task tool routes against one shared app", { serial: true }, () => {
     await app.open("/?page=tasks");
     const id = await createTask(browser, title);
     expect(id).not.toBe("");
-
     try {
       const first = `first pass ${tag}`;
       await runWorking(browser, id, first, title);
@@ -173,18 +176,14 @@ describe("task tool routes against one shared app", { serial: true }, () => {
       expect(afterFirst?.status).toBe("working");
       expect(typeof afterFirst?.workingSince).toBe("string");
       expect(typeof afterFirst?.lastWorkedAt).toBe("string");
-
-      // Reload the page: the badge comes from the persisted status, not from a live run.
       await app.open("/?page=tasks");
       await expect(screen.getByTestId(`task-${id}`)).toHaveAttribute("data-state", "working");
       await expect(screen.getByTestId(`task-${id}`)).toContainText("Working");
-
       await new Promise((resolve) => setTimeout(resolve, 50));
       await runWorking(browser, id, `second pass ${tag}`, title);
       const afterSecond = await readTask(browser, id);
       expect(afterSecond?.status).toBe("working");
       expect(afterSecond?.workingSince).toBe(afterFirst?.workingSince);
-
       await browser.evaluate(async (taskId) => {
         await fetch(`/api/tasks/${encodeURIComponent(taskId)}`, {
           method: "PATCH",
@@ -201,7 +200,6 @@ describe("task tool routes against one shared app", { serial: true }, () => {
       await removeTasks(browser, [title]);
     }
   });
-
   test("task_release returns a working task to open through the tool route", async ({
     app,
     browser,
@@ -213,11 +211,9 @@ describe("task tool routes against one shared app", { serial: true }, () => {
     await app.open("/?page=tasks");
     const id = await createTask(browser, title);
     expect(id).not.toBe("");
-
     try {
       await runWorking(browser, id, `first pass ${tag}`, title);
       expect((await readTask(browser, id))?.status).toBe("working");
-
       await runRelease(browser, id, reason, title);
       const released = await readTask(browser, id);
       expect(released?.status).toBe("open");
@@ -225,8 +221,6 @@ describe("task tool routes against one shared app", { serial: true }, () => {
       expect(typeof released?.releasedAt).toBe("string");
       expect(released?.workingSince).toBeUndefined();
       expect(released?.lastWorkedAt ?? null).toBeNull();
-
-      // The release's own attributed call must not revive the badge after it was cleared.
       await app.open("/?page=tasks");
       await expect(screen.getByTestId(`task-${id}`)).toHaveAttribute("data-state", "ready");
       await expect(screen.getByTestId(`task-badge-${id}`)).toHaveCount(0);

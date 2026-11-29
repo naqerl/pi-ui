@@ -18,7 +18,6 @@ import { groupTimeline } from "./timeline-groups";
 import { useStickToBottom } from "./use-stick-to-bottom";
 import { useTaskChat } from "./use-task-chat";
 import { taskStatusWord } from "./working-state";
-
 export function TaskAgentChat({
   task,
   projects,
@@ -29,13 +28,9 @@ export function TaskAgentChat({
 }: {
   task: Task;
   projects: string[];
-  /** `pane` is the main-chat look: no card, bubbles, blurred composer. */
   variant?: "pane" | "flush";
-  /** `dock` registers send/stop on the persistent main-chat float footer. */
   composerTarget?: "local" | "dock";
-  /** False while a mobile tab hides the pane; the shared scroll hook restores on return. */
   active?: boolean;
-  /** Switch to the Plan tab, where the pending question set lives. */
   onShowPlan?: () => void;
 }) {
   const done = task.status === "done";
@@ -43,7 +38,6 @@ export function TaskAgentChat({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [activityRun, setActivityRun] = useState<string | null | undefined>(undefined);
   const activityTriggerRef = useRef<HTMLButtonElement | null>(null);
-
   const fixtureChat = readTaskDetailFixture() && task.id === FIXTURE_PLAN_ID;
   const timeline = useMemo<TimelineItem[]>(() => {
     if (!fixtureChat) return chat.timeline;
@@ -56,7 +50,6 @@ export function TaskAgentChat({
   const groups = useMemo(() => groupTimeline(timeline), [timeline]);
   const stick = useStickToBottom(`${timeline.length}`, { active });
   const waitingQuestions = task.questions?.questions.length ?? 0;
-
   useEffect(() => {
     const focus = () => {
       const node =
@@ -67,16 +60,13 @@ export function TaskAgentChat({
     window.addEventListener("pi-focus-task-chat", focus);
     return () => window.removeEventListener("pi-focus-task-chat", focus);
   }, []);
-
   const placeholderIdle =
     task.title === DEFAULT_NEW_TASK_TITLE ? "Describe the task to plan…" : "Message the task agent";
   const dock = composerTarget === "dock";
-
   const openActivity = useCallback((run: string, trigger: HTMLButtonElement) => {
     activityTriggerRef.current = trigger;
     setActivityRun(run);
   }, []);
-
   const closeActivity = useCallback(() => {
     const trigger = activityTriggerRef.current;
     activityTriggerRef.current = null;
@@ -86,7 +76,6 @@ export function TaskAgentChat({
       else inputRef.current?.focus({ preventScroll: true });
     });
   }, []);
-
   const sendMessage = useCallback(
     async (text: string, mode: MessageMode = "queue", attachments: string[] = []) => {
       const ok = await chat.send(text, attachments, mode);
@@ -95,13 +84,11 @@ export function TaskAgentChat({
     },
     [chat, stick.scrollToBottom],
   );
-
   const sendDock = useCallback(
     async (text: string, mode?: MessageMode, attachments?: string[]) =>
       sendMessage(text, mode ?? "queue", attachments ?? []),
     [sendMessage],
   );
-
   const session = useMemo((): TaskDockSession | null => {
     if (!dock || done) return null;
     return {
@@ -124,11 +111,7 @@ export function TaskAgentChat({
     chat.error,
     sendDock,
   ]);
-
   useRegisterTaskDock(session);
-
-  // The status belongs to the mounted plan surface, and its quiet flag comes from the
-  // same frame clock that drives the transcript. The ledger only says whether to plan.
   const surfaceStatus = useMemo(() => {
     const live =
       task.planning === true && (isActiveStatus(task.status) || task.status === "planning");
@@ -136,14 +119,11 @@ export function TaskAgentChat({
     return word === null ? null : { taskId: task.id, word, quiet: chat.quiet };
   }, [task.id, task.planning, task.status, chat.quiet]);
   useRegisterTaskSurfaceStatus(surfaceStatus);
-
-  // The plan pane has no header of its own: the one app-level host owns run errors.
   const runErrorSurface = useMemo(
     () => ({ taskId: task.id, error: chat.runError, dismiss: chat.dismissError }),
     [task.id, chat.runError, chat.dismissError],
   );
   useRegisterTaskRunError(runErrorSurface);
-
   const composer = done ? null : (
     <Composer
       tasksPage={false}
@@ -156,7 +136,6 @@ export function TaskAgentChat({
       unsendSteer={chat.unsendSteer}
       addTask={async () => false}
       projects={projects}
-      // Send failures are not RunErrors; the global run-error header cannot carry them.
       error={chat.error}
       onDismissError={chat.dismissError}
       textareaRef={inputRef}
@@ -167,7 +146,6 @@ export function TaskAgentChat({
       placeholder={placeholderIdle}
     />
   );
-
   return (
     <div
       data-testid="task-agent-chat"
@@ -177,13 +155,10 @@ export function TaskAgentChat({
         ref={stick.containerRef}
         data-testid="task-agent-transcript"
         className={cn(
-          // Both end gutters belong inside the scroller so they scroll away with the
-          // transcript; padding on the pane would leave a fixed band at the end.
           "flex min-h-0 flex-1 flex-col overflow-y-auto px-xl pt-xl pb-2xl",
           "[scrollbar-gutter:stable]",
         )}
       >
-        {/* A shrinking flex item would hide the scroller's end padding from scrollHeight. */}
         <div ref={stick.contentRef} className="flex shrink-0 flex-col gap-xl">
           {groups.length === 0 ? (
             <div className="flex min-h-0 flex-1 items-center justify-center">

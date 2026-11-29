@@ -46,28 +46,23 @@ import { mergeQueuedNotices } from "../src/shared/queue.js";
 import { runErrorFromUnanswered, runErrorMatchesDismissal } from "../src/shared/run-error.js";
 import { DEFAULT_NEW_TASK_TITLE } from "../src/shared/tasks.js";
 import type { ChatMessage, RunState, StreamRunState, TaskLedger } from "../src/shared/types.js";
-
 let directory = "";
 let store: TaskStore;
 let published: TaskLedger[] = [];
 const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
-
 before(async () => {
   directory = await mkdtemp(join(tmpdir(), "pi-ui-task-agent-"));
   store = new TaskStore(join(directory, "tasks.json"));
   await store.load();
-  // Keep project-guidance tests hermetic: no developer ~/.pi/agent/AGENTS.md.
   const agentDir = join(directory, "agent");
   await mkdir(agentDir, { recursive: true });
   process.env.PI_CODING_AGENT_DIR = agentDir;
 });
-
 after(async () => {
   if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
   else process.env.PI_CODING_AGENT_DIR = originalAgentDir;
   await rm(directory, { recursive: true, force: true });
 });
-
 test("task agents may only call bash, read, edit_task, the task-ledger tools, the question tools and memory", () => {
   const coding = (createCodingTools().tools ?? []).map((tool) => ({ name: tool.name }));
   const memory = createMemoryTools({} as never).map((tool) => ({ name: tool.name }));
@@ -163,7 +158,6 @@ test("task agents may only call bash, read, edit_task, the task-ledger tools, th
   assert.equal(isTaskAgentToolName("memory_write"), true);
   assert.equal(isTaskAgentToolName("memory_dream"), false);
 });
-
 test("a plan job notice never opens a session, and reaches a live one", async () => {
   let opened = 0;
   const sessions = new Map<string, FakeSession>();
@@ -186,23 +180,19 @@ test("a plan job notice never opens a session, and reaches a live one", async ()
     (item) => item.title === "Job notice routing",
   );
   assert.ok(task);
-
   assert.equal(await manager.submitJobNotice(task.id, "closed pane"), false);
   assert.equal(opened, 0, "a closed pane is not opened to deliver a notice");
-
   await manager.ensure(task.id);
   const session = sessions.get(task.id);
   assert.ok(session);
   assert.equal(opened, 1);
   assert.equal(await manager.submitJobNotice(task.id, "live pane"), true);
   assert.deepEqual(session.jobNotices, ["live pane"]);
-
   await manager.remove(task.id);
   assert.equal(await manager.submitJobNotice(task.id, "closed again"), false);
   await store.remove(task.id);
   await manager.close();
 });
-
 test("the plan memory tools share the store the chat agent writes", async () => {
   const memoryStore = new MemoryStore(join(directory, "plan-write-memory"));
   await memoryStore.ensure();
@@ -221,8 +211,6 @@ test("the plan memory tools share the store the chat agent writes", async () => 
     {} as never,
   );
   assert.equal(result.isError === true, false);
-
-  // The plan registry shares the store and carries memory_write plus the readers.
   const plan = new Map(
     selectTaskAgentTools(createMemoryTools(memoryStore, new SnapshotCache())).map((tool) => [
       tool.name,
@@ -241,7 +229,6 @@ test("the plan memory tools share the store the chat agent writes", async () => 
   const text = readResult.output?.find((part) => part.type === "text");
   assert.ok(text && text.type === "text");
   assert.match(text.text, new RegExp(marker));
-
   const status = plan.get("memory_status");
   assert.ok(status);
   const statusResult = await status.execute({} as never, {} as never, {} as never);
@@ -249,7 +236,6 @@ test("the plan memory tools share the store the chat agent writes", async () => 
   assert.ok(statusText && statusText.type === "text");
   assert.match(statusText.text, /topics: 1/);
 });
-
 test("building a fresh plan block leaves the chat snapshot cache alone", async () => {
   const memoryStore = new MemoryStore(join(directory, "plan-cache-isolation"));
   await memoryStore.ensure();
@@ -257,19 +243,15 @@ test("building a fresh plan block leaves the chat snapshot cache alone", async (
   const shared = new SnapshotCache();
   const chatBlock = await shared.get(memoryStore, "first_turn");
   await memoryStore.appendScratchpad("plan-only scratchpad item");
-
   const plan = await taskAgentMemoryBase(
     "BASE INSTRUCTIONS",
     { store: memoryStore, snapshot: shared },
     { fresh: true },
   );
   assert.match(plan, /plan-only scratchpad item/);
-
-  // The plan build reads the files itself; the chat's cached prefix must survive.
   assert.equal(await shared.get(memoryStore, "first_turn"), chatBlock);
   assert.doesNotMatch(chatBlock, /plan-only scratchpad item/);
 });
-
 test("the current project guidance replaces the boot-time block and follows override rules", async () => {
   const project = join(directory, "plan-current-agents");
   await mkdir(project, { recursive: true });
@@ -278,12 +260,10 @@ test("the current project guidance replaces the boot-time block and follows over
   const agentsPath = join(project, "AGENTS.md");
   await writeFile(agentsPath, `# AGENTS.md\n\n- ${newMarker}\n`, "utf8");
   const bootBase = `BASE INSTRUCTIONS\n\n<project_context>\nProject-specific instructions and guidelines:\n\n<project_instructions path="${agentsPath}">\n# AGENTS.md\n\n- ${oldMarker}\n</project_instructions>\n</project_context>`;
-
   const current = await taskAgentMemoryBase(bootBase, undefined, { cwd: project });
   assert.doesNotMatch(current, new RegExp(oldMarker));
   assert.match(current, new RegExp(newMarker));
   assert.equal((current.match(new RegExp(newMarker, "g")) ?? []).length, 1);
-
   const overrideMarker = `override-guidance-${Date.now()}`;
   await writeFile(
     join(project, "AGENTS.override.md"),
@@ -294,7 +274,6 @@ test("the current project guidance replaces the boot-time block and follows over
   assert.match(overridden, new RegExp(overrideMarker));
   assert.doesNotMatch(overridden, new RegExp(newMarker));
 });
-
 test("the chat agent keeps its own memory tools and plain instructions", async () => {
   const names = createMemoryTools({} as never).map((tool) => tool.name);
   assert.deepEqual(names, [
@@ -305,7 +284,6 @@ test("the chat agent keeps its own memory tools and plain instructions", async (
     "memory_dream",
     "memory_status",
   ]);
-
   const chatBase = "You are the main chat agent for pi-ui.";
   assert.equal(await taskAgentMemoryBase(chatBase, undefined), chatBase);
   assert.doesNotMatch(chatBase, /plan mode/i);
@@ -319,7 +297,6 @@ test("the chat agent keeps its own memory tools and plain instructions", async (
     /plan mode/i,
   );
 });
-
 test("a new plan session reads current memory and the project AGENTS.md", async () => {
   const memoryStore = new MemoryStore(join(directory, "plan-current-memory"));
   await memoryStore.ensure();
@@ -327,12 +304,9 @@ test("a new plan session reads current memory and the project AGENTS.md", async 
   await mkdir(project, { recursive: true });
   const projectMarker = `project-guidance-${Date.now()}`;
   await writeFile(join(project, "AGENTS.md"), `# AGENTS.md\n\n- ${projectMarker}\n`, "utf8");
-
-  // Prime the cache the way boot does, then prove a session does not trust it.
   const cache = new SnapshotCache();
   await memoryStore.atomicWrite(memoryStore.memoryFile, "# MEMORY\n\n- old note\n");
   await cache.get(memoryStore, "first_turn");
-
   const task = {
     id: "mem2",
     title: "Use current memory",
@@ -346,12 +320,8 @@ test("a new plan session reads current memory and the project AGENTS.md", async 
   );
   assert.doesNotMatch(before, /new note after boot/);
   assert.match(before, new RegExp(projectMarker));
-
   const marker = "new note after boot";
   await memoryStore.appendScratchpad(marker);
-
-  // A session that existed before the write still sees the old block until its
-  // refresh runs; a session created afterwards reads the files as they are now.
   const stale = await taskAgentMemoryBase(
     "BASE INSTRUCTIONS",
     { store: memoryStore, snapshot: cache },
@@ -366,7 +336,6 @@ test("a new plan session reads current memory and the project AGENTS.md", async 
   assert.match(after, new RegExp(marker));
   assert.match(taskAgentInstructions(after, task), new RegExp(marker));
 });
-
 test("the current project AGENTS.md is optional and included", async () => {
   const project = join(directory, "plan-agents-only");
   await mkdir(project, { recursive: true });
@@ -376,7 +345,6 @@ test("the current project AGENTS.md is optional and included", async () => {
   const loaded = await taskAgentProjectInstructions(project);
   assert.ok(loaded);
   assert.match(loaded, new RegExp(marker));
-
   const base = await taskAgentMemoryBase("BASE INSTRUCTIONS", undefined, { cwd: project });
   assert.match(base, new RegExp(marker));
   assert.match(base, /<project_instructions/);
@@ -385,7 +353,6 @@ test("the current project AGENTS.md is optional and included", async () => {
     /AGENTS\.md/,
   );
 });
-
 test("a plan refresh rebuilds the existing session without touching the chat cache", async () => {
   const memoryStore = new MemoryStore(join(directory, "plan-refresh-memory"));
   await memoryStore.ensure();
@@ -396,7 +363,6 @@ test("a plan refresh rebuilds the existing session without touching the chat cac
   );
   const shared = new SnapshotCache();
   const chatBlock = await shared.get(memoryStore, "first_turn");
-
   const fakes = new Map<string, FakeSession>();
   const manager = new TaskAgentManager({
     dataDir: directory,
@@ -413,7 +379,6 @@ test("a plan refresh rebuilds the existing session without touching the chat cac
       return session;
     },
   });
-
   const task = (await store.create("Refresh the plan prompt", null)).tasks.find(
     (item) => item.title === "Refresh the plan prompt",
   );
@@ -421,13 +386,10 @@ test("a plan refresh rebuilds the existing session without touching the chat cac
   await manager.ensure(task.id);
   const session = fakes.get(task.id);
   assert.ok(session);
-
-  // The session starts with the block as it was before the write.
   await manager.refreshInstructions(task.id, true);
   const initial = session.instructions.at(-1);
   assert.ok(initial);
   assert.match(initial, new RegExp(beforeMarker));
-
   const marker = `after-plan-refresh-${Date.now()}`;
   await memoryStore.appendScratchpad(marker);
   assert.deepEqual(
@@ -438,18 +400,14 @@ test("a plan refresh rebuilds the existing session without touching the chat cac
     [...TASK_AGENT_MEMORY_TOOL_NAMES].sort(),
   );
   await manager.refreshInstructions(task.id, true);
-
-  // The same session was refreshed, while the chat cache stayed put.
   assert.equal(session.instructions.length, 2);
   const refreshed = session.instructions.at(-1);
   assert.ok(refreshed);
   assert.match(refreshed, new RegExp(marker));
   assert.equal(await shared.get(memoryStore, "first_turn"), chatBlock);
   assert.doesNotMatch(chatBlock, new RegExp(marker));
-
   await manager.close();
 });
-
 test("a plan write refreshes the existing session without touching the chat cache", async () => {
   const memoryStore = new MemoryStore(join(directory, "plan-refresh-memory"));
   await memoryStore.ensure();
@@ -460,7 +418,6 @@ test("a plan write refreshes the existing session without touching the chat cach
   );
   const shared = new SnapshotCache();
   const chatBlock = await shared.get(memoryStore, "first_turn");
-
   const fakes = new Map<string, FakeSession>();
   const manager = new TaskAgentManager({
     dataDir: directory,
@@ -477,7 +434,6 @@ test("a plan write refreshes the existing session without touching the chat cach
       return session;
     },
   });
-
   const task = (await store.create("Refresh the plan prompt", null)).tasks.find(
     (item) => item.title === "Refresh the plan prompt",
   );
@@ -485,30 +441,23 @@ test("a plan write refreshes the existing session without touching the chat cach
   await manager.ensure(task.id);
   const session = fakes.get(task.id);
   assert.ok(session);
-
-  // The session starts with the block as it was before the write.
   await manager.refreshInstructions(task.id, true);
   const initial = session.instructions.at(-1);
   assert.ok(initial);
   assert.match(initial, new RegExp(beforeMarker));
-
   const marker = `after-plan-write-${Date.now()}`;
   const tools = new Map(manager.planMemoryTools(task.id).map((tool) => [tool.name, tool]));
   const write = tools.get("memory_write");
   assert.ok(write);
   await write.execute({ target: "scratchpad", body: marker } as never, {} as never, {} as never);
-
-  // The same session was refreshed by the write, while the chat cache stayed put.
   assert.equal(session.instructions.length, 2);
   const refreshed = session.instructions.at(-1);
   assert.ok(refreshed);
   assert.match(refreshed, new RegExp(marker));
   assert.equal(await shared.get(memoryStore, "first_turn"), chatBlock);
   assert.doesNotMatch(chatBlock, new RegExp(marker));
-
   await manager.close();
 });
-
 test("a long-term plan write invalidates the shared cache and reaches the main instructions", async () => {
   const memoryStore = new MemoryStore(join(directory, "plan-long-term-memory"));
   await memoryStore.ensure();
@@ -526,7 +475,6 @@ test("a long-term plan write invalidates the shared cache and reaches the main i
   await mainMemory.refresh("first_turn");
   assert.equal(applied.length, 1);
   const before = memoryStore.checkpoint;
-
   const fakes = new Map<string, FakeSession>();
   const manager = new TaskAgentManager({
     dataDir: directory,
@@ -565,14 +513,11 @@ test("a long-term plan write invalidates the shared cache and reaches the main i
   assert.equal(result.isError === true, false);
   assert.equal(memoryStore.checkpoint, before + 1);
   assert.equal(shared.built, false, "the shared snapshot must be invalidated");
-
-  // The main conversation gets the written topic body on its next turn, without a chip.
   const next = await mainMemory.refresh();
   assert.match(next, new RegExp(marker));
   assert.match(applied.at(-1) ?? "", new RegExp(marker));
   await manager.close();
 });
-
 test("the plan prompt carries the same snapshot block as the main chat", async () => {
   const memoryStore = new MemoryStore(join(directory, "plan-memory"));
   await memoryStore.ensure();
@@ -603,7 +548,6 @@ test("the plan prompt carries the same snapshot block as the main chat", async (
   assert.match(prompt, /\/home\/pi\/\.agents\/skills/);
   assert.match(prompt, /AGENTS\.md/);
 });
-
 test("the plan prompt fingerprint rebuilds when a skill is added", async () => {
   const home = join(directory, "plan-fingerprint-home");
   const agent = join(directory, "plan-fingerprint-agent");
@@ -618,11 +562,9 @@ test("the plan prompt fingerprint rebuilds when a skill is added", async () => {
     memoryEnabled: false,
     fingerprint: () => planPromptFingerprint(project, { homeDir: home, agentDir: agent }),
   });
-
   assert.match(await builder(), /BASE 1$/);
   assert.match(await builder(), /BASE 1$/);
   assert.equal(builds, 1);
-
   const skillDir = join(home, ".agents", "skills", "inbox");
   await mkdir(skillDir, { recursive: true });
   await writeFile(
@@ -630,12 +572,10 @@ test("the plan prompt fingerprint rebuilds when a skill is added", async () => {
     "---\nname: inbox\ndescription: Handle the inbox.\n---\n\n# Inbox\n",
     "utf8",
   );
-
   assert.match(await builder(), /BASE 2/);
   assert.match(await builder(), /BASE 2/);
   assert.equal(builds, 2);
 });
-
 test("the plan prompt builder picks up memory written after the first session", async () => {
   const memoryStore = new MemoryStore(join(directory, "plan-builder-memory"));
   await memoryStore.ensure();
@@ -649,16 +589,13 @@ test("the plan prompt builder picks up memory written after the first session", 
     memoryEnabled: true,
     fingerprint: async () => "stable",
   });
-
   const first = await builder();
   assert.match(first, new RegExp(beforeMarker));
   assert.doesNotMatch(first, new RegExp(afterMarker));
-
   await memoryStore.appendScratchpad(afterMarker);
   const second = await builder();
   assert.match(second, new RegExp(afterMarker));
 });
-
 test("the plan prompt fingerprint follows skill and guidance changes", async () => {
   const project = join(directory, "fingerprint-project");
   const agentDir = join(directory, "fingerprint-agent");
@@ -667,7 +604,6 @@ test("the plan prompt fingerprint follows skill and guidance changes", async () 
   await mkdir(agentDir, { recursive: true });
   await mkdir(homeDir, { recursive: true });
   await writeFile(join(project, "AGENTS.md"), "# AGENTS.md\n\n- first rule\n", "utf8");
-
   const baseline = await planPromptFingerprint(project, { agentDir, homeDir });
   let builds = 0;
   const builder = createPlanPromptBuilder({
@@ -679,7 +615,6 @@ test("the plan prompt fingerprint follows skill and guidance changes", async () 
   assert.match(await builder(), /BASE 1/);
   assert.match(await builder(), /BASE 1/);
   assert.equal(builds, 1);
-
   const skillDir = join(homeDir, ".agents", "skills", "demo");
   await mkdir(skillDir, { recursive: true });
   await writeFile(join(skillDir, "SKILL.md"), "# Demo\n\n- one line\n", "utf8");
@@ -687,16 +622,13 @@ test("the plan prompt fingerprint follows skill and guidance changes", async () 
   assert.notEqual(added, baseline);
   assert.match(await builder(), /BASE 2/);
   assert.equal(builds, 2);
-
   await writeFile(join(skillDir, "SKILL.md"), "# Demo\n\n- a changed, longer line\n", "utf8");
   const edited = await planPromptFingerprint(project, { agentDir, homeDir });
   assert.notEqual(edited, added);
-
   await writeFile(join(project, "AGENTS.md"), "# AGENTS.md\n\n- a newer rule\n", "utf8");
   const guidance = await planPromptFingerprint(project, { agentDir, homeDir });
   assert.notEqual(guidance, edited);
 });
-
 test("PI_PLAN_MEMORY=0 drops the snapshot and every memory tool", async () => {
   const memoryStore = new MemoryStore(join(directory, "plan-memory-off"));
   await memoryStore.ensure();
@@ -742,7 +674,6 @@ test("PI_PLAN_MEMORY=0 drops the snapshot and every memory tool", async () => {
     await manager.close();
   }
 });
-
 test("the manager awaits a lazy base prompt on every refresh", async () => {
   const fakes = new Map<string, FakeSession>();
   let builds = 0;
@@ -771,7 +702,6 @@ test("the manager awaits a lazy base prompt on every refresh", async () => {
   assert.match(fakes.get(task.id)?.instructions.at(-1) ?? "", /BASE 2/);
   await manager.close();
 });
-
 test("a settled model failure becomes one dismissible run error", () => {
   const detail =
     '400: {"code":null,"message":"model \\"group/auto-deepseek-v4-1-flash\\" does not support image input; no model in the group DeepSeek V4.1 Flash is marked as taking images: turn on Accepts images for one that does"}';
@@ -783,7 +713,6 @@ test("a settled model failure becomes one dismissible run error", () => {
   assert.equal(error.detail, detail);
   assert.ok(error.message.length <= 160);
   assert.ok(Number.isFinite(Date.parse(error.at)));
-
   const noModel = runErrorFromUnanswered("no_model", "No model is configured", "7tfa:9");
   assert.equal(noModel?.class, "NoModelError");
   assert.equal(noModel?.message, "No model is configured");
@@ -795,7 +724,6 @@ test("a settled model failure becomes one dismissible run error", () => {
   assert.equal(runErrorFromUnanswered("aborted", "stopped"), null);
   assert.equal(runErrorFromUnanswered("reset"), null);
 });
-
 test("only an explicit matching id dismisses the run error", () => {
   const error = runErrorFromUnanswered("model_error", "boom", "task:1");
   assert.ok(error);
@@ -804,7 +732,6 @@ test("only an explicit matching id dismisses the run error", () => {
   assert.equal(runErrorMatchesDismissal("task:1", error), true);
   assert.equal(runErrorMatchesDismissal("task:1", null), false);
 });
-
 test("the plan harness opens with the main chat retry policy", () => {
   const settings = taskAgentHarnessSettings({
     PI_RETRY_MAX: "4",
@@ -819,7 +746,6 @@ test("the plan harness opens with the main chat retry policy", () => {
   });
   assert.deepEqual(settings.compaction, { enabled: false });
 });
-
 test("the plan-mode prompt forbids edits and names the edit_task tool", () => {
   const prompt = taskAgentInstructions("base prompt", {
     id: "abcd",
@@ -845,7 +771,6 @@ test("the plan-mode prompt forbids edits and names the edit_task tool", () => {
   assert.match(prompt, /Ship the release/);
   assert.doesNotMatch(prompt, /task_working/);
 });
-
 test("the plan prompt fixes the body shape, Gherkin and architecture rules", () => {
   const prompt = taskAgentInstructions("base prompt", {
     id: "shape1",
@@ -872,9 +797,8 @@ test("the plan prompt fixes the body shape, Gherkin and architecture rules", () 
     prompt.indexOf("Current task:"),
   );
   assert.ok(shape.length > 0, "the body-shape block is missing");
-  assert.ok(shape.length <= 2_000, `the body-shape block costs ${shape.length} characters`);
+  assert.ok(shape.length <= 2000, `the body-shape block costs ${shape.length} characters`);
 });
-
 test("edit_task updates this task's title, body and project", async () => {
   published = [];
   const ledger = await store.create("Draft the plan", null);
@@ -888,12 +812,10 @@ test("edit_task updates this task's title, body and project", async () => {
     },
   });
   assert.equal(tool.name, "edit_task");
-
   const other = (await store.create("Leave me alone", null, [], "other")).tasks.find(
     (item) => item.title === "Leave me alone",
   );
   assert.ok(other);
-
   const result = await tool.execute(
     {
       title: "Write the design",
@@ -916,7 +838,6 @@ test("edit_task updates this task's title, body and project", async () => {
   assert.equal(store.ledger().tasks.find((item) => item.id === other.id)?.title, "Leave me alone");
   assert.equal(store.ledger().tasks.find((item) => item.id === other.id)?.project, "other");
 });
-
 test("edit_task cannot target another task and rejects an empty patch", async () => {
   const task = (await store.create("Stay put", null)).tasks.find(
     (item) => item.title === "Stay put",
@@ -938,7 +859,6 @@ test("edit_task cannot target another task and rejects an empty patch", async ()
   assert.equal(unknown.isError, true);
   assert.equal(store.ledger().tasks.find((item) => item.id === task.id)?.title, "Stay put");
 });
-
 test("the planning agent's propose_task creates a planning draft and starts its plan run", async () => {
   published = [];
   const sessions = new Map<string, FakeSession>();
@@ -963,7 +883,6 @@ test("the planning agent's propose_task creates a planning draft and starts its 
     .proposeTool()
     .execute({ prompt, project: "pi-ui" } as never, {} as never, {} as never);
   assert.equal(result.isError === true, false);
-
   const draft = store.ledger().tasks.find((task) => task.title === prompt);
   assert.ok(draft);
   assert.equal(draft.status, "planning");
@@ -971,7 +890,6 @@ test("the planning agent's propose_task creates a planning draft and starts its 
   assert.equal(draft.project, "pi-ui");
   assert.equal(draft.createdBy, "agent");
   assert.equal(draft.rationale, undefined);
-
   const session = sessions.get(draft.id);
   assert.ok(session, "the plan runner opened the new draft's plan session");
   assert.deepEqual(session.submitted, [prompt]);
@@ -979,12 +897,10 @@ test("the planning agent's propose_task creates a planning draft and starts its 
   const text = result.output?.find((part) => part.type === "text");
   assert.ok(text && text.type === "text");
   assert.match(text.text, /plan run started/i);
-
   await manager.remove(draft.id);
   await store.remove(draft.id);
   await manager.close();
 });
-
 test("the planning agent's propose_task rejects a blank prompt without creating anything", async () => {
   let opened = 0;
   const manager = new TaskAgentManager({
@@ -1002,14 +918,12 @@ test("the planning agent's propose_task rejects a blank prompt without creating 
   });
   const propose = manager.proposeTool();
   const tasksBefore = store.ledger().tasks.length;
-
   const blank = await propose.execute({ prompt: "   " } as never, {} as never, {} as never);
   assert.equal(blank.isError, true);
   assert.equal(store.ledger().tasks.length, tasksBefore);
   assert.equal(opened, 0, "a refused prompt never starts a plan run");
   await manager.close();
 });
-
 test("the first message on a placeholder task sets the title and strips @project", () => {
   const first = openingTaskPatch(
     { title: DEFAULT_NEW_TASK_TITLE },
@@ -1019,7 +933,6 @@ test("the first message on a placeholder task sets the title and strips @project
   assert.equal(first.title, "Design the inbox");
   assert.equal(first.project, "pi-ui");
   assert.equal(first.message, "Design the inbox\nwith two lines");
-
   const follow = openingTaskPatch(
     { title: "Design the inbox", project: "pi-ui" },
     "@citydiff Also consider this",
@@ -1029,7 +942,6 @@ test("the first message on a placeholder task sets the title and strips @project
   assert.equal(follow.project, "citydiff");
   assert.equal(follow.message, "Also consider this");
 });
-
 test("visible task chat rows keep system notices and omit user ones", () => {
   const rows: ChatMessage[] = [
     { id: "u", role: "user", text: "hello", timestamp: "", order: 1 },
@@ -1056,7 +968,6 @@ test("visible task chat rows keep system notices and omit user ones", () => {
     ["u", "a", "q"],
   );
 });
-
 class FakeSession implements TaskAgentSession {
   closed = false;
   stopped = 0;
@@ -1068,17 +979,13 @@ class FakeSession implements TaskAgentSession {
   jobNotices: string[] = [];
   readonly hub = new StreamHub();
   run: RunState = "idle";
-
   constructor(readonly taskId: string) {}
-
   running(): boolean {
     return this.run === "running";
   }
-
   async applyInstructions(instructions: string) {
     this.instructions.push(instructions);
   }
-
   async snapshot() {
     return {
       taskId: this.taskId,
@@ -1095,52 +1002,42 @@ class FakeSession implements TaskAgentSession {
       questions: null,
     };
   }
-
   async submit(text: string, attachments: string[] = []) {
     this.submitted.push(text);
     this.attachments.push(attachments);
     this.run = "running";
     return this.snapshot();
   }
-
   async submitJobNotice(text: string) {
     this.jobNotices.push(text);
   }
-
   async stop() {
     this.stopped += 1;
     this.run = "idle";
   }
-
   async shutdown() {
     this.shutdowns += 1;
     this.closed = true;
     this.run = "idle";
   }
-
   async close() {
     this.closes += 1;
     this.closed = true;
     this.run = "idle";
   }
 }
-
 type FakeSettlement = {
   status: "done" | "unanswered";
   reason?: string;
   detail?: string;
 };
-
-/** Records passive writes as entries, so the attachment seed can be inspected. */
 class FakeAttachmentConversation {
   readonly entries: EntryRecord[] = [];
   readonly writes: SubmissionDraft[] = [];
   private nextId = 1;
-
   async context() {
     return { entries: this.entries, docs: {} };
   }
-
   async submit(submission: SubmissionDraft) {
     this.writes.push(submission);
     assert.equal(submission.type, "write");
@@ -1156,15 +1053,11 @@ class FakeAttachmentConversation {
     return { id: this.nextId } as never;
   }
 }
-
-/** A busy conversation: writes stay queued and its context gains nothing yet. */
 class FakeQueuedAttachmentConversation {
   readonly writes: SubmissionDraft[] = [];
-
   async context() {
     return { entries: [], docs: {} };
   }
-
   async submit(submission: SubmissionDraft) {
     this.writes.push(submission);
     return {
@@ -1173,12 +1066,9 @@ class FakeQueuedAttachmentConversation {
     } as never;
   }
 }
-
 class FakePlanConversation {
   private calls = 0;
-
   constructor(private readonly settlements: FakeSettlement[]) {}
-
   async submit() {
     const id = ++this.calls;
     const settlement: FakeSettlement = this.settlements[id - 1] ?? { status: "done" };
@@ -1187,12 +1077,10 @@ class FakePlanConversation {
       wait: async () => ({ ...settlement, id }),
     };
   }
-
   async context() {
     return { entries: [], docs: {} };
   }
 }
-
 async function nextRunState(
   frames: readonly SseFrame[],
   matches: (data: StreamRunState) => boolean,
@@ -1206,12 +1094,10 @@ async function nextRunState(
   }
   assert.fail("no matching run.state frame");
 }
-
 class FakeCancelConversation {
   private calls = 0;
   private readonly waiters = new Map<number, (value: unknown) => void>();
   readonly writes: SubmissionDraft[] = [];
-
   async submit(submission?: SubmissionDraft) {
     if (submission !== undefined) this.writes.push(submission);
     const id = ++this.calls;
@@ -1226,20 +1112,16 @@ class FakeCancelConversation {
       abort: async () => "aborted",
     };
   }
-
   async context() {
     return { entries: [], docs: {} };
   }
-
   settle(id: number, value: unknown) {
     this.waiters.get(id)?.(value);
   }
-
   get submissionCount() {
     return this.calls;
   }
 }
-
 test("cancelling a queued follow-up does not end the live plan run", async () => {
   const conversation = new FakeCancelConversation();
   const session = new DurableTaskAgentSession(
@@ -1247,24 +1129,17 @@ test("cancelling a queued follow-up does not end the live plan run", async () =>
     { abortSubmission: async () => "aborted" } as never,
     conversation as never,
   );
-
   await session.send("start the run");
   assert.equal(session.running(), true);
-
   const queued = await session.send("follow up");
   assert.equal(queued.queued, true);
   const queueId = (await session.snapshot()).queue?.[0]?.id;
   assert.ok(queueId);
   assert.equal(await session.cancelQueued(queueId), true);
-
-  // The cancelled submission settles `unanswered`/`aborted` after the abort.
   conversation.settle(2, { type: "input", status: "unanswered", reason: "aborted" });
   await new Promise((resolve) => setTimeout(resolve, 20));
-
-  // The earlier submission still owns the live run, so its status must stay running.
   assert.equal(session.running(), true);
 });
-
 test("a busy plan keeps job notices as chips and merges consecutive ones", async () => {
   const conversation = new FakeCancelConversation();
   const session = new DurableTaskAgentSession(
@@ -1272,7 +1147,6 @@ test("a busy plan keeps job notices as chips and merges consecutive ones", async
     { abortSubmission: async () => "aborted" } as never,
     conversation as never,
   );
-
   await session.send("start the run");
   await session.submitJobNotice("job one finished");
   await session.submitJobNotice("job two finished");
@@ -1295,12 +1169,10 @@ test("a busy plan keeps job notices as chips and merges consecutive ones", async
     jobEntries.map((entry) => (entry?.data as { queueKey?: string } | undefined)?.queueKey),
     queue.map((item) => item.key),
   );
-
   conversation.settle(2, { type: "input", status: "done", entry: 2 });
   conversation.settle(3, { type: "input", status: "done", entry: 3 });
   await new Promise((resolve) => setTimeout(resolve, 20));
 });
-
 test("moving a queued follow-up to a steer does not resend one already placed", async () => {
   const conversation = new FakeCancelConversation();
   const session = new DurableTaskAgentSession(
@@ -1308,20 +1180,16 @@ test("moving a queued follow-up to a steer does not resend one already placed", 
     { abortSubmission: async () => "already_placed" } as never,
     conversation as never,
   );
-
   await session.send("start the run");
   const queued = await session.send("queued to steer");
   assert.equal(queued.queued, true);
   const queueId = (await session.snapshot()).queue?.[0]?.id;
   assert.ok(queueId);
   assert.equal(conversation.submissionCount, 2);
-
-  // Durable already placed it: resending would duplicate the transcript row.
   assert.equal(await session.steerQueued(queueId), null);
   assert.equal(conversation.submissionCount, 2);
   assert.equal((await session.snapshot()).queue?.length, 0);
 });
-
 test("an undelivered plan steer leaves a dropped bubble instead of vanishing", async () => {
   const conversation = new FakeCancelConversation();
   const session = new DurableTaskAgentSession(
@@ -1335,22 +1203,24 @@ test("an undelivered plan steer leaves a dropped bubble instead of vanishing", a
       frames.push(frame);
     },
   });
-
   await session.send("start the run");
   const steer = await session.send("steer while busy", [], "steer");
   assert.equal(steer.queued, false);
   assert.equal((await session.snapshot()).steers?.length, 1);
-
-  // A done submission whose entry never carried the steer must not delete it silently.
   conversation.settle(2, { type: "input", status: "done", entry: 2 });
   await new Promise((resolve) => setTimeout(resolve, 20));
-
   const dropped = frames.find((frame) => frame.event === "steer.dropped");
   assert.ok(dropped);
-  assert.match((dropped.data as { reason: string }).reason, /run ended before/i);
+  assert.match(
+    (
+      dropped.data as {
+        reason: string;
+      }
+    ).reason,
+    /run ended before/i,
+  );
   assert.equal((await session.snapshot()).steers?.length, 0);
 });
-
 test("a settled failure frames an error, clears on submit, and dismisses without a submit", async () => {
   const detail =
     '400: {"code":null,"message":"model \\"group/auto-deepseek-v4-1-flash\\" does not support image input; no model in the group DeepSeek V4.1 Flash is marked as taking images: turn on Accepts images for one that does"}';
@@ -1366,7 +1236,6 @@ test("a settled failure frames an error, clears on submit, and dismisses without
       frames.push(frame);
     },
   });
-
   await session.submit("look at the screenshot");
   const failed = await nextRunState(frames, (data) => data.runError?.class === "ModelError");
   assert.equal(failed.state, "idle");
@@ -1374,12 +1243,9 @@ test("a settled failure frames an error, clears on submit, and dismisses without
   assert.match(failed.runError?.message ?? "", /does not support image input/);
   assert.equal(failed.runError?.detail, detail);
   assert.equal((await session.snapshot()).runError?.class, "ModelError");
-
-  // The next accepted submit starts clean before its own run settles.
   const retried = await session.submit("try again");
   assert.equal(retried.runError, null);
   assert.equal((await session.snapshot()).runError, null);
-
   await session.submit("let the host cut it off");
   const fallback = await nextRunState(frames, (data) => data.runError?.class === "RunError");
   assert.equal(fallback.runError?.message, "the host kept cutting off the run");
@@ -1390,7 +1256,6 @@ test("a settled failure frames an error, clears on submit, and dismisses without
   const last = [...frames].reverse().find((frame) => frame.event === "run.state");
   assert.equal((last?.data as StreamRunState | undefined)?.runError, null);
 });
-
 test("the agent session is created on first use, stopped when the task is done, and removed when the task is deleted", async () => {
   const fakes = new Map<string, FakeSession>();
   const manager = new TaskAgentManager({
@@ -1407,12 +1272,10 @@ test("the agent session is created on first use, stopped when the task is done, 
       return session;
     },
   });
-
   const created = (await store.create(DEFAULT_NEW_TASK_TITLE, null)).tasks.find(
     (item) => item.title === DEFAULT_NEW_TASK_TITLE,
   );
   assert.ok(created);
-
   const snapshot = await manager.submit(created.id, "@alpha Draft a login flow");
   const fake = fakes.get(created.id);
   assert.ok(fake);
@@ -1424,28 +1287,21 @@ test("the agent session is created on first use, stopped when the task is done, 
   );
   assert.equal(store.ledger().tasks.find((item) => item.id === created.id)?.project, "alpha");
   assert.equal(snapshot.messages.at(-1)?.text, "Draft a login flow");
-
   await manager.stopRun(created.id);
   assert.equal(fake.stopped, 1);
   assert.equal(fake.running(), false);
   assert.equal(fake.closed, false);
-
-  // A second ensure reuses the live session.
   const same = await manager.ensure(created.id);
   assert.equal(same, fake);
-
   await manager.remove(created.id);
   assert.equal(fake.closed, true);
-
   const { access } = await import("node:fs/promises");
   await assert.rejects(access(manager.taskDir(created.id)));
-
   await store.remove(created.id);
   await manager.close();
 });
-
 test("a plan session nobody is using is closed and reopened on demand", async () => {
-  let now = 1_000_000;
+  let now = 1000000;
   const opened: FakeSession[] = [];
   const manager = new TaskAgentManager({
     dataDir: directory,
@@ -1462,7 +1318,6 @@ test("a plan session nobody is using is closed and reopened on demand", async ()
       return session;
     },
   });
-
   const ids: string[] = [];
   for (let index = 0; index < 10; index++) {
     const title = `Idle session ${index}`;
@@ -1474,25 +1329,16 @@ test("a plan session nobody is using is closed and reopened on demand", async ()
   assert.equal(opened.length, 10);
   const [firstId, secondId] = ids;
   assert.ok(firstId && secondId);
-
-  // One session is planning: the pool must not close it whatever its age.
   const busy = opened[3];
   assert.ok(busy);
   busy.run = "running";
-
-  // Nine are idle; the pool keeps eight, so the one touched longest ago goes.
   const closed = await manager.evictIdle();
   assert.deepEqual(closed, [firstId]);
   assert.equal(opened[0]?.closed, true);
   assert.equal(busy.closed, false);
-
-  // Asking for the closed task again opens a fresh session instead of handing out a dead one.
   const reopened = await manager.ensure(firstId);
   assert.notEqual(reopened, opened[0]);
-
-  // Ten minutes on, every idle session has expired — the one reopened above included,
-  // since it was opened before the clock moved — and the live run is still untouched.
-  now += 10 * 60_000;
+  now += 10 * 60000;
   const expired = await manager.evictIdle();
   assert.equal(expired.length, 9);
   assert.equal(expired.includes(firstId), true);
@@ -1500,12 +1346,10 @@ test("a plan session nobody is using is closed and reopened on demand", async ()
   assert.equal(expired.includes(busy.taskId), false);
   assert.equal(reopened.closed, true);
   assert.equal(busy.closed, false);
-
   busy.run = "idle";
   await manager.close();
   assert.equal(busy.closed, true);
 });
-
 test("planning reports only live plan runs on active tasks", async () => {
   const fakes = new Map<string, FakeSession>();
   const manager = new TaskAgentManager({
@@ -1522,7 +1366,6 @@ test("planning reports only live plan runs on active tasks", async () => {
       return session;
     },
   });
-
   const open = (await store.create("Plan the live task", null)).tasks.find(
     (item) => item.title === "Plan the live task",
   );
@@ -1536,15 +1379,12 @@ test("planning reports only live plan runs on active tasks", async () => {
   assert.ok(parked);
   assert.ok(done);
   await store.update(done.id, { status: "done" });
-
   for (const task of [open, parked, done]) {
     await manager.ensure(task.id);
     const fake = fakes.get(task.id);
     assert.ok(fake);
     fake.run = "running";
   }
-
-  // Backlog and done sessions may exist, but they are never planning work.
   assert.deepEqual(manager.planningTaskIds(), [open.id]);
   assert.deepEqual(
     derivePlanningTaskIds(
@@ -1559,16 +1399,12 @@ test("planning reports only live plan runs on active tasks", async () => {
     ),
     ["open", "working"],
   );
-
-  // The same task stops planning as soon as its run is no longer live.
   const live = fakes.get(open.id);
   assert.ok(live);
   live.run = "idle";
   assert.deepEqual(manager.planningTaskIds(), []);
-
   await manager.close();
 });
-
 test("the manager forwards image attachments to the task agent session", async () => {
   const fakes = new Map<string, FakeSession>();
   const manager = new TaskAgentManager({
@@ -1585,27 +1421,22 @@ test("the manager forwards image attachments to the task agent session", async (
       return session;
     },
   });
-
   const created = (await store.create("Plan the screenshot review", null)).tasks.find(
     (item) => item.title === "Plan the screenshot review",
   );
   assert.ok(created);
-
   const snapshot = await manager.submit(created.id, "look at this", ["media-1"]);
   const fake = fakes.get(created.id);
   assert.ok(fake);
   assert.deepEqual(fake.submitted, ["look at this"]);
   assert.deepEqual(fake.attachments, [["media-1"]]);
   assert.equal(snapshot.messages.at(-1)?.text, "look at this");
-
   const imageOnly = await manager.submit(created.id, "  ", ["media-2"]);
   assert.deepEqual(fake.submitted, ["look at this", ""]);
   assert.deepEqual(fake.attachments, [["media-1"], ["media-2"]]);
   assert.equal(imageOnly.messages.at(-1)?.text, "");
-
   await manager.close();
 });
-
 test("a task's images enter the plan context once and never become a chat row", async () => {
   const media = new MediaStore(join(directory, "plan-attachment-media"));
   const png = Buffer.from(
@@ -1621,9 +1452,7 @@ test("a task's images enter the plan context once and never become a chat row", 
     title: "Look at the screenshots",
     attachments: [first.id, second.id],
   };
-
   await syncTaskAttachments(conversation as never, task, media);
-
   const seeded = conversation.entries.filter((entry) => entry.kind === TASK_ATTACHMENTS_ENTRY_KIND);
   assert.equal(seeded.length, 1);
   const seededEntry = seeded[0];
@@ -1631,19 +1460,22 @@ test("a task's images enter the plan context once and never become a chat row", 
   const content = seededEntry.model?.[0]?.content;
   assert.ok(Array.isArray(content));
   assert.equal(content.filter((block) => block.type === "image").length, 2);
-  assert.deepEqual((seededEntry.data as { ids: string[] }).ids, [first.id, second.id]);
+  assert.deepEqual(
+    (
+      seededEntry.data as {
+        ids: string[];
+      }
+    ).ids,
+    [first.id, second.id],
+  );
   assert.equal(conversation.writes.length, 1);
   assert.equal(visibleTaskAgentMessages(buildTranscript(conversation.entries).messages).length, 0);
-
-  // Reopening with the same ids is a diff of nothing.
   await syncTaskAttachments(conversation as never, task, media);
   assert.equal(conversation.writes.length, 1);
   assert.equal(
     conversation.entries.filter((entry) => entry.kind === TASK_ATTACHMENTS_ENTRY_KIND).length,
     1,
   );
-
-  // A third image is one image block in a delta entry.
   await syncTaskAttachments(
     conversation as never,
     { ...task, attachments: [first.id, second.id, third.id] },
@@ -1655,12 +1487,17 @@ test("a task's images enter the plan context once and never become a chat row", 
   const deltaContent = delta.model?.[0]?.content;
   assert.ok(Array.isArray(deltaContent));
   assert.equal(deltaContent.filter((block) => block.type === "image").length, 1);
-  assert.deepEqual((delta.data as { ids: string[] }).ids, [first.id, second.id, third.id]);
+  assert.deepEqual(
+    (
+      delta.data as {
+        ids: string[];
+      }
+    ).ids,
+    [first.id, second.id, third.id],
+  );
   const preamble = deltaContent.find((block) => block.type === "text");
   assert.ok(preamble !== undefined && preamble.type === "text");
   assert.match(preamble.text, /3 attached images/);
-
-  // No attachments writes nothing at all.
   const empty = new FakeAttachmentConversation();
   await syncTaskAttachments(
     empty as never,
@@ -1669,8 +1506,6 @@ test("a task's images enter the plan context once and never become a chat row", 
   );
   assert.equal(empty.writes.length, 0);
   assert.equal(empty.entries.length, 0);
-
-  // One missing file becomes a text block, not a reason to drop the other images.
   const missing = `${"f".repeat(32)}.png`;
   const partial = new FakeAttachmentConversation();
   await syncTaskAttachments(
@@ -1693,9 +1528,15 @@ test("a task's images enter the plan context once and never become a chat row", 
       (block) => block.type === "text" && block.text.includes(`image ${missing} is missing`),
     ),
   );
-  assert.deepEqual((partialEntry.data as { ids: string[] }).ids, [first.id, missing, second.id]);
+  assert.deepEqual(
+    (
+      partialEntry.data as {
+        ids: string[];
+      }
+    ).ids,
+    [first.id, missing, second.id],
+  );
 });
-
 test("the plan prompt names the attachment count and asks the agent to look first", () => {
   const prompt = taskAgentInstructions("base prompt", {
     id: "attachments-prompt",
@@ -1706,8 +1547,6 @@ test("the plan prompt names the attachment count and asks the agent to look firs
   });
   assert.match(prompt, /- attachments: 2 images \(in your context\)/);
   assert.ok(prompt.indexOf("Look before you ask") < prompt.indexOf("ask_questions"));
-
-  // A task without images gets neither the count nor the image-specific instruction.
   const plain = taskAgentInstructions("base prompt", {
     id: "attachments-none-prompt",
     title: "No screenshots here",
@@ -1718,7 +1557,6 @@ test("the plan prompt names the attachment count and asks the agent to look firs
   assert.doesNotMatch(plain, /- attachments:/);
   assert.match(plain, /ask_questions/);
 });
-
 test("a text-only plan model gets attachment text instead of image blocks", () => {
   const prompt = taskAgentInstructions(
     "base prompt",
@@ -1734,7 +1572,6 @@ test("a text-only plan model gets attachment text instead of image blocks", () =
   assert.match(prompt, /- attachments: 2 images \(this plan model cannot view images/);
   assert.doesNotMatch(prompt, /Look before you ask/);
 });
-
 test("concurrent syncs on a busy plan conversation append one image write", async () => {
   const media = new MediaStore(join(directory, "plan-attachment-queued-media"));
   const image = await media.save(
@@ -1746,12 +1583,10 @@ test("concurrent syncs on a busy plan conversation append one image write", asyn
   );
   const conversation = new FakeQueuedAttachmentConversation();
   const task = { id: "attachments-queued", title: "Busy plan", attachments: [image.id] };
-
   await Promise.all([
     syncTaskAttachments(conversation as never, task, media),
     syncTaskAttachments(conversation as never, task, media),
   ]);
-
   assert.equal(conversation.writes.length, 1);
   const write = conversation.writes[0];
   assert.equal(write?.type, "write");
@@ -1759,7 +1594,6 @@ test("concurrent syncs on a busy plan conversation append one image write", asyn
   assert.ok(Array.isArray(content));
   assert.equal(content.filter((block) => block.type === "image").length, 1);
 });
-
 test("a text-only plan session opens and live-syncs attachments as text", async () => {
   const media = new MediaStore(join(directory, "plan-text-only-media"));
   const png = Buffer.from(
@@ -1774,7 +1608,6 @@ test("a text-only plan session opens and live-syncs attachments as text", async 
   );
   assert.ok(task);
   await store.update(task.id, { attachments: [first.id, second.id] });
-
   const manager = new TaskAgentManager({
     dataDir: join(directory, "plan-text-only-sessions"),
     cwd: directory,
@@ -1785,19 +1618,21 @@ test("a text-only plan session opens and live-syncs attachments as text", async 
     baseInstructions: "base",
     media,
   });
-
   try {
     const session = await manager.ensure(task.id);
     const conversation = (
       session as unknown as {
-        conversation: { context: (context: never) => Promise<{ entries: EntryRecord[] }> };
+        conversation: {
+          context: (context: never) => Promise<{
+            entries: EntryRecord[];
+          }>;
+        };
       }
     ).conversation;
     const entries = async () =>
       (await conversation.context(SESSION_CONTEXT as never)).entries.filter(
         (entry) => entry.kind === TASK_ATTACHMENTS_ENTRY_KIND,
       );
-
     const seeded = await entries();
     assert.equal(seeded.length, 1);
     const content = seeded[0]?.model?.[0]?.content;
@@ -1807,8 +1642,6 @@ test("a text-only plan session opens and live-syncs attachments as text", async 
     assert.ok(preamble !== undefined && preamble.type === "text");
     assert.match(preamble.text, /2 attached images/);
     assert.match(preamble.text, /cannot view images/);
-
-    // The live PATCH path uses the same gate.
     await store.update(task.id, { attachments: [first.id, second.id, third.id] });
     await manager.syncTaskAttachments(task.id);
     const synced = await entries();
@@ -1826,7 +1659,6 @@ test("a text-only plan session opens and live-syncs attachments as text", async 
     await manager.close();
   }
 });
-
 test("a restart restores only plan turns whose marker was live", async () => {
   const dataDir = join(directory, "plan-restart");
   const tasksRoot = join(dataDir, "task-agents");
@@ -1854,7 +1686,9 @@ test("a restart restores only plan turns whose marker was live", async () => {
   const dir = (taskId: string) => join(tasksRoot, taskId);
   const writeMarker = async (
     taskId: string,
-    overrides: { stopRequested?: boolean } = {},
+    overrides: {
+      stopRequested?: boolean;
+    } = {},
   ): Promise<RunMarkerStore> => {
     const taskDir = dir(taskId);
     await mkdir(taskDir, { recursive: true });
@@ -1872,7 +1706,6 @@ test("a restart restores only plan turns whose marker was live", async () => {
     });
     return markerStore;
   };
-
   await writeMarker(id(titles.live));
   await writeMarker(id(titles.other));
   const stopped = await writeMarker(id(titles.stopped), { stopRequested: true });
@@ -1884,7 +1717,6 @@ test("a restart restores only plan turns whose marker was live", async () => {
   await mkdir(corruptDir, { recursive: true });
   await writeFile(join(corruptDir, "run.json"), "{not a marker");
   const deleted = await writeMarker("deleted-task");
-
   const opened: string[] = [];
   const manager = new TaskAgentManager({
     dataDir,
@@ -1906,7 +1738,6 @@ test("a restart restores only plan turns whose marker was live", async () => {
     const resumed = await manager.restore();
     assert.deepEqual(resumed.sort(), [id(titles.live), id(titles.other)].sort());
     assert.deepEqual(opened.sort(), [id(titles.live), id(titles.other)].sort());
-    // The durable markers are enough to report Planning before any browser asks.
     assert.deepEqual(manager.planningTaskIds().sort(), [id(titles.live), id(titles.other)].sort());
     assert.equal(opened.includes(id(titles.stopped)), false);
     assert.equal(opened.includes(id(titles.done)), false);
@@ -1919,7 +1750,6 @@ test("a restart restores only plan turns whose marker was live", async () => {
     await manager.close();
   }
 });
-
 test("manager shutdown keeps a live plan turn while remove still closes it", async () => {
   const dataDir = join(directory, "plan-shutdown");
   const first = (await store.create("Keep this plan through shutdown", null)).tasks.find(
@@ -1930,7 +1760,6 @@ test("manager shutdown keeps a live plan turn while remove still closes it", asy
   );
   assert.ok(first);
   assert.ok(second);
-
   const fakes = new Map<string, FakeSession>();
   const manager = new TaskAgentManager({
     dataDir,
@@ -1946,7 +1775,6 @@ test("manager shutdown keeps a live plan turn while remove still closes it", asy
       return session;
     },
   });
-
   await manager.ensure(first.id);
   await manager.ensure(second.id);
   const kept = fakes.get(first.id);
@@ -1954,11 +1782,9 @@ test("manager shutdown keeps a live plan turn while remove still closes it", asy
   assert.ok(kept);
   assert.ok(removed);
   kept.run = "running";
-
   await manager.remove(second.id);
   assert.equal(removed.closes, 1);
   assert.equal(removed.shutdowns, 0);
-
   await manager.close();
   assert.equal(kept.shutdowns, 1);
   assert.equal(kept.closes, 0);

@@ -6,18 +6,15 @@ import {
 import { Type } from "typebox";
 import { TIMED_BASH_DESCRIPTION } from "./bash-tool.js";
 import { DelegateError, type DelegateManager, MAX_CONCURRENT_DELEGATES } from "./delegates.js";
-
 function text(value: string, isError = false): ToolExecutionResult {
   return { output: [{ type: "text", text: value }], ...(isError ? { isError: true } : {}) };
 }
-
 function failure(error: unknown): ToolExecutionResult {
   return text(
     error instanceof DelegateError ? error.message : `Delegate tool failed: ${String(error)}`,
     true,
   );
 }
-
 function started(run: Awaited<ReturnType<DelegateManager["start"]>>): string {
   return [
     `Sub-agent \`${run.id}\` is ${run.status}.`,
@@ -27,11 +24,6 @@ function started(run: Awaited<ReturnType<DelegateManager["start"]>>): string {
     "It keeps running after this call. End your turn. A chip arrives when it finishes. Do not poll or wait.",
   ].join("\n");
 }
-
-/**
- * The model-facing sub-agent surface. A call returns as soon as the prompt is accepted.
- * The chat is told the result later, as one chip, and can continue the same session.
- */
 export function createAcpDelegateTools(manager: DelegateManager): ToolRegistration[] {
   return [
     defineTool({

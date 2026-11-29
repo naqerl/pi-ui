@@ -1,33 +1,27 @@
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-
-/** The package root: `src/server` in development and `dist/server` in the image are both two levels down. */
 export const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-
-/** The longest changelog excerpt handed to the agent. Older sections are dropped first. */
 const MAX_CHANGES = 8000;
-
 export interface ChangelogSection {
   version: string;
-  /** The section's heading line and body, trimmed. */
   text: string;
 }
-
 export interface VersionNotice {
   from: string | undefined;
   to: string;
   changes: string;
-  /** The text the agent sees. */
   prompt: string;
-  /** The short line shown in the transcript. */
   note: string;
 }
-
-/** Splits a changelog into its `## <version>` sections, in file order. */
 export function parseChangelog(markdown: string): ChangelogSection[] {
   const sections: ChangelogSection[] = [];
-  let current: { version: string; lines: string[] } | undefined;
+  let current:
+    | {
+        version: string;
+        lines: string[];
+      }
+    | undefined;
   for (const line of markdown.split(/\r?\n/)) {
     const heading = /^##\s+\[?v?(\d+\.\d+\.\d+[^\]\s]*)\]?/.exec(line);
     if (heading?.[1] !== undefined) {
@@ -36,7 +30,6 @@ export function parseChangelog(markdown: string): ChangelogSection[] {
       }
       current = { version: heading[1], lines: [line] };
     } else if (/^#\s/.test(line)) {
-      // A top-level heading ends the section above it.
     } else if (current !== undefined) {
       current.lines.push(line);
     }
@@ -46,8 +39,6 @@ export function parseChangelog(markdown: string): ChangelogSection[] {
   }
   return sections;
 }
-
-/** Compares `major.minor.patch` versions; a prerelease sorts before its release. */
 export function compareVersions(a: string, b: string): number {
   const parse = (value: string) => {
     const [core = "", pre] = value.replace(/^v/, "").split("-", 2);
@@ -64,11 +55,6 @@ export function compareVersions(a: string, b: string): number {
   if (right.pre === undefined) return -1;
   return left.pre < right.pre ? -1 : 1;
 }
-
-/**
- * The sections a reader moving from `from` to `to` has not seen: newer than `from`, up to `to`.
- * Without a known `from` (or after a downgrade) only the section for `to` is returned.
- */
 export function changesBetween(
   sections: readonly ChangelogSection[],
   from: string | undefined,
@@ -82,8 +68,6 @@ export function changesBetween(
   );
   return picked.sort((a, b) => compareVersions(b.version, a.version));
 }
-
-/** Builds what the agent and the transcript are told about a version change. */
 export function buildVersionNotice(
   from: string | undefined,
   to: string,
@@ -114,12 +98,10 @@ export function buildVersionNotice(
       : `Updated pi-ui from ${from} to ${to}. The agent has the changelog.`;
   return { from, to, changes, prompt, note };
 }
-
 interface VersionRecord {
   lastSeen: string;
   updatedAt: string;
 }
-
 async function readText(path: string): Promise<string | undefined> {
   try {
     return await readFile(path, "utf8");
@@ -127,18 +109,18 @@ async function readText(path: string): Promise<string | undefined> {
     return undefined;
   }
 }
-
 export async function readAppVersion(root = APP_ROOT): Promise<string> {
   const text = await readText(join(root, "package.json"));
   if (text === undefined) return "0.0.0";
   try {
-    const parsed = JSON.parse(text) as { version?: unknown };
+    const parsed = JSON.parse(text) as {
+      version?: unknown;
+    };
     return typeof parsed.version === "string" ? parsed.version : "0.0.0";
   } catch {
     return "0.0.0";
   }
 }
-
 export async function readLastSeenVersion(dataDir: string): Promise<string | undefined> {
   const text = await readText(join(dataDir, "version.json"));
   if (text === undefined) return undefined;
@@ -149,7 +131,6 @@ export async function readLastSeenVersion(dataDir: string): Promise<string | und
     return undefined;
   }
 }
-
 export async function writeLastSeenVersion(dataDir: string, version: string): Promise<void> {
   const path = join(dataDir, "version.json");
   const record: VersionRecord = { lastSeen: version, updatedAt: new Date().toISOString() };
@@ -157,17 +138,14 @@ export async function writeLastSeenVersion(dataDir: string, version: string): Pr
   await writeFile(temporary, `${JSON.stringify(record, null, 2)}\n`);
   await rename(temporary, path);
 }
-
-/**
- * Decides whether this start needs a notice. A new install (no record and a fresh conversation)
- * only records the version; an existing conversation without a record predates this check and
- * gets the current version's changes.
- */
 export async function pendingVersionNotice(options: {
   dataDir: string;
   resumed: boolean;
   root?: string;
-}): Promise<{ notice: VersionNotice | undefined; version: string }> {
+}): Promise<{
+  notice: VersionNotice | undefined;
+  version: string;
+}> {
   const root = options.root ?? APP_ROOT;
   const version = await readAppVersion(root);
   const lastSeen = await readLastSeenVersion(options.dataDir);

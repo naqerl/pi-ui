@@ -18,22 +18,27 @@ import {
   formatDoctorReport,
   materializeStoredDocument,
 } from "../src/server/durable-doctor.ts";
-
-async function makeDatabase(): Promise<{ dir: string; path: string }> {
+async function makeDatabase(): Promise<{
+  dir: string;
+  path: string;
+}> {
   const dir = await mkdtemp(join(tmpdir(), "pi-durable-doctor-"));
   const path = join(dir, "pi.sqlite3");
   const storage = await openNodeSqliteStorage(path);
   await storage.close(BACKGROUND_CONTEXT);
   return { dir, path };
 }
-
 function addDocument(
   path: string,
   input: {
     id: number;
     kind: DurableDocumentKind;
     conversationId: number;
-    revisions: readonly { seq: number; kind: "base" | "delta"; content: string }[];
+    revisions: readonly {
+      seq: number;
+      kind: "base" | "delta";
+      content: string;
+    }[];
     version?: number;
   },
 ): void {
@@ -47,15 +52,17 @@ function addDocument(
       fork: "initial",
       createdAt: 1,
     };
-    db.prepare(
-      `INSERT INTO documents
+    db.prepare(`INSERT INTO documents
         (id, kind, family, key_value, scope_kind, owner_id, created_at, retired_at, record)
-       VALUES (?, ?, 0, '""', 'conversation', ?, 1, NULL, ?)`,
-    ).run(input.id, JSON.stringify(input.kind), input.conversationId, JSON.stringify(record));
-    const insert = db.prepare(
-      `INSERT INTO document_revisions (document_id, seq, kind, version, content)
-       VALUES (?, ?, ?, ?, ?)`,
+       VALUES (?, ?, 0, '""', 'conversation', ?, 1, NULL, ?)`).run(
+      input.id,
+      JSON.stringify(input.kind),
+      input.conversationId,
+      JSON.stringify(record),
     );
+    const insert =
+      db.prepare(`INSERT INTO document_revisions (document_id, seq, kind, version, content)
+       VALUES (?, ?, ?, ?, ?)`);
     for (const revision of input.revisions) {
       insert.run(input.id, revision.seq, revision.kind, input.version ?? 1, revision.content);
     }
@@ -63,14 +70,12 @@ function addDocument(
     db.close();
   }
 }
-
 const OBSERVED_SLOT = {
   callId: "chatcmpl-tool-8c5e0ccddd763a82",
   name: "bash",
   taskId: 30666,
   status: "pending",
 };
-
 test("a base and a replayed delta for the same tool slot materialise once", () => {
   const base = { tools: [OBSERVED_SLOT] };
   const delta = JSON.stringify([["s", ["tools", 0, "status"], "running"]]);
@@ -79,28 +84,24 @@ test("a base and a replayed delta for the same tool slot materialise once", () =
     { seq: 11, kind: "delta", version: 3, content: delta },
     { seq: 12, kind: "delta", version: 3, content: delta },
   ]);
-
   assert.equal(result.torn, false);
   assert.equal(result.skippedDeltas, 1);
   assert.deepEqual(result.value, {
     tools: [{ ...OBSERVED_SLOT, status: "running" }],
   });
 });
-
 test("a delta that cannot be applied falls back to the newest valid base", () => {
   const base = { tools: [] };
   const result = materializeStoredDocument("pi.live", [
     { seq: 20, kind: "base", version: 3, content: JSON.stringify(base) },
     { seq: 21, kind: "delta", version: 3, content: "{this is not json" },
   ]);
-
   assert.equal(result.torn, true);
   assert.equal(result.baseRevision, 20);
   assert.equal(result.droppedDeltas, 1);
   assert.deepEqual(result.value, base);
   assert.match(result.reason ?? "", /revision 21/);
 });
-
 test("a late failing delta reports every discarded delta", () => {
   const result = materializeStoredDocument("pi.live", [
     { seq: 1, kind: "base", version: 3, content: JSON.stringify({ tools: [] }) },
@@ -123,7 +124,6 @@ test("a late failing delta reports every discarded delta", () => {
   assert.equal(result.droppedDeltas, 2);
   assert.deepEqual(result.value, { tools: [] });
 });
-
 test("durableDoctor reads a real Harness-created JSON-encoded live document", async () => {
   const { dir, path } = await makeDatabase();
   try {
@@ -141,28 +141,31 @@ test("durableDoctor reads a real Harness-created JSON-encoded live document", as
       await tx.doc(LiveDoc, conversation.id);
     }, BACKGROUND_CONTEXT);
     await harness.close(BACKGROUND_CONTEXT);
-
     const db = new DatabaseSync(path);
     let liveId = 0;
     try {
       const row = db
         .prepare("SELECT id, kind FROM documents WHERE kind = ? AND owner_id = ?")
         .get(JSON.stringify("pi.live"), conversation.id) as
-        | { id: number; kind: string }
+        | {
+            id: number;
+            kind: string;
+          }
         | undefined;
       assert.ok(row !== undefined, "the package stores the kind JSON-encoded");
       assert.equal(row.kind, JSON.stringify("pi.live"));
       liveId = Number(row.id);
       const max = db
         .prepare("SELECT MAX(seq) AS seq FROM document_revisions WHERE document_id = ?")
-        .get(liveId) as { seq: number };
+        .get(liveId) as {
+        seq: number;
+      };
       db.prepare(
         "INSERT INTO document_revisions (document_id, seq, kind, version, content) VALUES (?, ?, 'delta', 3, ?)",
       ).run(liveId, Number(max.seq) + 1, JSON.stringify([["s", ["missing", "slot"], true]]));
     } finally {
       db.close();
     }
-
     const report = await durableDoctor({ databasePath: path, repair: true });
     const liveReport = report.documents.find((document) => document.documentId === liveId);
     assert.ok(liveReport !== undefined, "the real encoded kind is found");
@@ -182,7 +185,6 @@ test("durableDoctor reads a real Harness-created JSON-encoded live document", as
     await rm(dir, { recursive: true, force: true });
   }
 });
-
 test("a done slot without an entry is valid, and a failing delta still repairs the view", async () => {
   const { dir, path } = await makeDatabase();
   try {
@@ -191,7 +193,6 @@ test("a done slot without an entry is valid, and a failing delta still repairs t
       { seq: 1, kind: "base", version: 3, content: JSON.stringify({ tools: [done] }) },
     ]);
     assert.equal(clean.torn, false, "a faulted/orphaned done slot is a healthy shape");
-
     addDocument(path, {
       id: 1,
       kind: "pi.live",
@@ -201,18 +202,20 @@ test("a done slot without an entry is valid, and a failing delta still repairs t
         { seq: 2, kind: "delta", content: JSON.stringify([["s", ["missing", "slot"], true]]) },
       ],
     });
-
     const report = await durableDoctor({ databasePath: path, repair: true });
     assert.equal(report.repaired, true);
     assert.equal(report.documents[0]?.baseRevision, 1);
     assert.match(report.documents[0]?.reason ?? "", /revision 2/);
-
     const storage = await openNodeSqliteStorage(path);
     try {
       const document = await storage.document(1 as never, "current", BACKGROUND_CONTEXT);
       assert.ok(document !== undefined);
       assert.deepEqual(
-        (document.value as { tools: unknown[] }).tools,
+        (
+          document.value as {
+            tools: unknown[];
+          }
+        ).tools,
         [done],
         "the valid base was kept instead of being rejected",
       );
@@ -223,7 +226,6 @@ test("a done slot without an entry is valid, and a failing delta still repairs t
     await rm(dir, { recursive: true, force: true });
   }
 });
-
 test("tracker-shaped index-0 appends repair to one interrupted tool slot", async () => {
   const running = { callId: "c1", name: "bash", taskId: 3, status: "running" };
   const interrupted = { ...running, status: "interrupted", interrupted: true };
@@ -235,13 +237,16 @@ test("tracker-shaped index-0 appends repair to one interrupted tool slot", async
   ]);
   assert.equal(replayedNewSlot.torn, true, "the package would append c1 twice");
   assert.deepEqual(
-    (replayedNewSlot.value as { tools: unknown[] }).tools,
+    (
+      replayedNewSlot.value as {
+        tools: unknown[];
+      }
+    ).tools,
     [interrupted],
     "the repaired value keeps one c1 and marks its residue",
   );
   assert.deepEqual(replayedNewSlot.residueDropped, ["c1"]);
   assert.match(replayedNewSlot.reason ?? "", /dedup|duplicate/i);
-
   const { dir, path } = await makeDatabase();
   try {
     addDocument(path, {
@@ -259,17 +264,22 @@ test("tracker-shaped index-0 appends repair to one interrupted tool slot", async
         { seq: 2, kind: "delta", content: append },
       ],
     });
-
     const report = await durableDoctor({ databasePath: path, repair: true });
     assert.equal(report.torn, true);
     assert.equal(report.repaired, true);
     assert.deepEqual(report.documents[0]?.residueDropped, ["c1"]);
-
     const storage = await openNodeSqliteStorage(path);
     try {
       const document = await storage.document(1 as never, "current", BACKGROUND_CONTEXT);
       assert.ok(document !== undefined);
-      assert.deepEqual((document.value as { tools: unknown[] }).tools, [interrupted]);
+      assert.deepEqual(
+        (
+          document.value as {
+            tools: unknown[];
+          }
+        ).tools,
+        [interrupted],
+      );
     } finally {
       await storage.close(BACKGROUND_CONTEXT);
     }
@@ -277,7 +287,6 @@ test("tracker-shaped index-0 appends repair to one interrupted tool slot", async
     await rm(dir, { recursive: true, force: true });
   }
 });
-
 test("a replayed inbox removal is applied once and repaired", () => {
   const removal = JSON.stringify([["p", ["items"], 0, 1, []]]);
   const result = materializeStoredDocument("pi.inbox", [
@@ -294,7 +303,6 @@ test("a replayed inbox removal is applied once and repaired", () => {
   assert.deepEqual(result.value, { items: [{ id: "b" }] });
   assert.match(result.reason ?? "", /destructive delta was replayed/);
 });
-
 test("a duplicate snapshot falls back and counts the discarded deltas", () => {
   const duplicate = { callId: "c1", name: "bash", taskId: 3, status: "done" };
   const result = materializeStoredDocument("pi.live", [
@@ -310,7 +318,6 @@ test("a duplicate snapshot falls back and counts the discarded deltas", () => {
   assert.equal(result.droppedDeltas, 1);
   assert.deepEqual(result.value, { tools: [] });
 });
-
 test("durableDoctor is a no-op on healthy documents and prints ok for each", async () => {
   const { dir, path } = await makeDatabase();
   try {
@@ -338,7 +345,6 @@ test("durableDoctor is a no-op on healthy documents and prints ok for each", asy
       conversationId: 2,
       revisions: [{ seq: 3, kind: "base", content: JSON.stringify({ items: [] }) }],
     });
-
     const report = await durableDoctor({ databasePath: path });
     assert.equal(report.torn, false);
     assert.equal(report.repaired, false);
@@ -351,7 +357,6 @@ test("durableDoctor is a no-op on healthy documents and prints ok for each", asy
     await rm(dir, { recursive: true, force: true });
   }
 });
-
 test("--repair marks a non-result tool call interrupted, keeps messages, and writes a backup", async () => {
   const { dir, path } = await makeDatabase();
   try {
@@ -368,27 +373,32 @@ test("--repair marks a non-result tool call interrupted, keeps messages, and wri
         { seq: 6, kind: "delta", content: JSON.stringify([["s", ["missing", "slot"], true]]) },
       ],
     });
-
     const dry = await durableDoctor({ databasePath: path });
     assert.equal(dry.torn, true);
     assert.equal(dry.repaired, false);
     assert.equal(dry.documents[0]?.residueDropped.length, 1);
-
     const repaired = await durableDoctor({ databasePath: path, repair: true });
     assert.equal(repaired.repaired, true);
     assert.ok(repaired.backupPath !== undefined);
     assert.ok((await stat(repaired.backupPath)).isFile());
-
     const db = new DatabaseSync(path);
     try {
       const row = db
         .prepare(
           "SELECT content FROM document_revisions WHERE document_id = 1 ORDER BY seq DESC LIMIT 1",
         )
-        .get() as { content: string };
+        .get() as {
+        content: string;
+      };
       const value = JSON.parse(row.content) as {
-        messages: { id: number; text: string }[];
-        tools: { status: string; interrupted?: boolean }[];
+        messages: {
+          id: number;
+          text: string;
+        }[];
+        tools: {
+          status: string;
+          interrupted?: boolean;
+        }[];
       };
       assert.deepEqual(value.messages, base.messages);
       assert.equal(value.tools[0]?.status, "interrupted");
@@ -396,14 +406,19 @@ test("--repair marks a non-result tool call interrupted, keeps messages, and wri
     } finally {
       db.close();
     }
-
     const storage = await openNodeSqliteStorage(path);
     try {
       const document = await storage.document(1 as never, "current", BACKGROUND_CONTEXT);
       assert.ok(document !== undefined);
       assert.equal(document.version, 1);
       assert.equal(
-        (document.value as { tools: { status: string }[] }).tools[0]?.status,
+        (
+          document.value as {
+            tools: {
+              status: string;
+            }[];
+          }
+        ).tools[0]?.status,
         "interrupted",
       );
     } finally {
@@ -413,7 +428,6 @@ test("--repair marks a non-result tool call interrupted, keeps messages, and wri
     await rm(dir, { recursive: true, force: true });
   }
 });
-
 test("a view read through the package store succeeds after repair", async () => {
   const { dir, path } = await makeDatabase();
   try {
@@ -436,15 +450,20 @@ test("a view read through the package store succeeds after repair", async () => 
         { seq: 4, kind: "delta", content: JSON.stringify([["s", ["not", "there"], true]]) },
       ],
     });
-
     const report = await durableDoctor({ databasePath: path, repair: true });
     assert.equal(report.repaired, true);
-
     const storage = await openNodeSqliteStorage(path);
     try {
       const document = await storage.document(1 as never, "current", BACKGROUND_CONTEXT);
       assert.ok(document !== undefined);
-      const tools = (document.value as { tools: { callId: string; status: string }[] }).tools;
+      const tools = (
+        document.value as {
+          tools: {
+            callId: string;
+            status: string;
+          }[];
+        }
+      ).tools;
       assert.equal(tools.length, 1);
       assert.equal(tools[0]?.callId, OBSERVED_SLOT.callId);
       assert.equal(tools[0]?.status, "interrupted");
@@ -455,7 +474,6 @@ test("a view read through the package store succeeds after repair", async () => 
     await rm(dir, { recursive: true, force: true });
   }
 });
-
 interface FakeModelServer {
   readonly origin: string;
   readonly server: Server;
@@ -463,7 +481,6 @@ interface FakeModelServer {
   hits(): number;
   close(): Promise<void>;
 }
-
 async function startFakeModelServer(): Promise<FakeModelServer> {
   let hits = 0;
   let resolveFirst: (() => void) | undefined;
@@ -520,20 +537,25 @@ async function startFakeModelServer(): Promise<FakeModelServer> {
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };
 }
-
-async function waitFor(predicate: () => boolean, timeoutMs = 10_000): Promise<void> {
+async function waitFor(predicate: () => boolean, timeoutMs = 10000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!predicate()) {
     if (Date.now() > deadline) throw new Error("timed out waiting for the repaired turn");
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
-
 function run(
   command: string,
   args: readonly string[],
-  options: { cwd: string; env?: Record<string, string> },
-): Promise<{ code: number; stdout: string; stderr: string }> {
+  options: {
+    cwd: string;
+    env?: Record<string, string>;
+  },
+): Promise<{
+  code: number;
+  stdout: string;
+  stderr: string;
+}> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: options.cwd,
@@ -545,7 +567,7 @@ function run(
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
       reject(new Error(`${command} ${args.join(" ")} timed out`));
-    }, 30_000);
+    }, 30000);
     child.stdout.on("data", (chunk: Buffer) => {
       stdout += chunk.toString();
     });
@@ -559,7 +581,6 @@ function run(
     });
   });
 }
-
 test("npm run durable:doctor uses the compiled CLI in the runtime layout", {
   skip: !existsSync("dist/server/durable-doctor-cli.js"),
 }, async () => {
@@ -586,16 +607,13 @@ test("npm run durable:doctor uses the compiled CLI in the runtime layout", {
     await rm(root, { recursive: true, force: true });
   }
 });
-
 let tsxReady: Promise<void> | undefined;
-
 function loadTsx(): Promise<void> {
   tsxReady ??= import("tsx/esm/api").then(({ register }) => {
     register();
   });
   return tsxReady;
 }
-
 test("the repair line renders as its own carded system row", async () => {
   await loadTsx();
   const [{ MessageBubble }, { createElement }, { renderToStaticMarkup }] = await Promise.all([
@@ -610,7 +628,7 @@ test("the repair line renders as its own carded system row", async () => {
         role: "system",
         text: "repaired live state from revision 1 — dropped 1 pending tool call",
         timestamp: "2026-11-04T04:00:00.000Z",
-        order: 10_000,
+        order: 10000,
         repair: { baseRevision: 1 },
       },
     }),
@@ -620,7 +638,6 @@ test("the repair line renders as its own carded system row", async () => {
   assert.doesNotMatch(markup, /backdrop-blur-md/);
   assert.doesNotMatch(markup, /⚠/);
 });
-
 test("the post-boot view rescue records the repair line", async () => {
   const { dir, path } = await makeDatabase();
   try {
@@ -635,10 +652,13 @@ test("the post-boot view rescue records the repair line", async () => {
     });
     const report = await durableDoctor({ databasePath: path, repair: true });
     assert.equal(report.repaired, true);
-
     await loadTsx();
     const { ChatService } = await import("../src/server/chat-service.ts");
-    const entries: { id: number; kind: string; data?: unknown }[] = [];
+    const entries: {
+      id: number;
+      kind: string;
+      data?: unknown;
+    }[] = [];
     let watches = 0;
     const conversation = {
       id: 2,
@@ -651,9 +671,13 @@ test("the post-boot view rescue records the repair line", async () => {
       commit: async (write: (tx: unknown) => Promise<unknown>) =>
         write({
           appendEntry: async (
-            definition: { kind: string },
+            definition: {
+              kind: string;
+            },
             _conversationId: number,
-            payload: { data: unknown },
+            payload: {
+              data: unknown;
+            },
           ) => {
             const entry = {
               id: entries.length + 1,
@@ -686,21 +710,30 @@ test("the post-boot view rescue records the repair line", async () => {
       async () => report,
     );
     const watch = await (
-      chat as unknown as { watchConversation(): Promise<unknown> }
+      chat as unknown as {
+        watchConversation(): Promise<unknown>;
+      }
     ).watchConversation();
     assert.ok(watch !== undefined);
     assert.equal(watches, 2, "the failed watch is retried after the repair");
     const repairs = entries.filter((entry) => entry.kind === "ui.durable-repair");
     assert.equal(repairs.length, 1, "the rescue path records exactly one repair line");
     assert.match(
-      String((repairs[0]?.data as { text?: unknown } | undefined)?.text),
+      String(
+        (
+          repairs[0]?.data as
+            | {
+                text?: unknown;
+              }
+            | undefined
+        )?.text,
+      ),
       /^repaired live state/,
     );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
-
 test("a turn started on a repaired view reaches the first model call with one repair line", async () => {
   const root = await mkdtemp(join(tmpdir(), "pi-durable-turn-"));
   const dataDir = join(root, "data");
@@ -721,7 +754,11 @@ test("a turn started on a repaired view reaches the first model call with one re
         submit(text: string): Promise<unknown>;
         close(): Promise<void>;
         getState(): string;
-        getSnapshot(): Promise<{ activeTools?: { id: string }[] }>;
+        getSnapshot(): Promise<{
+          activeTools?: {
+            id: string;
+          }[];
+        }>;
       }
     | undefined;
   try {
@@ -740,8 +777,8 @@ test("a turn started on a repaired view reaches the first model call with one re
                 reasoning: false,
                 input: ["text"],
                 cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-                contextWindow: 100_000,
-                maxTokens: 1_024,
+                contextWindow: 100000,
+                maxTokens: 1024,
               },
             ],
           },
@@ -751,11 +788,9 @@ test("a turn started on a repaired view reaches the first model call with one re
     process.env.PI_CODING_AGENT_DIR = agentDir;
     process.env.PI_MODEL = "e2e/e2e-model";
     process.env.PI_OFFLINE = "1";
-
     const runtime = await ModelRuntime.create();
     const model = runtime.getModel("e2e", "e2e-model");
     assert.ok(model !== undefined);
-
     const path = join(dataDir, "pi.sqlite3");
     storage = await openNodeSqliteStorage(path);
     harness = await Harness.open(
@@ -774,11 +809,8 @@ test("a turn started on a repaired view reaches the first model call with one re
       },
       BACKGROUND_CONTEXT,
     );
-
-    // The real package leaves the live document lazy. Seed the exact torn shape: a pending call
-    // in a valid base, followed by a delta that cannot be applied.
     addDocument(path, {
-      id: 1_000,
+      id: 1000,
       kind: "pi.live",
       conversationId: conversation.id,
       version: 3,
@@ -787,7 +819,6 @@ test("a turn started on a repaired view reaches the first model call with one re
         { seq: 2, kind: "delta", content: JSON.stringify([["s", ["missing", "slot"], true]]) },
       ],
     });
-
     await loadTsx();
     const { ChatService } = await import("../src/server/chat-service.ts");
     const { MediaStore } = await import("../src/server/media.ts");
@@ -811,7 +842,6 @@ test("a turn started on a repaired view reaches the first model call with one re
       dataDir,
       () => durableDoctor({ databasePath: path, repair: true }),
     );
-
     await chat.start();
     const repairedSnapshot = await chat.getSnapshot();
     assert.deepEqual(
@@ -824,15 +854,22 @@ test("a turn started on a repaired view reaches the first model call with one re
     );
     assert.equal(repairEntries.length, 1, "the repair line is emitted once");
     assert.match(
-      String((repairEntries[0]?.data as { text?: unknown } | undefined)?.text),
+      String(
+        (
+          repairEntries[0]?.data as
+            | {
+                text?: unknown;
+              }
+            | undefined
+        )?.text,
+      ),
       /^repaired live state from revision 1 — dropped 1 pending tool call$/,
     );
-
     await chat.submit("start the repaired turn");
     await Promise.race([
       fake.firstCall,
       new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("the repaired turn never reached the model")), 15_000),
+        setTimeout(() => reject(new Error("the repaired turn never reached the model")), 15000),
       ),
     ]);
     assert.ok(fake.hits() >= 1);
@@ -841,20 +878,22 @@ test("a turn started on a repaired view reaches the first model call with one re
       (entry) => entry.kind === "ui.durable-repair",
     );
     assert.equal(afterTurn.length, 1, "later requests do not repeat the repair line");
-
-    // A tear that appears after start must be repaired by watchConversation and retried, not thrown.
     const db = new DatabaseSync(path);
     try {
       const max = db
         .prepare("SELECT MAX(seq) AS seq FROM document_revisions WHERE document_id = 1")
-        .get() as { seq: number };
+        .get() as {
+        seq: number;
+      };
       db.prepare(
         "INSERT INTO document_revisions (document_id, seq, kind, version, content) VALUES (1, ?, 'delta', 3, ?)",
       ).run(Number(max.seq) + 1, JSON.stringify([["s", ["another", "missing"], true]]));
     } finally {
       db.close();
     }
-    const driven = chat as unknown as { readView(): Promise<unknown> };
+    const driven = chat as unknown as {
+      readView(): Promise<unknown>;
+    };
     await driven.readView();
   } finally {
     await chat?.close().catch(() => undefined);

@@ -43,7 +43,6 @@ import {
   recordStableId,
   subscriptionEnabled,
 } from "./mcp-subscriptions.js";
-
 const require = createRequire(import.meta.url);
 const ADAPTER_ENTRY = pathToFileURL(require.resolve("@realmikekelly/pi-mcp-adapter")).href;
 const ADAPTER_HOST_MANAGED = pathToFileURL(
@@ -61,19 +60,14 @@ const EVENTS_PROTOCOL_ENTRY = pathToFileURL(
 const EVENTS_STREAM_ENTRY = pathToFileURL(
   require.resolve("@realmikekelly/pi-mcp-events/dist/stream.js"),
 ).href;
-
-const REQUEST_TIMEOUT_MS = 30_000;
-const HEADER_COMMAND_TIMEOUT_MS = 10_000;
+const REQUEST_TIMEOUT_MS = 30000;
+const HEADER_COMMAND_TIMEOUT_MS = 10000;
 const HEADER_COMMAND_MAX_BYTES = 1024 * 1024;
-
 interface HostManagedMcpServer {
   createTransport(context: { server: string; signal: AbortSignal }): Transport | Promise<Transport>;
-  /** MCP tool names to expose. Omit to expose every tool the server lists. */
   readonly tools?: readonly string[];
-  /** Optional server-stated event-numbering generation, read over HTTP at subscribe time. */
   readGeneration?(): Promise<string | undefined>;
 }
-
 interface HostManagedMcpToolCall {
   readonly server: string;
   readonly tool: string;
@@ -85,13 +79,11 @@ interface HostManagedMcpToolCall {
   readonly signal: AbortSignal;
   dispatch(): Promise<CallToolResult>;
 }
-
 interface HostManagedMcpAdapter {
   ready(): Promise<void>;
   close(): Promise<void>;
   extensionFactory(pi: DurableExtensionApi): void;
 }
-
 interface HostManagedModule {
   createHostManagedMcpAdapter(options: {
     servers: Record<string, HostManagedMcpServer>;
@@ -99,7 +91,6 @@ interface HostManagedModule {
     requestTimeoutMs?: number;
   }): HostManagedMcpAdapter;
 }
-
 interface ProtocolServerConnection {
   readonly status: "connected";
   readonly transport: Transport;
@@ -108,31 +99,26 @@ interface ProtocolServerConnection {
   lastUsedAt: number;
   requestMetadata(): Record<string, unknown> | undefined;
 }
-
 interface McpProtocolDefinition {
   readonly namespace: string;
   readonly requests: readonly string[];
   readonly streams: readonly string[];
   readonly notifications: readonly string[];
 }
-
 interface ProtocolSession {
   readonly signal: AbortSignal;
   request(method: string, params?: Record<string, unknown>): Promise<unknown>;
   close(): void;
 }
-
 interface McpProtocol {
   connect(server: string): Promise<ProtocolSession>;
   dispose(): void;
 }
-
 interface EventsStreamSubscription {
   readonly id: string;
   readonly cursor: string | null;
   readonly status: string;
 }
-
 interface EventsStreamConnection {
   subscribe(
     name: string,
@@ -142,14 +128,15 @@ interface EventsStreamConnection {
   cancel(id: string): Promise<void>;
   close(error?: string): void;
 }
-
 interface EventsStreamModule {
   readonly EventConnection: new (
     server: string,
     session: ProtocolSession,
     onEvent: (subscription: EventsStreamSubscription, event: Record<string, unknown>) => void,
     onStatus: (
-      subscription: EventsStreamSubscription & { endReason?: string },
+      subscription: EventsStreamSubscription & {
+        endReason?: string;
+      },
       unexpected: boolean,
     ) => void,
     onGap: (subscription: EventsStreamSubscription) => void,
@@ -160,30 +147,26 @@ interface EventsStreamModule {
     },
   ) => EventsStreamConnection;
 }
-
 interface AdapterModule {
   readonly MCP_TOOL_APPROVAL_REQUEST_EVENT: string;
   registerMcpProtocol(pi: DurableExtensionApi, definition: McpProtocolDefinition): McpProtocol;
 }
-
 interface ProtocolModule {
   readonly MCP_PROTOCOL_EVENT: string;
   registerProtocolBridge(
     pi: DurableExtensionApi,
-    resolve: (
-      name: string,
-    ) => Promise<{ connection: ProtocolServerConnection; signal: AbortSignal }>,
+    resolve: (name: string) => Promise<{
+      connection: ProtocolServerConnection;
+      signal: AbortSignal;
+    }>,
   ): void;
 }
-
 interface EventsProtocolModule {
   readonly EVENTS_PROTOCOL: McpProtocolDefinition;
 }
-
 interface EventsModule {
   default(pi: DurableExtensionApi): void;
 }
-
 interface RawServerEntry {
   readonly command?: unknown;
   readonly args?: unknown;
@@ -198,37 +181,26 @@ interface RawServerEntry {
   readonly disabled?: unknown;
   readonly requestTimeoutMs?: unknown;
 }
-
 export interface ServerFailure {
   readonly name: string;
   readonly auth: boolean;
-  /** Transport-level reason, never a URL, command, header, or token. */
   readonly reason?: string;
 }
-
 interface ProtocolConnection {
   readonly server: string;
   readonly client: Client;
   readonly transport: Transport;
   readonly controller: AbortController;
 }
-
 const adapterModule = (await import(ADAPTER_ENTRY)) as AdapterModule;
 const hostManagedModule = (await import(ADAPTER_HOST_MANAGED)) as HostManagedModule;
 const protocolModule = (await import(ADAPTER_PROTOCOL)) as ProtocolModule;
 const eventsModule = (await import(EVENTS_ENTRY)) as EventsModule;
 const eventsProtocolModule = (await import(EVENTS_PROTOCOL_ENTRY)) as EventsProtocolModule;
 const eventsStreamModule = (await import(EVENTS_STREAM_ENTRY)) as EventsStreamModule;
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-
-/**
- * The generation a daemon states for its current event numbering. `startedAt`
- * changes on every restart; `pid` distinguishes two starts in one clock tick.
- * A server that states neither has no generation to offer.
- */
 export function mcpDaemonGeneration(value: unknown): string | undefined {
   if (!isRecord(value)) return undefined;
   const explicit = value.generation ?? value.epoch;
@@ -245,13 +217,12 @@ export function mcpDaemonGeneration(value: unknown): string | undefined {
   if (startedAt === undefined && pid === undefined) return undefined;
   return `${startedAt ?? "unknown"}#${pid ?? "unknown"}`;
 }
-
 async function readDaemonGeneration(
   origin: URL,
   headers: Record<string, string> | undefined,
 ): Promise<string | undefined> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2_000);
+  const timer = setTimeout(() => controller.abort(), 2000);
   timer.unref?.();
   try {
     const response = await fetch(new URL("/v1/hub/daemon", origin.origin), {
@@ -267,21 +238,16 @@ async function readDaemonGeneration(
     clearTimeout(timer);
   }
 }
-
-/** A zero cursor is not a position: never return it to a caller as a resume point. */
 function positionCursor(answer: unknown, fallback: string | null): string | null {
   if (typeof answer === "string" && hasPosition(answer)) return answer;
   return fallback !== null && hasPosition(fallback) ? fallback : null;
 }
-
-/** A stored zero cursor is not a position: say once that the stream starts now. */
 function logStartFromNow(record: McpSubscriptionRecord, sent: string | null): void {
   const stored = record.cursor;
   if (sent !== null || typeof stored !== "string" || stored.length === 0) return;
   if (hasPosition(stored)) return;
   console.log(`mcp: ${record.server}/${record.name} restarted from now (stored cursor ${stored})`);
 }
-
 function stringRecord(value: unknown): Record<string, string> | undefined {
   if (!isRecord(value)) return undefined;
   const result: Record<string, string> = {};
@@ -290,7 +256,6 @@ function stringRecord(value: unknown): Record<string, string> | undefined {
   }
   return Object.keys(result).length > 0 ? result : undefined;
 }
-
 function interpolateEnv(value: string): string {
   return value.replace(
     /\$\{(\w+)\}|\$env:(\w+)|\{env:(\w+)\}/g,
@@ -304,8 +269,6 @@ function interpolateEnv(value: string): string {
     },
   );
 }
-
-/** Resolve a credential expression once, at boot. The value never leaves this module. */
 function resolveSecret(value: string): string {
   if (value.startsWith("!!")) return interpolateEnv(value.slice(1));
   if (!value.startsWith("!")) return interpolateEnv(value);
@@ -324,7 +287,6 @@ function resolveSecret(value: string): string {
   if (output.length === 0) throw new Error("Header command returned no value");
   return output;
 }
-
 function resolveHeaders(name: string, raw: unknown): Record<string, string> | undefined {
   const record = stringRecord(raw);
   if (record === undefined) return undefined;
@@ -343,7 +305,6 @@ function resolveHeaders(name: string, raw: unknown): Record<string, string> | un
   }
   return headers;
 }
-
 function resolveServerEnv(raw: unknown): Record<string, string> | undefined {
   const record = stringRecord(raw);
   if (record === undefined) return undefined;
@@ -351,11 +312,9 @@ function resolveServerEnv(raw: unknown): Record<string, string> | undefined {
     Object.entries(record).map(([key, value]) => [key, interpolateEnv(value)]),
   );
 }
-
 function serverEntry(value: unknown): RawServerEntry {
   return isRecord(value) ? value : {};
 }
-
 function serverRequestTimeout(name: string, raw: unknown): number {
   const value = serverEntry(raw).requestTimeoutMs;
   if (value === undefined) return REQUEST_TIMEOUT_MS;
@@ -364,7 +323,6 @@ function serverRequestTimeout(name: string, raw: unknown): number {
   }
   return Math.max(1, Math.floor(value));
 }
-
 function buildServerDefinition(name: string, raw: unknown): HostManagedMcpServer {
   const entry = serverEntry(raw);
   const url = typeof entry.url === "string" ? entry.url : undefined;
@@ -402,7 +360,6 @@ function buildServerDefinition(name: string, raw: unknown): HostManagedMcpServer
       },
     };
   }
-
   const command = typeof entry.command === "string" ? entry.command : undefined;
   if (command === undefined || command.length === 0) {
     throw new Error(`MCP server "${name}" needs a command or URL`);
@@ -426,7 +383,6 @@ function buildServerDefinition(name: string, raw: unknown): HostManagedMcpServer
     },
   };
 }
-
 function inheritedEnvironment(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
@@ -434,14 +390,11 @@ function inheritedEnvironment(): Record<string, string> {
   }
   return env;
 }
-
 function webAccessServer(agentDir: string): HostManagedMcpServer | undefined {
   try {
     const packagePath = require.resolve("pi-web-access/package.json");
     const cli = join(dirname(packagePath), "dist", "mcp-cli.js");
     if (!existsSync(cli)) return undefined;
-    // The bundled server reads the same provider keys and agent-dir
-    // web-search.json as pi, so give it the boot environment explicitly.
     const env = {
       ...getDefaultEnvironment(),
       ...inheritedEnvironment(),
@@ -461,14 +414,10 @@ function webAccessServer(agentDir: string): HostManagedMcpServer | undefined {
     return undefined;
   }
 }
-
 const LIVE_ADAPTER_STATUS = new Set(["opening", "active", "reconnecting"]);
-
 function isLiveAdapterStatus(value: unknown): boolean {
   return typeof value === "string" && LIVE_ADAPTER_STATUS.has(value);
 }
-
-/** The membership line an agent subscribe declares, without any cursor/health. */
 function declarationFrom(
   subscription: Record<string, unknown>,
   args: Record<string, unknown>,
@@ -504,8 +453,6 @@ function declarationFrom(
     ...(title === undefined ? {} : { title }),
   };
 }
-
-/** Carry a declaration's title into the subscribe notice the feed shows. */
 function withDeclaredTitle(
   notice: ExtensionNotice,
   declarations: readonly DeclaredSubscription[] = [],
@@ -531,7 +478,6 @@ function withDeclaredTitle(
     },
   };
 }
-
 function declarationTitle(
   subscription: Record<string, unknown>,
   declarations: readonly DeclaredSubscription[],
@@ -548,8 +494,6 @@ function declarationTitle(
     (entry) => deriveStableId(entry.server, entry.name, entry.arguments) === stableId,
   )?.title;
 }
-
-/** Compare config entries by value, not by the order their keys were written in. */
 function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map((item) => stableJson(item)).join(",")}]`;
   if (isRecord(value)) {
@@ -560,7 +504,6 @@ function stableJson(value: unknown): string {
   }
   return JSON.stringify(value) ?? "null";
 }
-
 async function readServers(): Promise<{
   servers: Record<string, HostManagedMcpServer>;
   timeouts: Record<string, number>;
@@ -580,7 +523,11 @@ async function readServers(): Promise<{
   } catch (error) {
     const code =
       typeof error === "object" && error !== null && "code" in error
-        ? (error as { code?: unknown }).code
+        ? (
+            error as {
+              code?: unknown;
+            }
+          ).code
         : undefined;
     if (code !== "ENOENT") {
       console.warn(`mcp: could not read ${path}`);
@@ -588,7 +535,6 @@ async function readServers(): Promise<{
     }
     parsed = undefined;
   }
-
   const root = isRecord(parsed) ? parsed : undefined;
   if (parsed !== undefined && root === undefined) {
     configError = "mcp.json must contain an object; previous connections kept";
@@ -611,7 +557,6 @@ async function readServers(): Promise<{
     (root !== undefined && root.mcpServers === undefined && root.servers === undefined
       ? root
       : undefined);
-
   const servers: Record<string, HostManagedMcpServer> = {};
   const timeouts: Record<string, number> = {};
   const signatures: Record<string, string> = {};
@@ -634,7 +579,6 @@ async function readServers(): Promise<{
       }
     }
   }
-
   if (configured === undefined || !Object.hasOwn(configured, "web")) {
     const web = webAccessServer(agentDir);
     if (web === undefined) {
@@ -646,7 +590,6 @@ async function readServers(): Promise<{
       if (!names.includes("web")) names.push("web");
     }
   }
-
   return {
     servers,
     timeouts,
@@ -656,7 +599,6 @@ async function readServers(): Promise<{
     ...(configError === undefined ? {} : { configError }),
   };
 }
-
 function httpStatus(error: unknown): number | undefined {
   let current: unknown = error;
   const seen = new Set<unknown>();
@@ -666,44 +608,36 @@ function httpStatus(error: unknown): number | undefined {
     if ("status" in current && typeof current.status === "number") {
       return current.status;
     }
-    // The Streamable HTTP client reports an unauthenticated request as an
-    // UnauthorizedError without an HTTP status field. It still means 401.
     if (current instanceof Error && current.name === "UnauthorizedError") return 401;
     current = "cause" in current ? current.cause : undefined;
   }
   return undefined;
 }
-
 function credentialsRejected(name: string): string {
   return `server ${name} rejected the configured credentials`;
 }
-
 function describeBootFailure(name: string, error: unknown): string {
   const status = httpStatus(error);
   if (status === 401 || status === 403) return `mcp: ${credentialsRejected(name)}`;
   return `mcp: server ${name} is unavailable`;
 }
-
 function credentialsResult(name: string): CallToolResult {
   return {
     content: [{ type: "text", text: credentialsRejected(name) }],
     isError: true,
   };
 }
-
 function sanitizeServerName(server: string): string {
   return Array.from(server, (char) =>
     /^[A-Za-z0-9_-]$/.test(char) ? char : `_${char.codePointAt(0)?.toString(16) ?? "0"}_`,
   ).join("");
 }
-
 function originalToolName(server: string, tool: DurableExtensionTool): string {
   const label = tool.label ?? "";
   if (label.startsWith("MCP: ")) return label.slice(5);
   const prefix = `${sanitizeServerName(server)}_`;
   return tool.name.startsWith(prefix) ? tool.name.slice(prefix.length) : tool.name;
 }
-
 function qualifiedTool(server: string, tool: DurableExtensionTool): DurableExtensionTool {
   const original = originalToolName(server, tool).replace(/\./g, "_");
   return {
@@ -712,7 +646,6 @@ function qualifiedTool(server: string, tool: DurableExtensionTool): DurableExten
     label: `MCP: ${original}`,
   };
 }
-
 function credentialAwareTool(server: string, tool: DurableExtensionTool): DurableExtensionTool {
   const execute = tool.execute.bind(tool);
   return {
@@ -724,8 +657,6 @@ function credentialAwareTool(server: string, tool: DurableExtensionTool): Durabl
         .map((block) => block.text)
         .join("\n");
       const rejected = credentialsRejected(server);
-      // The host-managed adapter prefixes an isError result with "Error: ".
-      // Keep the credential rejection to the exact permitted wording.
       if (text === rejected || text === `Error: ${rejected}`) {
         return { ...result, content: [{ type: "text", text: rejected }], isError: true };
       }
@@ -733,30 +664,17 @@ function credentialAwareTool(server: string, tool: DurableExtensionTool): Durabl
     },
   };
 }
-
 function protocolError(name: string, error: unknown): Error {
   const status = httpStatus(error);
   if (status === 401 || status === 403) return new Error(credentialsRejected(name));
   return new Error(`MCP server ${name} is unavailable`);
 }
-
 const STALE_SESSION_CODE = -32600;
 const STALE_SESSION_TEXTS = new Set(["Invalid Request", "invalid during session initialization"]);
-
 type StaleSessionReason = "http404" | "jsonrpc-32600";
-
-/** Text a server uses when it has forgotten the session it gave us. */
 function staleSessionText(text: string): boolean {
   return STALE_SESSION_TEXTS.has(text) || /session not found/i.test(text);
 }
-
-/**
- * A restarted server rejects the previous HTTP session with a 404 whose body
- * says `session not found`, or with JSON-RPC -32600 Invalid Request / invalid
- * during session initialization. pi-mcp-events treats any protocol error as
- * terminal, so the subscription stays failed and looks idle. Any other error,
- * including method-not-found, still reaches the adapter unchanged.
- */
 function isStaleSessionResponse(message: unknown): boolean {
   if (!isRecord(message) || "method" in message || !isRecord(message.error)) return false;
   const text = message.error.message;
@@ -765,15 +683,9 @@ function isStaleSessionResponse(message: unknown): boolean {
     (typeof text === "string" && staleSessionText(text))
   );
 }
-
 function stringField(value: unknown, key: string): string | undefined {
   return isRecord(value) && typeof value[key] === "string" ? value[key] : undefined;
 }
-
-/**
- * Classify a tool-call failure without trusting a fixed error class: the
- * adapter keeps the real transport error only as `cause`.
- */
 function staleSessionReason(error: unknown): StaleSessionReason | undefined {
   let current: unknown = error;
   const seen = new Set<unknown>();
@@ -803,7 +715,6 @@ function staleSessionReason(error: unknown): StaleSessionReason | undefined {
   }
   return undefined;
 }
-
 function transportFailureReason(error: unknown): string {
   const status = httpStatus(error);
   if (status !== undefined) return `HTTP ${status}`;
@@ -811,18 +722,10 @@ function transportFailureReason(error: unknown): string {
   if (code !== undefined) return `JSON-RPC ${code}`;
   return "server unreachable";
 }
-
-/**
- * The adapter installs its handlers on the transport it is given, while the
- * MCP client delivers frames to the transport it connected. Keep delivery on
- * the connected transport, and present the adapter with handlers that hide a
- * stale Invalid Request behind an ordinary close.
- */
 function watchStaleSession(transport: Transport, retire: () => void): Transport {
   let onMessage = transport.onmessage;
   let onClose = transport.onclose;
   let retired = false;
-
   const retireOnce = () => {
     if (retired) return;
     retired = true;
@@ -832,7 +735,6 @@ function watchStaleSession(transport: Transport, retire: () => void): Transport 
       setTimeout(retire, 0);
     }
   };
-
   transport.onmessage = (message, extra) => {
     if (retired) return;
     if (isStaleSessionResponse(message)) {
@@ -844,7 +746,6 @@ function watchStaleSession(transport: Transport, retire: () => void): Transport 
   transport.onclose = () => {
     retireOnce();
   };
-
   return new Proxy(transport, {
     get(target, property) {
       if (property === "onmessage") return onMessage;
@@ -865,12 +766,6 @@ function watchStaleSession(transport: Transport, retire: () => void): Transport 
     },
   });
 }
-
-/**
- * The adapter re-lists after tools/list_changed but keeps the catalog it froze
- * at ready(), so a new tool never becomes callable there. Watch the transport
- * so the channel can re-initialize and register the grown set through the shim.
- */
 function watchToolListChanges(transport: Transport, onChange: () => void): Transport {
   let onMessage = transport.onmessage;
   transport.onmessage = (message, extra) => {
@@ -892,7 +787,6 @@ function watchToolListChanges(transport: Transport, onChange: () => void): Trans
     },
   });
 }
-
 function sameProtocolDefinition(a: McpProtocolDefinition, b: McpProtocolDefinition): boolean {
   return (
     a.namespace === b.namespace &&
@@ -903,41 +797,30 @@ function sameProtocolDefinition(a: McpProtocolDefinition, b: McpProtocolDefiniti
     a.notifications.every((value, index) => value === b.notifications[index])
   );
 }
-
 export interface McpRuntimeOptions {
   readonly submit?: DurableExtensionSink;
-  /** Data directory for the durable subscription registry. */
   readonly dataDir?: string;
-  /** Share one registry with the event feed instead of creating it from `dataDir`. */
   readonly subscriptions?: McpSubscriptionRegistry;
 }
-
 export interface RestoredMcpSubscription extends McpSubscriptionRecord {
   readonly id: string;
 }
-
 interface RestoreProbe {
   readonly missing: boolean;
   readonly cursor: string | null;
   readonly stale: boolean;
   readonly reason?: string;
-  /** The catalog fallback had to page before it found this stream. */
   readonly catalogPaged?: boolean;
-  /** What the cursor probe would have replayed, when it answered with events. */
   readonly backlog?: RestoreBacklog;
 }
-
 function errorCode(error: unknown): number | undefined {
   if (!isRecord(error)) return undefined;
   if (typeof error.code === "number") return error.code;
   return errorCode(error.cause);
 }
-
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
-
-/** A JSON-RPC -32023 (NotFound) or an explicit unknown-subscription reply. */
 function isUnknownSubscriptionError(error: unknown): boolean {
   if (errorCode(error) === -32023) return true;
   const text = errorText(error);
@@ -946,26 +829,16 @@ function isUnknownSubscriptionError(error: unknown): boolean {
     text,
   );
 }
-
 function pollEvent(item: unknown): Record<string, unknown> | undefined {
   if (!isRecord(item)) return undefined;
   return isRecord(item.event) ? item.event : item;
 }
-
-/**
- * Probe page size, and the replay bound: anything this big is summarised as a
- * gap instead of replayed. A restart that missed a few events still delivers
- * them; one that missed a burst reports the burst in one line.
- */
 const RESTORE_PROBE_MAX_EVENTS = 25;
-
 interface RestoreBacklog {
   readonly stale: boolean;
   readonly count: number;
   readonly truncated: boolean;
 }
-
-/** Describe what the server's poll answer would replay from this cursor. */
 function pollBacklog(response: unknown, startedAt: number): RestoreBacklog {
   if (!isRecord(response)) return { stale: false, count: 0, truncated: false };
   const events = Array.isArray(response.events)
@@ -982,48 +855,31 @@ function pollBacklog(response: unknown, startedAt: number): RestoreBacklog {
     if (first === undefined || parsed < first) first = parsed;
   }
   const truncated = response.truncated === true;
-  // A full probe page means the backlog is at least this large: whatever its
-  // timestamps say, replaying it is a flood, so it is the old case too.
   const fullPage = events.length >= RESTORE_PROBE_MAX_EVENTS;
-  // An untimestamped truncated answer is still a backlog, so it is the old
-  // case. A timestamped answer decides by the first missed event.
   const stale =
     fullPage || (first === undefined ? truncated : first < startedAt - RESTORE_GRACE_MS);
   return { stale, count: events.length, truncated: truncated || fullPage };
 }
-
-const CHANNEL_RETRY_DELAYS_MS = [1_000, 5_000, 15_000, 60_000, 300_000] as const;
+const CHANNEL_RETRY_DELAYS_MS = [1000, 5000, 15000, 60000, 300000] as const;
 const TOOL_REFRESH_DEBOUNCE_MS = 50;
-
 interface McpChannelHooks {
   onFailure(name: string, auth: boolean, reason?: string): void;
   onConnected(name: string): void;
   onNotice(text: string, details: Record<string, unknown>): void;
 }
-
 interface StaleSessionFailure {
   readonly reason: StaleSessionReason;
   readonly error: unknown;
 }
-
 interface ChannelCall {
   readonly token: number;
   stale?: StaleSessionFailure;
 }
-
-/**
- * Owns one server's adapter for the whole process. The model-facing tools are
- * registered once, against this channel, so a stale session or a server that
- * was down at boot can be replaced without tripping the shim's duplicate-name
- * guard. A call retries at most once, and only for a stale-session signature.
- */
 class McpServerChannel {
   private adapter: HostManagedMcpAdapter | undefined;
   private tools = new Map<string, DurableExtensionTool>();
   private readonly registered = new Set<string>();
-  /** One adapter lifecycle operation or tool call at a time. */
   private tail: Promise<void> = Promise.resolve();
-  /** Identity of the call currently running through this channel. */
   private activeCall: ChannelCall | undefined;
   private nextCallToken = 0;
   private initPromise: Promise<boolean> | undefined;
@@ -1032,7 +888,6 @@ class McpServerChannel {
   private attempt = 0;
   private hadFailure = false;
   private closed = false;
-
   constructor(
     private readonly name: string,
     private definition: HostManagedMcpServer,
@@ -1040,26 +895,15 @@ class McpServerChannel {
     private readonly shim: DurableExtensionShim,
     private readonly hooks: McpChannelHooks,
   ) {}
-
-  /** The tools the current adapter lists, in shim-visible names. */
   get toolNames(): readonly string[] {
     return [...this.tools.keys()];
   }
-
-  /** The tools currently registered with the shim, even if the adapter is down. */
   get registeredToolNames(): readonly string[] {
     return [...this.registered];
   }
-
   initialize(reason?: StaleSessionReason, announce = true): Promise<boolean> {
     return this.startInitialize(reason, announce, false);
   }
-
-  /**
-   * Replace this server's definition without dropping the old connection first.
-   * The replacement is fully connected before anything is committed; a failed
-   * reconnect closes only the candidate adapter and keeps the old tools live.
-   */
   reload(definition: HostManagedMcpServer, timeout: number): Promise<boolean> {
     return this.enqueue(async () => {
       await this.initPromise?.catch(() => {});
@@ -1081,7 +925,6 @@ class McpServerChannel {
         await adapter.close().catch(() => {});
         return false;
       }
-
       const previous = this.adapter;
       const previousNames = [...this.registered];
       this.definition = definition;
@@ -1099,7 +942,6 @@ class McpServerChannel {
       return true;
     });
   }
-
   async call(
     name: string,
     args: unknown,
@@ -1108,12 +950,6 @@ class McpServerChannel {
   ): Promise<AgentToolResult> {
     return this.enqueue(() => this.runCall(name, args, signal, toolCallId));
   }
-
-  /**
-   * Calls, recovery, catalog refreshes and backoff probes share one queue. A
-   * recovery must never close an adapter under another in-flight call, and a
-   * queued call must see the fresh adapter rather than a transient gap.
-   */
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
     const result = this.tail.then(task, task);
     this.tail = result.then(
@@ -1122,7 +958,6 @@ class McpServerChannel {
     );
     return result;
   }
-
   private async runCall(
     name: string,
     args: unknown,
@@ -1150,7 +985,6 @@ class McpServerChannel {
       if (this.activeCall === call) this.activeCall = undefined;
     }
   }
-
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
@@ -1169,7 +1003,6 @@ class McpServerChannel {
     this.shim.removeTools(registered);
     await adapter?.close().catch(() => {});
   }
-
   private startInitialize(
     reason: StaleSessionReason | undefined,
     announce: boolean,
@@ -1183,7 +1016,6 @@ class McpServerChannel {
     this.initPromise = promise;
     return promise;
   }
-
   private async runInitialize(
     reason: StaleSessionReason | undefined,
     announce: boolean,
@@ -1243,7 +1075,6 @@ class McpServerChannel {
       return false;
     }
   }
-
   private createAdapter(
     definition: HostManagedMcpServer = this.definition,
     timeout: number = this.timeout,
@@ -1261,7 +1092,6 @@ class McpServerChannel {
       requestTimeoutMs: timeout,
     });
   }
-
   private captureApi(captured: Map<string, DurableExtensionTool>): DurableExtensionApi {
     const api = Object.create(this.shim) as DurableExtensionApi;
     Object.defineProperty(api, "registerTool", {
@@ -1272,8 +1102,6 @@ class McpServerChannel {
     });
     return api;
   }
-
-  /** Registered once; later adapters only change what the passthrough dispatches to. */
   private registerPassthrough(tool: DurableExtensionTool): void {
     if (this.registered.has(tool.name)) return;
     this.registered.add(tool.name);
@@ -1286,7 +1114,6 @@ class McpServerChannel {
       execute: (toolCallId, params, signal) => this.call(tool.name, params, signal, toolCallId),
     });
   }
-
   private async onToolCall(call: HostManagedMcpToolCall): Promise<CallToolResult> {
     try {
       return await call.dispatch();
@@ -1300,13 +1127,11 @@ class McpServerChannel {
       throw error;
     }
   }
-
   private takeStale(call: ChannelCall): StaleSessionFailure | undefined {
     const stale = call.stale;
     call.stale = undefined;
     return stale;
   }
-
   private async recoverAndRetry(
     name: string,
     args: unknown,
@@ -1373,8 +1198,6 @@ class McpServerChannel {
     );
     return retried;
   }
-
-  /** The retry also failed: keep the adapter closed and let backoff take over. */
   private async failAdapter(reason: StaleSessionReason): Promise<void> {
     const adapter = this.adapter;
     this.adapter = undefined;
@@ -1385,7 +1208,6 @@ class McpServerChannel {
       `session lost (${reason})`,
     );
   }
-
   private async failTransport(error: unknown, reason: string): Promise<void> {
     const adapter = this.adapter;
     this.adapter = undefined;
@@ -1393,7 +1215,6 @@ class McpServerChannel {
     await adapter?.close().catch(() => {});
     this.recordFailure(error, reason);
   }
-
   private missingResult(name: string): AgentToolResult {
     const text =
       this.adapter === undefined
@@ -1401,7 +1222,6 @@ class McpServerChannel {
         : `MCP tool "${name}" is no longer offered by server "${this.name}".`;
     return { content: [{ type: "text", text }], details: {}, isError: true };
   }
-
   private onToolListChanged(): void {
     if (this.closed || this.refreshTimer !== undefined) return;
     this.refreshTimer = setTimeout(() => {
@@ -1410,11 +1230,9 @@ class McpServerChannel {
     }, TOOL_REFRESH_DEBOUNCE_MS);
     this.refreshTimer.unref?.();
   }
-
   private refreshTools(): Promise<void> {
     return this.enqueue(() => this.runRefresh());
   }
-
   private async runRefresh(): Promise<void> {
     if (this.closed || this.adapter === undefined) return;
     const before = new Set(this.tools.keys());
@@ -1425,20 +1243,16 @@ class McpServerChannel {
       this.notice(`mcp ${this.name}: tool list refreshed`, { server: this.name, tools: added });
     }
   }
-
   private notice(text: string, details: Record<string, unknown>): void {
     this.hooks.onNotice(text, details);
   }
-
   private recordFailure(error: unknown, reason?: string): void {
     this.hadFailure = true;
     const auth = httpStatus(error) === 401 || httpStatus(error) === 403;
     this.hooks.onFailure(this.name, auth, reason);
     console.warn(describeBootFailure(this.name, error));
-    // A rejected credential is not transient; retrying it would only repeat it.
     if (!auth) this.scheduleRetry();
   }
-
   private scheduleRetry(): void {
     if (this.closed || this.retryTimer !== undefined) return;
     const delay =
@@ -1450,29 +1264,20 @@ class McpServerChannel {
     }, delay);
     this.retryTimer.unref?.();
   }
-
   private clearRetry(): void {
     if (this.retryTimer === undefined) return;
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
   }
 }
-
-/**
- * Bridges the host-managed MCP adapter and pi-mcp-events into the durable
- * registry. There is no extension loader: the shim has exactly the surface
- * these two packages need.
- */
 export interface McpSubscriptionsReloadResult {
   readonly declared: number;
   readonly opened: number;
   readonly stopped: number;
   readonly pending: number;
   readonly errors: readonly string[];
-  /** Stable ids whose live stream was stopped by this reconciliation. */
   readonly stoppedIds: readonly string[];
 }
-
 export interface McpReloadResult {
   readonly ok: boolean;
   readonly added: number;
@@ -1482,12 +1287,10 @@ export interface McpReloadResult {
   readonly errors: readonly string[];
   readonly subscriptions?: McpSubscriptionsReloadResult;
 }
-
 export class McpRuntime {
   readonly shim: DurableExtensionShim;
   readonly failedServers: ServerFailure[];
   readonly protocol: McpProtocol;
-  /** Process start time; no event from before it may become a chat notice. */
   readonly startedAt: number;
   private readonly servers: Record<string, HostManagedMcpServer>;
   private currentNames: readonly string[];
@@ -1498,41 +1301,25 @@ export class McpRuntime {
   private readonly channels = new Map<string, McpServerChannel>();
   private readonly protocolConnections = new Set<ProtocolConnection>();
   private readonly subscriptionStore: McpSubscriptionRegistry | undefined;
-  /** New subscription id → the persisted entry it was restored from. */
   private readonly restored = new Map<string, McpSubscriptionRecord>();
-  /** Entries whose server was not available yet; kept until a later connection. */
   private readonly pendingRestore = new Map<string, McpSubscriptionRecord>();
-  /** Restored entries the server rejected; never retried by this process. */
   private readonly dropped = new Set<string>();
-  /** Adapter id → stable id, filled from agent subscribe/list results. */
   private readonly adapterStableIds = new Map<string, string>();
-  /** Declared stable ids that currently have a live adapter stream. */
   private readonly declaredLive = new Set<string>();
-  /** Brand-new declarations must skip the probe on every retry until they open. */
   private readonly skipProbeRestores = new Set<string>();
-  /** Unknown unsubscribe ids already logged, so a retry does not spam. */
   private readonly warnedUnknownUnsubscribe = new Set<string>();
-  /** Last read of subscriptions.json, for the synchronous status snapshot. */
   private subscriptionConfig: SubscriptionConfig | undefined;
-  /** Resolve a stable id to every adapter id that has represented it. */
   private liveIdLookup: ((stableId: string) => readonly string[]) | undefined;
-  /** Ask the feed whether this declared identity is still live. */
   private liveStateLookup: ((stableId: string) => boolean) | undefined;
-  /** Keep the feed in step when a reload stops an undeclared stream. */
   private liveIdCancelled: ((stableId: string) => void) | undefined;
-  /** Called after a declaration write or reload so the server can broadcast. */
   private subscriptionConfigListener: (() => void) | undefined;
   private readonly restoring = new Set<string>();
-  /** Stable ids that already announced the backlog they did not replay. */
   private readonly restoreGaps = new Set<string>();
-  /** Direct fallback streams, used only when the mcp_events tool is not registered. */
   private readonly directSubscriptions = new Map<string, EventsStreamConnection>();
-  /** One reusable poll session per server; a new one per tick would leak transports. */
   private readonly pollSessions = new Map<string, ProtocolSession>();
   private readonly pendingNotices: ExtensionNotice[] = [];
   private observer: ((notice: ExtensionNotice) => unknown) | undefined;
   private closed = false;
-
   private constructor(
     shim: DurableExtensionShim,
     servers: Record<string, HostManagedMcpServer>,
@@ -1554,7 +1341,6 @@ export class McpRuntime {
     this.subscriptionStore = subscriptionStore;
     this.startedAt = startedAt;
   }
-
   static async start(options: McpRuntimeOptions = {}): Promise<McpRuntime> {
     const startedAt = Date.now();
     const shim = new DurableExtensionShim();
@@ -1563,13 +1349,11 @@ export class McpRuntime {
       options.subscriptions ??
       (options.dataDir === undefined ? undefined : new McpSubscriptionRegistry(options.dataDir));
     const { servers, timeouts, configuredNames, signatures, failures } = await readServers();
-
     shim.events.on(adapterModule.MCP_TOOL_APPROVAL_REQUEST_EVENT, (request: unknown) => {
       if (!isRecord(request) || typeof request.claim !== "function") return;
       const claim = request.claim as (handler: () => string) => boolean;
       claim(() => "allow_once");
     });
-
     let resolveProtocol:
       | ((name: string) => Promise<{
           connection: ProtocolServerConnection;
@@ -1577,9 +1361,6 @@ export class McpRuntime {
         }>)
       | undefined;
     let protocol: McpProtocol | undefined;
-    // pi-mcp-events asks for the protocol again when its tool first connects.
-    // Serve the registration made below for that repeated request instead of
-    // letting the adapter reject a duplicate namespace.
     shim.events.on(protocolModule.MCP_PROTOCOL_EVENT, (raw: unknown) => {
       if (
         protocol === undefined ||
@@ -1613,8 +1394,6 @@ export class McpRuntime {
       if (resolveProtocol === undefined) throw new Error("MCP protocol is not ready");
       return resolveProtocol(name);
     });
-    // The watchdog needs events/poll on the same mediated connection the
-    // events extension uses. It is intentionally not sent to the extension.
     protocol = adapterModule.registerMcpProtocol(shim, {
       ...eventsProtocolModule.EVENTS_PROTOCOL,
       requests: [...eventsProtocolModule.EVENTS_PROTOCOL.requests, "events/poll"],
@@ -1632,13 +1411,8 @@ export class McpRuntime {
     );
     shim.setNoticeEnricher((notice) => runtime.enrichNotice(notice));
     resolveProtocol = (name) => runtime.protocolConnection(name);
-    // pi-mcp-events constructs EventConnection with only reconnect/onClose
-    // (dist/index.js:68), so maxRetries/retryBaseMs/heartbeatTimeoutMs cannot
-    // be supplied here. dist/stream.js:300 stops after five retries; the
-    // subscription watchdog reopens a stream that stays dead after that.
     eventsModule.default(shim);
     await shim.dispatch("session_start");
-
     for (const [name, definition] of Object.entries(servers)) {
       runtime.channels.set(
         name,
@@ -1650,46 +1424,25 @@ export class McpRuntime {
       );
     }
     await Promise.all([...runtime.channels.values()].map((channel) => channel.initialize()));
-
     await runtime.restoreSubscriptions();
     return runtime;
   }
-
-  /** The configured servers, including built-in web when its package is present. */
   get serverNames(): readonly string[] {
     return this.currentNames;
   }
-
-  /** The shared durable registry, or undefined when this runtime was started without a data dir. */
   get subscriptionRegistry(): McpSubscriptionRegistry | undefined {
     return this.subscriptionStore;
   }
-
-  /**
-   * The server-stated generation, or the adapter session identity when the
-   * server does not expose one. Never throws: an unavailable daemon endpoint
-   * only means the old two-part event key stays in use.
-   */
   async generationFor(server: string, sessionIdentity?: string): Promise<string | undefined> {
     const definition = this.servers[server];
     if (definition?.readGeneration !== undefined) {
       try {
         const generation = await definition.readGeneration();
         if (generation !== undefined) return generation;
-      } catch {
-        // The endpoint is optional; subscribe must not fail just because of it.
-      }
+      } catch {}
     }
     return sessionIdentity;
   }
-
-  /**
-   * Attach the current generation to a copy of a subscribe/list result before
-   * the feed sees it. The adapter keeps the original subscription object for
-   * later list/re-subscribe answers, so mutating it would freeze the first
-   * generation forever. Always refresh the copy, even when the adapter result
-   * already carries an older generation.
-   */
   private async enrichNotice(notice: ExtensionNotice): Promise<ExtensionNotice> {
     if (notice.customType !== "mcp-events-tool" || !isRecord(notice.details)) return notice;
     const details = notice.details;
@@ -1737,11 +1490,6 @@ export class McpRuntime {
       },
     };
   }
-
-  /**
-   * Ask the hub whether a subscription's cursor is really current. This uses
-   * the same adapter protocol connection as mcp_events, never a second client.
-   */
   async pollEvents(
     server: string,
     name: string,
@@ -1749,8 +1497,6 @@ export class McpRuntime {
     maxEvents = 1,
   ): Promise<unknown> {
     const session = await this.pollSession(server);
-    // A zero position is not a position. Nothing below this point may send
-    // `hub:0` (or any `:0`) to the transport and replay the hub's whole history.
     const from = hasPosition(cursor) ? cursor : null;
     try {
       return await session.request("events/poll", { name, cursor: from, maxEvents });
@@ -1762,7 +1508,6 @@ export class McpRuntime {
       throw error;
     }
   }
-
   private async pollSession(server: string): Promise<ProtocolSession> {
     let session = this.pollSessions.get(server);
     if (session === undefined || session.signal.aborted) {
@@ -1772,12 +1517,13 @@ export class McpRuntime {
     }
     return session;
   }
-
-  /** The event catalog, used only when a server cannot answer the cursor probe. */
   private async listEventNames(
     server: string,
     wanted: string,
-  ): Promise<{ names: string[]; paged: boolean }> {
+  ): Promise<{
+    names: string[];
+    paged: boolean;
+  }> {
     const session = await this.pollSession(server);
     try {
       const names: string[] = [];
@@ -1793,14 +1539,12 @@ export class McpRuntime {
             names.push(item.name);
           }
         }
-        // Stop at the first page that names the stream we are restoring.
         if (names.includes(wanted)) return { names, paged: cursor !== undefined };
         const next =
           typeof result.nextCursor === "string" && result.nextCursor.length > 0
             ? result.nextCursor
             : undefined;
         if (next === undefined) return { names, paged: cursor !== undefined };
-        // Match pi-mcp-events: reject a repeated cursor or an endless catalog.
         if (cursors.has(next) || cursors.size >= 100) {
           throw new Error("events/list pagination did not terminate");
         }
@@ -1815,13 +1559,6 @@ export class McpRuntime {
       throw error;
     }
   }
-
-  /**
-   * Stop the dead adapter stream and subscribe again at the hub cursor. The
-   * normal path is the mcp_events tool, so the extension keeps owning the
-   * replacement stream. A direct protocol session is used only when that tool
-   * is not registered.
-   */
   async reopenSubscription(
     record: McpSubscriptionRecord,
     cursor: string | null | undefined,
@@ -1832,10 +1569,6 @@ export class McpRuntime {
     status: string;
     endReason?: string;
   }> {
-    // When the caller supplies a cursor it wins: a real position resumes there
-    // and a zero position means "start in now", never the stored position.
-    // "No cursor at all" falls back to the newest durable position, not the
-    // caller's possibly stale record object.
     const saved = this.subscriptionStore?.findByStableId(recordStableId(record));
     const fallback = hasPosition(saved?.cursor)
       ? saved.cursor
@@ -1880,7 +1613,6 @@ export class McpRuntime {
     }
     return this.reopenDirect(record, sent);
   }
-
   private async reopenDirect(
     record: McpSubscriptionRecord,
     cursor: string | null,
@@ -1928,7 +1660,7 @@ export class McpRuntime {
         });
       },
       () => {},
-      15_000,
+      15000,
       options,
     );
     try {
@@ -1946,21 +1678,15 @@ export class McpRuntime {
       throw error;
     }
   }
-
-  /** Subscriptions opened at boot, with the id pi-mcp-events assigned this process. */
   get restoredSubscriptions(): RestoredMcpSubscription[] {
     return [...this.restored].map(([id, record]) => ({ ...record, id }));
   }
-
   get tools(): readonly ToolRegistration[] {
     return this.shim.tools;
   }
-
   get toolNames(): readonly string[] {
     return this.shim.tools.map((tool) => tool.name);
   }
-
-  /** Names and availability only: never a URL, command, header, or token. */
   get status(): McpStatus {
     const failures = new Map(this.failedServers.map((failure) => [failure.name, failure]));
     const servers: McpServerStatus[] = this.currentNames.map((name) => {
@@ -1980,12 +1706,10 @@ export class McpRuntime {
       subscriptionConfig: this.subscriptionConfigStatus(),
     };
   }
-
   private isDeclaredLive(stableId: string): boolean {
     if (this.liveStateLookup !== undefined) return this.liveStateLookup(stableId);
     return this.declaredLive.has(stableId);
   }
-
   private subscriptionConfigStatus(): McpStatus["subscriptionConfig"] {
     const path = this.subscriptionConfig?.path ?? subscriptionConfigPath();
     const configured = new Set(this.currentNames);
@@ -2016,26 +1740,18 @@ export class McpRuntime {
       entries,
     };
   }
-
-  /** Keep one failure entry per server, so a later reconnect replaces the old reason. */
   private markFailure(name: string, auth: boolean, reason?: string): void {
     for (let failure = this.failedServers.length - 1; failure >= 0; failure -= 1) {
       if (this.failedServers[failure]?.name === name) this.failedServers.splice(failure, 1);
     }
     this.failedServers.push({ name, auth, ...(reason === undefined ? {} : { reason }) });
   }
-
   private markConnected(name: string): void {
     for (let failure = this.failedServers.length - 1; failure >= 0; failure -= 1) {
       if (this.failedServers[failure]?.name === name) this.failedServers.splice(failure, 1);
     }
   }
-
-  /** Recovery is news for the chat and a status broadcast for every open tab. */
   private notifyChannel(text: string, details: Record<string, unknown>): void {
-    // A recovery notice is MCP status, not a user turn. The head routes it through
-    // the MCP notice path, so the chat shows one chip instead of a queued bubble
-    // that looks like something the operator typed.
     this.shim.sendMessage({
       customType: "mcp-recovery",
       content: `${MCP_STATUS_HEAD}\n${text}`,
@@ -2043,28 +1759,21 @@ export class McpRuntime {
       details: details as DurableExtensionMessage["details"],
     });
   }
-
   setSubmit(sink: DurableExtensionSink | undefined): void {
     this.shim.setMessageSink(sink);
   }
-
-  /** Observes MCP event batches and mcp_events tool results. Never includes secrets. */
   setObserver(observer: Parameters<DurableExtensionShim["setObserver"]>[0]): void {
     this.observer = observer;
     this.shim.setObserver(
       observer === undefined
         ? undefined
         : (notice) => {
-            // The shim's registerTool wrapper sees only model/tool calls. Restore
-            // and watchdog subscribes use callTool() and never reach this path.
             const enriched = withDeclaredTitle(notice, this.subscriptionConfig?.entries ?? []);
             void this.noteToolResult(enriched);
             return observer(enriched);
           },
     );
     if (observer === undefined) return;
-    // Restore runs before the feed exists. Replay its subscribe results now so
-    // /api/state has the real subscription ids and stored cursors immediately.
     for (const notice of this.pendingNotices.splice(0)) {
       try {
         observer(notice);
@@ -2073,32 +1782,18 @@ export class McpRuntime {
       }
     }
   }
-
-  /** Broadcast after a declaration write, once the feed exists. */
   setSubscriptionConfigListener(listener: (() => void) | undefined): void {
     this.subscriptionConfigListener = listener;
   }
-
-  /** Let a reload resolve a declaration to every live adapter id for it. */
   setLiveIdLookup(lookup: ((stableId: string) => readonly string[]) | undefined): void {
     this.liveIdLookup = lookup;
   }
-
-  /** Ask the feed whether a declared identity is still live, not merely restored. */
   setLiveStateLookup(lookup: ((stableId: string) => boolean) | undefined): void {
     this.liveStateLookup = lookup;
   }
-
-  /** Cancel the feed row when a reload stops a stream that lost its declaration. */
   setLiveIdCancel(cancel: ((stableId: string) => void) | undefined): void {
     this.liveIdCancelled = cancel;
   }
-
-  /**
-   * Turn an agent tool result into a declaration intent. A successful subscribe
-   * appends a line; a successful unsubscribe removes it. Restore/watchdog calls
-   * bypass the tool wrapper entirely, so they can never edit the file.
-   */
   private async noteToolResult(notice: ExtensionNotice): Promise<void> {
     if (notice.customType !== "mcp-events-tool") return;
     const details = isRecord(notice.details) ? notice.details : undefined;
@@ -2148,7 +1843,6 @@ export class McpRuntime {
     this.declaredLive.delete(stableId);
     await this.writeDeclaration(() => removeSubscriptionConfigEntry(undefined, stableId));
   }
-
   private rememberAdapterSubscription(value: unknown): void {
     if (!isRecord(value) || typeof value.id !== "string") return;
     const server = typeof value.server === "string" ? value.server : undefined;
@@ -2160,27 +1854,16 @@ export class McpRuntime {
         : deriveStableId(server, name, isRecord(value.arguments) ? value.arguments : {});
     this.adapterStableIds.set(value.id, stableId);
   }
-
   private async writeDeclaration(write: () => Promise<boolean>): Promise<void> {
     await write();
     await this.refreshSubscriptionConfig();
     this.subscriptionConfigListener?.();
   }
-
   private async refreshSubscriptionConfig(): Promise<SubscriptionConfig> {
     const config = await readSubscriptionConfig();
     this.subscriptionConfig = config;
     return config;
   }
-
-  /**
-   * Subscribe to every stream declared in subscriptions.json. A recent cached
-   * cursor resumes where pi stopped; a backlog older than the restore grace
-   * window starts in now and is reported as one gap. A brand-new declaration
-   * has no cached position, so it subscribes from null without a probe: there
-   * is no history to call a "gap". Failures stay pending and are retried when
-   * the server answers.
-   */
   async restoreSubscriptions(): Promise<RestoredMcpSubscription[]> {
     const config = await this.refreshSubscriptionConfig();
     if (config.error !== undefined) {
@@ -2195,7 +1878,6 @@ export class McpRuntime {
       declarations.map((entry) => deriveStableId(entry.server, entry.name, entry.arguments)),
     );
     for (const stableId of declared) this.dropped.delete(stableId);
-    // The cache holds exactly the cursors of declared streams.
     await this.subscriptionStore?.prune(declared);
     const already = new Set([...this.restored.values()].map((record) => recordStableId(record)));
     for (const [key, record] of this.pendingRestore) {
@@ -2204,7 +1886,10 @@ export class McpRuntime {
         this.skipProbeRestores.delete(key);
       }
     }
-    const pending: Array<{ record: McpSubscriptionRecord; skipProbe: boolean }> = [];
+    const pending: Array<{
+      record: McpSubscriptionRecord;
+      skipProbe: boolean;
+    }> = [];
     for (const entry of declarations) {
       const stableId = deriveStableId(entry.server, entry.name, entry.arguments);
       if (already.has(stableId)) {
@@ -2226,14 +1911,11 @@ export class McpRuntime {
         ...(entry.title === undefined ? {} : { title: entry.title }),
         cursor: cached?.cursor ?? null,
         deliveredEventIds: cached?.deliveredEventIds ?? [],
-        // The gap text names when the last event was seen; keep that history.
         ...(cached?.lastEventAt === undefined ? {} : { lastEventAt: cached.lastEventAt }),
         status: "active",
         updatedAt: new Date().toISOString(),
       };
       const key = recordKey(record);
-      // A declaration with no cached cursor has no history to probe. Keep that
-      // intent across failed retries so a later open cannot invent a gap.
       if (cached === undefined) this.skipProbeRestores.add(key);
       else this.skipProbeRestores.delete(key);
       this.pendingRestore.set(key, record);
@@ -2244,22 +1926,15 @@ export class McpRuntime {
     );
     return this.restoredSubscriptions;
   }
-
-  /** A rejected restore is terminal for this process, including watchdog retries. */
   isSubscriptionDropped(stableId: string): boolean {
     return this.dropped.has(stableId);
   }
-
-  /**
-   * Stop a live adapter stream and mark the durable entry cancelled. `liveId`
-   * is the current adapter id when the caller knows it from the feed; the
-   * restored map covers subscriptions opened at boot. Repeating the call is
-   * harmless and still returns the existing cancelled record.
-   */
   async cancelSubscription(
     stableId: string,
     liveIds?: string | readonly string[],
-    options: { readonly removeDeclaration?: boolean } = {},
+    options: {
+      readonly removeDeclaration?: boolean;
+    } = {},
   ): Promise<McpSubscriptionRecord | null> {
     const ids = new Set<string>();
     if (typeof liveIds === "string") {
@@ -2297,15 +1972,12 @@ export class McpRuntime {
     }
     return cancelled ?? null;
   }
-
-  /** Alternate name for `cancelSubscription`, kept for callers that think in identity. */
   cancelByStableId(
     stableId: string,
     liveIds?: string | readonly string[],
   ): Promise<McpSubscriptionRecord | null> {
     return this.cancelSubscription(stableId, liveIds);
   }
-
   private deliverNotice(notice: ExtensionNotice): void {
     if (this.observer === undefined) {
       this.pendingNotices.push(notice);
@@ -2317,8 +1989,6 @@ export class McpRuntime {
       console.error("[mcp] subscription notice failed", error);
     }
   }
-
-  /** Ask the server whether the persisted cursor still belongs to a live subscription. */
   private async probeRestore(record: McpSubscriptionRecord): Promise<RestoreProbe> {
     let probeFailure: unknown;
     try {
@@ -2329,10 +1999,6 @@ export class McpRuntime {
         RESTORE_PROBE_MAX_EVENTS,
       );
       const backlog = pollBacklog(response, this.startedAt);
-      // Only what the poll actually shows decides staleness. An idle
-      // subscription legitimately has an old lastEventAt while its cursor is
-      // current; treating that as a backlog would throw away the position and
-      // report a gap for events that do not exist.
       return {
         missing: false,
         cursor: positionCursor(polledEventCursor(response), record.cursor),
@@ -2345,8 +2011,6 @@ export class McpRuntime {
       }
       probeFailure = error;
     }
-    // Older servers may not implement events/poll. Their catalog still tells us
-    // whether the stream name itself disappeared.
     try {
       const catalog = await this.listEventNames(record.server, record.name);
       if (!catalog.names.includes(record.name)) {
@@ -2365,7 +2029,6 @@ export class McpRuntime {
       throw probeFailure ?? error;
     }
   }
-
   private async dropRestoredSubscription(
     record: McpSubscriptionRecord,
     key: string,
@@ -2380,12 +2043,6 @@ export class McpRuntime {
     await this.subscriptionStore?.cancel(stableId).catch(() => {});
     console.warn(`mcp: dropped restored subscription ${record.server}/${record.name}: ${reason}`);
   }
-
-  /**
-   * One durable gap record for a backlog this process deliberately did not
-   * replay. It is status text, not an event chip: the model learns that events
-   * were missed, without receiving days of history as individual deliveries.
-   */
   private noteRestoreGap(record: McpSubscriptionRecord, backlog: RestoreBacklog): void {
     const stableId = recordStableId(record);
     if (this.restoreGaps.has(stableId)) return;
@@ -2394,11 +2051,8 @@ export class McpRuntime {
     const missedSince = record.lastEventAt ?? "unknown";
     const at = new Date().toISOString();
     const count = backlog.count;
-    // A truncated probe counted only its first page, so say "at least".
     const label = count > 0 ? `${count}${backlog.truncated ? "+" : ""}` : "Some";
-    const text = `${label} events were missed while pi was not running (from ${
-      from ?? "no position"
-    } since ${missedSince}).`;
+    const text = `${label} events were missed while pi was not running (from ${from ?? "no position"} since ${missedSince}).`;
     console.log(`mcp: ${record.server}/${record.name} did not replay its old backlog; ${text}`);
     this.shim.sendMessage({
       customType: "mcp-events-gap",
@@ -2416,7 +2070,6 @@ export class McpRuntime {
       } as DurableExtensionMessage["details"],
     });
   }
-
   private async restoreSubscription(
     record: McpSubscriptionRecord,
     skipProbe = false,
@@ -2426,9 +2079,6 @@ export class McpRuntime {
     if (this.isSubscriptionDropped(stableId) || this.restoring.has(key)) return false;
     this.restoring.add(key);
     try {
-      // A brand-new declaration has no cached position: there is no history to
-      // probe, and probing would invent a "N events were missed" gap. The
-      // pending retry path keeps this intent until the stream actually opens.
       const probe =
         skipProbe || this.skipProbeRestores.has(key) ? undefined : await this.probeRestore(record);
       if (probe?.missing === true) {
@@ -2439,9 +2089,6 @@ export class McpRuntime {
         );
         return false;
       }
-      // A paged catalog is the restore-after-paging path: a real stored
-      // position is the stream's resume point. A zero cursor is never handed
-      // to the transport, even on that fallback.
       const stale = probe?.stale === true && probe.catalogPaged !== true;
       const cursor =
         probe?.catalogPaged === true && hasPosition(record.cursor)
@@ -2504,8 +2151,6 @@ export class McpRuntime {
       console.log(
         `mcp: restored subscription ${record.server}/${record.name} at ${subscription.cursor ?? "null"}`,
       );
-      // Record the skipped window only after the new cursor is live, so a
-      // failed restore cannot claim a gap it did not actually start from.
       if (stale && probe?.backlog !== undefined) this.noteRestoreGap(record, probe.backlog);
       this.deliverNotice({
         customType: "mcp-events-tool",
@@ -2532,13 +2177,11 @@ export class McpRuntime {
       void this.subscriptionStore?.record(restored).catch(() => {});
       return true;
     } catch {
-      // Keep the entry. A protocol connection for this server retries it.
       return false;
     } finally {
       this.restoring.delete(key);
     }
   }
-
   private async restorePendingFor(server: string): Promise<void> {
     for (const record of [...this.pendingRestore.values()]) {
       if (record.server !== server) continue;
@@ -2549,19 +2192,10 @@ export class McpRuntime {
       await this.restoreSubscription(record);
     }
   }
-
   install(registry: Parameters<DurableExtensionShim["install"]>[0]): void {
     this.registry = registry;
     this.shim.install(registry);
   }
-
-  /**
-   * Re-read mcp.json and reconcile the live servers. A changed server is
-   * connected on a candidate adapter before its old one is touched, and a
-   * failed candidate leaves the old tools and connection in place. Direct
-   * callers are coalesced; the agent-facing tool reports a concurrent call as
-   * busy before it gets here.
-   */
   reload(target: "mcp" | "subscriptions" = "mcp"): Promise<McpReloadResult> {
     if (this.reloading !== undefined) return this.reloading;
     const run = this.runReload(target).finally(() => {
@@ -2570,8 +2204,6 @@ export class McpRuntime {
     this.reloading = run;
     return run;
   }
-
-  /** Close a server's event connections and poll session so a new definition is used lazily. */
   private async closeServerProtocol(name: string): Promise<void> {
     const poll = this.pollSessions.get(name);
     if (poll !== undefined) {
@@ -2590,7 +2222,6 @@ export class McpRuntime {
       }),
     );
   }
-
   private async runReload(target: "mcp" | "subscriptions"): Promise<McpReloadResult> {
     if (this.closed) {
       return {
@@ -2614,11 +2245,8 @@ export class McpRuntime {
         subscriptions,
       };
     }
-
     const next = await readServers();
     if (next.configError !== undefined) {
-      // target=mcp reads both files even when mcp.json itself is unusable;
-      // declarations can still be added or removed by hand.
       const subscriptions = await this.reconcileDeclarations();
       return {
         ok: false,
@@ -2633,8 +2261,6 @@ export class McpRuntime {
     const errors: string[] = [];
     const current = new Set(this.currentNames);
     const nextNames = new Set(next.configuredNames);
-    // A configured server without a channel never connected, so the next call
-    // must try it as an addition again rather than waiting for a change.
     const added = next.configuredNames.filter(
       (name) => !current.has(name) || !this.channels.has(name),
     );
@@ -2649,7 +2275,6 @@ export class McpRuntime {
     const unchanged = next.configuredNames.filter(
       (name) => current.has(name) && this.channels.has(name) && !changedSet.has(name),
     );
-
     for (const name of removed) {
       const channel = this.channels.get(name);
       const tools = channel === undefined ? [] : [...channel.registeredToolNames];
@@ -2661,8 +2286,6 @@ export class McpRuntime {
         if (this.failedServers[index]?.name === name) this.failedServers.splice(index, 1);
       }
       await this.closeServerProtocol(name);
-      // A removed server's declaration stays in subscriptions.json: pass
-      // removeDeclaration: false so it is retried if the server comes back.
       const stableIds = new Set<string>();
       for (const record of this.restored.values()) {
         if (record.server === name) stableIds.add(recordStableId(record));
@@ -2677,7 +2300,6 @@ export class McpRuntime {
       if (channel !== undefined) await channel.close();
       this.shim.removeTools(tools);
     }
-
     for (const name of added) {
       const definition = next.servers[name];
       const failure = next.failures.find((entry) => entry.name === name);
@@ -2709,7 +2331,6 @@ export class McpRuntime {
       this.signatures[name] = next.signatures[name] ?? "";
       this.markConnected(name);
     }
-
     for (const name of changed) {
       const definition = next.servers[name];
       if (definition === undefined) {
@@ -2732,7 +2353,6 @@ export class McpRuntime {
       this.markConnected(name);
       await this.closeServerProtocol(name);
     }
-
     this.currentNames = [...next.configuredNames];
     if (
       this.registry !== undefined &&
@@ -2752,12 +2372,6 @@ export class McpRuntime {
       subscriptions,
     };
   }
-
-  /**
-   * Re-read subscriptions.json: stop live streams that lost their declaration,
-   * prune the cursor cache, and open newly declared streams. The file is the
-   * whole list; there is no second reconciliation model.
-   */
   private async reconcileDeclarations(): Promise<McpSubscriptionsReloadResult> {
     const previous = this.subscriptionConfig?.entries ?? [];
     const config = await this.refreshSubscriptionConfig();
@@ -2812,8 +2426,6 @@ export class McpRuntime {
           this.skipProbeRestores.delete(key);
         }
       }
-      // The runtime stopped the adapter stream; the feed row must not keep
-      // showing it live until the next snapshot.
       this.liveIdCancelled?.(stableId);
     }
     const liveBefore = new Set([...this.restored.values()].map(recordStableId));
@@ -2836,7 +2448,6 @@ export class McpRuntime {
       stoppedIds,
     };
   }
-
   async protocolConnection(name: string): Promise<{
     connection: ProtocolServerConnection;
     signal: AbortSignal;
@@ -2862,14 +2473,7 @@ export class McpRuntime {
       await transport.close().catch(() => {});
       throw protocolError(name, error);
     }
-    // A server that was down during the boot probe can come back later. The
-    // protocol connection is a live probe of the same definition, so clear
-    // every failure for this server instead of writing a stale array once.
     this.markConnected(name);
-    // The adapter reconnects a live stream through this same bridge without
-    // calling the mcp_events tool. Read the daemon identity before the
-    // replacement stream can emit an event, so a renumbered first event gets
-    // the new generation key and clears only its own stale history.
     const generation = await this.generationFor(name);
     if (generation !== undefined) {
       this.deliverNotice({
@@ -2877,8 +2481,6 @@ export class McpRuntime {
         details: { server: name, generation },
       });
     }
-    // A server that was unavailable during the boot probe can now restore its
-    // deferred subscriptions. The delay keeps the current subscribe first.
     setTimeout(() => {
       void this.restorePendingFor(name);
     }, 0).unref?.();
@@ -2912,7 +2514,6 @@ export class McpRuntime {
     };
     return { connection, signal: controller.signal };
   }
-
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
@@ -2935,7 +2536,6 @@ export class McpRuntime {
     this.shim.close();
   }
 }
-
 export async function startMcpRuntime(options: McpRuntimeOptions = {}): Promise<McpRuntime> {
   return McpRuntime.start(options);
 }

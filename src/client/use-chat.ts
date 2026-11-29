@@ -62,19 +62,21 @@ import { setDashboard } from "./dashboard-store";
 import { frameBatch, reduceDraft, refreshBatch } from "./stream-batch";
 import { publishTaskChatEvent, publishTaskChatLiveness } from "./task-chat-events";
 import { isThinking } from "./working-state";
-
 export type { TimelineItem } from "./chat-timeline";
-
 const EMPTY_EVENTS: McpEventsState = {
   subscriptions: [],
   events: [],
   notice: null,
   revision: 0,
 };
-
-/** A send that failed for a reason worth showing carries it in `error`. */
-export type SendOutcome = { ok: true } | { ok: false; error: string | null };
-
+export type SendOutcome =
+  | {
+      ok: true;
+    }
+  | {
+      ok: false;
+      error: string | null;
+    };
 function parseEvent<T>(event: MessageEvent<string>): T | null {
   try {
     return JSON.parse(event.data) as T;
@@ -82,14 +84,11 @@ function parseEvent<T>(event: MessageEvent<string>): T | null {
     return null;
   }
 }
-
 function addJobActivity(current: ActivityItem[], extra: ActivityItem[]): ActivityItem[] {
   if (extra.length === 0) return current;
   const held = new Set(current.map((item) => item.id));
   return [...current, ...extra.filter((item) => !held.has(item.id))];
 }
-
-/** A reconnect repeats the running calls; keep the start each one already showed. */
 function mergeLiveTools(current: ToolActivity[], incoming: ToolActivity[]): ToolActivity[] {
   if (current.length === 0) return incoming;
   const previous = new Map(current.map((item) => [item.id, item]));
@@ -103,55 +102,39 @@ function mergeLiveTools(current: ToolActivity[], incoming: ToolActivity[]): Tool
     return { ...item, timestamp: before.timestamp };
   });
 }
-
-/** A client key lets the optimistically painted bubble keep its id once the server confirms. */
 function newClientKey(): string {
   const cryptoApi = globalThis.crypto;
   if (typeof cryptoApi?.randomUUID === "function") return cryptoApi.randomUUID();
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
-
 function markSendTiming(name: string, mode: MessageMode): void {
   try {
     performance.mark(name, { detail: { mode } });
   } catch {
-    // Older browsers without custom mark details still get the plain mark.
     try {
       performance.mark(name);
-    } catch {
-      // Timing is a diagnostic; a failure must never affect sending.
-    }
+    } catch {}
   }
 }
-
 function measureSendTiming(name: string, start: string, end: string): void {
   try {
     performance.measure(name, start, end);
-  } catch {
-    // The marks can be cleared by a devtools session; a missing measure is harmless.
-  }
+  } catch {}
 }
-
-/** The id a pending send already has, matching the queued item the server will confirm. */
-
-/** Messages fetched per scroll-up page. */
 const HISTORY_PAGE = 30;
-/** A failed state fetch retries from here, doubling up to the cap. */
-const RETRY_MIN_MS = 1_000;
-const RETRY_MAX_MS = 30_000;
-
-/** The same transcript row can arrive as a provisional copy before its entry is placed. */
+const RETRY_MIN_MS = 1000;
+const RETRY_MAX_MS = 30000;
 function sameMessage(left: ChatMessage, right: ChatMessage): boolean {
   return left.id === right.id || (left.steerKey !== undefined && left.steerKey === right.steerKey);
 }
-
-/** Adds an older page in front of what is held, skipping anything already there. */
-function prependPage<T extends { id: string }>(current: T[], page: T[]): T[] {
+function prependPage<
+  T extends {
+    id: string;
+  },
+>(current: T[], page: T[]): T[] {
   const held = new Set(current.map((item) => item.id));
   return [...page.filter((item) => !held.has(item.id)), ...current];
 }
-
-/** True when a snapshot reset is newer than the one this page already applied. */
 function newerReset(next: string | undefined, current: string | null): boolean {
   if (next === undefined) return false;
   if (current === null) return true;
@@ -160,28 +143,25 @@ function newerReset(next: string | undefined, current: string | null): boolean {
   if (!Number.isFinite(nextAt)) return false;
   return !Number.isFinite(currentAt) || nextAt > currentAt;
 }
-
-/** A snapshot read, with the service worker's stale-cache marker kept out of the data. */
 export interface SnapshotRead {
   snapshot: Snapshot;
   stale: boolean;
 }
-
 export type TransportSendResult =
-  | { ok: true; data: SubmitMessageResponse }
-  | { ok: false; conflict?: boolean; error: string | null };
-
+  | {
+      ok: true;
+      data: SubmitMessageResponse;
+    }
+  | {
+      ok: false;
+      conflict?: boolean;
+      error: string | null;
+    };
 export interface QueueMutation {
   queue?: QueuedMessage[];
   steers?: QueuedMessage[];
   queueRevision?: number;
 }
-
-/**
- * Where a conversation lives. The main chat and the plan chat speak different HTTP routes
- * but share every piece of client behaviour above this seam: transcript, scroll, queue,
- * steer revisions, optimistic rows, run status and the stream reducer.
- */
 export interface ChatTransport {
   readSnapshot(from: number | null): Promise<SnapshotRead | null>;
   readHistory(before: number, limit: number): Promise<TranscriptHistory | null>;
@@ -193,14 +173,15 @@ export interface ChatTransport {
   ): Promise<TransportSendResult>;
   cancelQueued(id: string): Promise<QueueMutation | null>;
   steerQueued(id: string): Promise<TransportSendResult>;
-  unsendSteer(
-    id: string,
-  ): Promise<{ steer: QueuedMessage; steers: QueuedMessage[]; queueRevision?: number } | null>;
+  unsendSteer(id: string): Promise<{
+    steer: QueuedMessage;
+    steers: QueuedMessage[];
+    queueRevision?: number;
+  } | null>;
   stop(): Promise<void>;
   dismissRunError(id: string): Promise<void>;
   openStream(): EventSource;
 }
-
 const MAIN_CHAT_TRANSPORT: ChatTransport = {
   async readSnapshot(from) {
     const response = await fetch(from === null ? "/api/state" : `/api/state?from=${from}`, {
@@ -291,9 +272,7 @@ const MAIN_CHAT_TRANSPORT: ChatTransport = {
   async stop() {
     try {
       await fetch("/api/stop", { method: "POST" });
-    } catch {
-      // Ignore; the run state event is authoritative.
-    }
+    } catch {}
   },
   async dismissRunError(id) {
     await fetch("/api/run/error/dismiss", {
@@ -306,23 +285,13 @@ const MAIN_CHAT_TRANSPORT: ChatTransport = {
     return new EventSource("/api/stream");
   },
 };
-
 export interface UseChatOptions {
-  /** Load the whole transcript at once (activity and events pages). */
   fullHistory?: boolean;
-  /** Required for any conversation other than the main chat. */
   transport?: ChatTransport;
-  /** Observe each snapshot; the plan chat reads its pending question set from here. */
   onSnapshot?: (snapshot: Snapshot) => void;
-  /** A pushed question set; the plan chat replaces its pending panel without a snapshot. */
   onQuestions?: (questions: StreamQuestions["questions"]) => void;
-  /**
-   * Forward liveness to the plan shim. Only the main stream sets this: a plan chat
-   * re-emitting a heartbeat would make its own strip look alive after the relay died.
-   */
   publishLiveness?: boolean;
 }
-
 export function useChat(options: UseChatOptions = {}) {
   const fullHistory = options.fullHistory === true;
   const transport = options.transport ?? MAIN_CHAT_TRANSPORT;
@@ -339,7 +308,10 @@ export function useChat(options: UseChatOptions = {}) {
   const [draftThinking, setDraftThinking] = useState("");
   const draftBatch = useMemo(
     () =>
-      frameBatch<{ kind: "text" | "thinking"; delta: StreamTextDelta }>(
+      frameBatch<{
+        kind: "text" | "thinking";
+        delta: StreamTextDelta;
+      }>(
         (items) => {
           const text = items.filter((item) => item.kind === "text").map((item) => item.delta);
           const thinking = items
@@ -353,10 +325,8 @@ export function useChat(options: UseChatOptions = {}) {
       ),
     [],
   );
-
   const [runState, setRunState] = useState<RunState>("idle");
-  /** The retry budget is the server's: it reports it on every liveness frame. */
-  const quietAfter = useRef(150_000);
+  const quietAfter = useRef(150000);
   const activityAt = useRef(Date.now());
   const [quiet, setQuiet] = useState(false);
   const markActivity = useCallback(() => {
@@ -364,15 +334,12 @@ export function useChat(options: UseChatOptions = {}) {
     setQuiet(false);
   }, []);
   const [runError, setRunError] = useState<RunError | null>(null);
-  /** Transport loss is shown by the same header, but never used to guess idle. */
   const [connectionError, setConnectionError] = useState<RunError | null>(null);
   const [dismissedErrors, setDismissedErrors] = useState<ReadonlySet<string>>(() => new Set());
   const [delegates, setDelegates] = useState<DelegateRunView[]>([]);
   const [jobs, setJobs] = useState<BuiltinJob[]>([]);
   const [queue, setQueue] = useState<QueuedMessage[]>([]);
-  /** Newest queue/steer revision applied; a snapshot below it is stale for those lists. */
   const queueRevision = useRef(0);
-  /** The newest reset this page applied, and the order below which rows must not survive. */
   const resetAt = useRef<string | null>(null);
   const resetOrder = useRef<number | null>(null);
   const [mcp, setMcp] = useState<McpStatus>({ servers: [], unavailable: [] });
@@ -380,12 +347,10 @@ export function useChat(options: UseChatOptions = {}) {
   const [context, setContext] = useState<ContextUsage | null>(null);
   const [mcpEvents, setMcpEvents] = useState<McpEventsState>(EMPTY_EVENTS);
   const [steers, setSteers] = useState<PendingSteer[]>([]);
-  /** Sends painted before the server answers; each leaves on confirmation or failure. */
   const [optimistic, setOptimistic] = useState<OptimisticSend[]>([]);
   const [ready, setReady] = useState(false);
   const [hasEarlier, setHasEarlier] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
-  /** Lowest transcript order held; refreshes ask for everything from here up. */
   const windowFrom = useRef<number | null>(null);
   const hasEarlierRef = useRef(false);
   const conversationRef = useRef<string | null>(null);
@@ -399,18 +364,14 @@ export function useChat(options: UseChatOptions = {}) {
   const initialLedger = { tasks: [], revision: -1 } satisfies TaskLedger;
   const taskLedgerRef = useRef<TaskLedger>(initialLedger);
   const [taskLedger, setTaskLedger] = useState<TaskLedger>(initialLedger);
-  /** The current refresh function, so a retry timer never holds a stale closure. */
   const refreshRef = useRef<() => Promise<void>>(async () => undefined);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const retryDelay = useRef(RETRY_MIN_MS);
-  /** The highest settled order, and every order already occupied by a persisted row. */
   const settledOrderRef = useRef(0);
   const settledOrdersRef = useRef<ReadonlySet<number>>(new Set());
-
   const applyTasks = useCallback((ledger: TaskLedger) => {
     if (ledger.revision < taskRevision.current) return;
     taskRevision.current = ledger.revision;
-    // A snapshot that omits run activity must not take a Working badge back down.
     const previous = taskLedgerRef.current;
     const next: TaskLedger = {
       ...ledger,
@@ -420,7 +381,6 @@ export function useChat(options: UseChatOptions = {}) {
     taskLedgerRef.current = next;
     setTaskLedger(next);
   }, []);
-
   const applyDraft = useCallback(
     (draft: StreamDraftSync, adoptLower = false) => {
       if (!adoptLower && draft.revision < draftRevision.current) return;
@@ -433,13 +393,11 @@ export function useChat(options: UseChatOptions = {}) {
     },
     [draftBatch],
   );
-
   const applyEvents = useCallback((state: McpEventsState) => {
     if (state.revision < eventsRevision.current) return;
     eventsRevision.current = state.revision;
     setMcpEvents(state);
   }, []);
-
   const scheduleRetry = useCallback(() => {
     if (retryTimer.current !== undefined) return;
     const delay = retryDelay.current;
@@ -449,7 +407,6 @@ export function useChat(options: UseChatOptions = {}) {
     }, delay);
     retryDelay.current = Math.min(RETRY_MAX_MS, delay * 2);
   }, []);
-
   const clearRetry = useCallback(() => {
     if (retryTimer.current !== undefined) {
       clearTimeout(retryTimer.current);
@@ -457,25 +414,17 @@ export function useChat(options: UseChatOptions = {}) {
     }
     retryDelay.current = RETRY_MIN_MS;
   }, []);
-
-  /** True when this queue/steer update is at least as new as the one already shown. */
   const acceptQueueRevision = useCallback((revision: number | undefined): boolean => {
     if (revision === undefined) return true;
     if (revision < queueRevision.current) return false;
     queueRevision.current = revision;
     return true;
   }, []);
-
-  /**
-   * One step past the last settled row, stepping over an extra row already at that order. Real
-   * entries are spaced 10_000 apart, so the result stays inside the gap before the next one.
-   */
   const nextDroppedOrder = useCallback((): number => {
     let order = settledOrderRef.current + 1;
     while (settledOrdersRef.current.has(order)) order += 1;
     return order;
   }, []);
-
   const readState = useCallback(async () => {
     const sequence = ++refreshSequence.current;
     try {
@@ -489,8 +438,6 @@ export function useChat(options: UseChatOptions = {}) {
       if (sequence !== refreshSequence.current) return;
       onSnapshotRef.current?.(snapshot);
       const snapshotFrom = snapshot.from ?? 0;
-      // The first snapshot may have been read before a send committed. Keep what
-      // the response or SSE already painted instead of taking it off screen.
       const firstSnapshot = conversationRef.current === null;
       const sameConversation = conversationRef.current === snapshot.conversationId;
       conversationRef.current = snapshot.conversationId;
@@ -506,8 +453,6 @@ export function useChat(options: UseChatOptions = {}) {
         resetAt.current = snapshot.resetAt ?? null;
         resetOrder.current = snapshotResetRow.order;
       }
-      // A tab that missed the live frame still has the old rows. The snapshot's resetAt
-      // says which reset it already knows; a newer one drops everything below its row.
       const floor = resetOrder.current;
       if (sameConversation || firstSnapshot) {
         setMessages((current) =>
@@ -531,7 +476,6 @@ export function useChat(options: UseChatOptions = {}) {
         setActivity(snapshot.activity);
       }
       const persistedActivityIds = new Set(snapshot.activity.map((item) => item.id));
-      // A restarted server counts from 1 again; its snapshot replaces our stale counter.
       if (snapshot.toolsRevision !== undefined) {
         toolsRevision.current = adoptSnapshotRevision(
           toolsRevision.current,
@@ -553,15 +497,11 @@ export function useChat(options: UseChatOptions = {}) {
       if (snapshot.runError !== undefined) setRunError(snapshot.runError);
       if (snapshot.delegates !== undefined) setDelegates(snapshot.delegates);
       if (snapshot.jobs !== undefined) setJobs(snapshot.jobs);
-      // A send response or live queue update can land after this snapshot was
-      // read. Its revision wins; otherwise the pending bubble would blink out.
       if (acceptQueueRevision(snapshot.queueRevision)) {
         setQueue(snapshot.queue);
         setSteers((current) =>
           rebuildSteersFromSnapshot(
             consumeSteersInMessages(current, snapshot.messages),
-            // A snapshot read before the placement can still list a steer whose row is
-            // already in `messages`; never paint the pending copy beside its delivered row.
             consumeSteersInMessages(snapshot.steers ?? [], snapshot.messages),
           ),
         );
@@ -573,12 +513,9 @@ export function useChat(options: UseChatOptions = {}) {
       if (snapshot.mcpEvents !== undefined) applyEvents(snapshot.mcpEvents);
       if (snapshot.tasks !== undefined) applyTasks(snapshot.tasks);
       setReady(true);
-      // A service worker may answer a failed request from its cache; keep what it showed,
-      // but ask the network again instead of treating the cached render as hydrated.
       if (read.stale) scheduleRetry();
       else clearRetry();
     } catch {
-      // Keep the state already on screen and try again rather than showing an empty chat.
       scheduleRetry();
     }
   }, [
@@ -591,17 +528,13 @@ export function useChat(options: UseChatOptions = {}) {
     scheduleRetry,
     transport,
   ]);
-
   const refreshes = useMemo(() => refreshBatch(readState), [readState]);
   const refreshState = refreshes.request;
   useEffect(() => {
     refreshes.open();
     return () => refreshes.close();
   }, [refreshes]);
-
   refreshRef.current = refreshState;
-
-  /** Fetches the page of transcript just older than what is held. */
   const loadEarlier = useCallback(async () => {
     const before = windowFrom.current;
     if (historyLoading.current || before === null || !hasEarlierRef.current) return;
@@ -617,13 +550,11 @@ export function useChat(options: UseChatOptions = {}) {
       setActivity((current) => prependPage(current, page.activity));
       setHasEarlier(page.hasEarlier);
     } catch {
-      // A later scroll tries again.
     } finally {
       historyLoading.current = false;
       setLoadingEarlier(false);
     }
   }, [transport]);
-
   useEffect(() => {
     void refreshState();
     const source = transport.openStream();
@@ -648,11 +579,9 @@ export function useChat(options: UseChatOptions = {}) {
     };
     source.onopen = () => {
       setConnectionError(null);
-      // A new process counts its stream revisions from 1 again.
       const revisions = resetStreamRevisions();
       draftRevision.current = revisions.draft;
       toolsRevision.current = revisions.tools;
-      // A restarted server counts its queue revisions from zero again.
       queueRevision.current = 0;
       void refreshState();
     };
@@ -666,49 +595,41 @@ export function useChat(options: UseChatOptions = {}) {
         at: new Date().toISOString(),
       });
     };
-
-    // The server writes this on every heartbeat and on a new stream. Receiving
-    // one is proof it is alive, so an old transport error cannot claim offline.
     source.addEventListener("liveness", (event) => {
-      const data = parseEvent<{ at?: string; quietAfterMs?: number }>(
-        event as MessageEvent<string>,
-      );
+      const data = parseEvent<{
+        at?: string;
+        quietAfterMs?: number;
+      }>(event as MessageEvent<string>);
       if (typeof data?.quietAfterMs === "number" && data.quietAfterMs > 0) {
         quietAfter.current = data.quietAfterMs;
       }
       setConnectionError(null);
       if (publishLivenessRef.current) publishTaskChatLiveness(data ?? {});
     });
-
     source.addEventListener("delegates", (event) => {
       const data = parseEvent<DelegateRunView[]>(event as MessageEvent<string>);
       if (Array.isArray(data)) setDelegates(data);
     });
-
     source.addEventListener("jobs", (event) => {
       const data = parseEvent<BuiltinJob[]>(event as MessageEvent<string>);
       if (Array.isArray(data)) setJobs(data);
     });
-
     source.addEventListener("theme", (event) => {
       const data = parseEvent<StreamTheme>(event as MessageEvent<string>);
       if (!data) return;
       window.dispatchEvent(new CustomEvent("pi-theme", { detail: data }));
     });
-
     source.addEventListener("model", (event) => {
       const data = parseEvent<ModelOption>(event as MessageEvent<string>);
       if (!data) return;
       window.dispatchEvent(new CustomEvent("pi-model", { detail: data }));
     });
-
     source.addEventListener("draft.sync", (event) => {
       const data = parseEvent<StreamDraftSync>(event as MessageEvent<string>);
       if (!data) return;
       markActivity();
       applyDraft(data);
     });
-
     source.addEventListener("session.reset", (event) => {
       const data = parseEvent<StreamSessionReset>(event as MessageEvent<string>);
       if (!data || !Number.isFinite(data.order)) return;
@@ -716,7 +637,6 @@ export function useChat(options: UseChatOptions = {}) {
       const at = typeof data.resetAt === "string" ? data.resetAt : new Date().toISOString();
       resetAt.current = at;
       resetOrder.current = data.order;
-      // A stale delta from the run the reset ended must not paint above the reset line.
       draftBatch.clear();
       draftRevision.current += 1;
       setDraftText("");
@@ -731,39 +651,32 @@ export function useChat(options: UseChatOptions = {}) {
       setActivity((current) => current.filter((item) => item.order >= data.order));
       void refreshState();
     });
-
     source.addEventListener("mcp.events", (event) => {
       const data = parseEvent<McpEventsState>(event as MessageEvent<string>);
       if (data) applyEvents(data);
     });
-
     source.addEventListener("mcp.status", (event) => {
       const data = parseEvent<McpStatus>(event as MessageEvent<string>);
       if (data) setMcp(data);
     });
-
     source.addEventListener("dashboard", (event) => {
       const data = parseEvent<DashboardState>(event as MessageEvent<string>);
       if (data) setDashboard(data);
     });
-
     source.addEventListener("tasks", (event) => {
       const data = parseEvent<TaskLedger>(event as MessageEvent<string>);
       if (data) applyTasks(data);
     });
-
     source.addEventListener("task.chat", (event) => {
       const data = parseEvent<TaskChatFrame>(event as MessageEvent<string>);
       if (isTaskChatFrame(data)) publishTaskChatEvent(data);
     });
-
     source.addEventListener("questions", (event) => {
       const data = parseEvent<StreamQuestions>(event as MessageEvent<string>);
       if (data === null || !("questions" in data)) return;
       markActivity();
       onQuestionsRef.current?.(data.questions ?? null);
     });
-
     source.addEventListener("diagram", (event) => {
       const data = parseEvent<DiagramRef>(event as MessageEvent<string>);
       if (!data || typeof data.id !== "string" || !Number.isSafeInteger(data.revision)) return;
@@ -784,7 +697,6 @@ export function useChat(options: UseChatOptions = {}) {
         }),
       );
     });
-
     source.addEventListener("run.state", (event) => {
       const data = parseEvent<StreamRunState>(event as MessageEvent<string>);
       if (!data) return;
@@ -805,7 +717,6 @@ export function useChat(options: UseChatOptions = {}) {
         void refreshState();
       }
     });
-
     source.addEventListener("steer.dropped", (event) => {
       const data = parseEvent<StreamSteerDropped>(event as MessageEvent<string>);
       if (!data) return;
@@ -813,7 +724,6 @@ export function useChat(options: UseChatOptions = {}) {
       const order = nextDroppedOrder();
       setSteers((current) => dropSteer(current, data.id, data.reason, order));
     });
-
     source.addEventListener("message.delta", (event) => {
       const data = parseEvent<StreamTextDelta>(event as MessageEvent<string>);
       if (!data) return;
@@ -823,7 +733,6 @@ export function useChat(options: UseChatOptions = {}) {
       draftRevision.current = revision;
       draftBatch.push({ kind: "text", delta: data });
     });
-
     source.addEventListener("thinking.delta", (event) => {
       const data = parseEvent<StreamTextDelta>(event as MessageEvent<string>);
       if (!data) return;
@@ -833,7 +742,6 @@ export function useChat(options: UseChatOptions = {}) {
       draftRevision.current = revision;
       draftBatch.push({ kind: "thinking", delta: data });
     });
-
     source.addEventListener("message.done", (event) => {
       const data = parseEvent<StreamMessageDone>(event as MessageEvent<string>);
       markActivity();
@@ -852,7 +760,6 @@ export function useChat(options: UseChatOptions = {}) {
       }
       void refreshState();
     });
-
     source.addEventListener("notice", (event) => {
       const data = parseEvent<StreamNotice>(event as MessageEvent<string>);
       if (!data) return;
@@ -864,14 +771,12 @@ export function useChat(options: UseChatOptions = {}) {
           : [...current, message],
       );
     });
-
     source.addEventListener("activity", (event) => {
       const data = parseEvent<StreamActivity>(event as MessageEvent<string>);
       if (data?.activity.kind !== "job") return;
       markActivity();
       setActivity((current) => addJobActivity(current, [data.activity]));
     });
-
     source.addEventListener("tool.start", (event) => {
       const data = parseEvent<StreamToolStart>(event as MessageEvent<string>);
       if (!data) return;
@@ -893,7 +798,6 @@ export function useChat(options: UseChatOptions = {}) {
         toolsRevision.current = Math.max(toolsRevision.current, data.toolsRevision);
       }
     });
-
     source.addEventListener("tool.end", (event) => {
       const data = parseEvent<StreamToolEnd>(event as MessageEvent<string>);
       if (!data) return;
@@ -902,8 +806,6 @@ export function useChat(options: UseChatOptions = {}) {
       setLiveTools((current) =>
         current.map((item) => (item.id === liveId ? { ...data.activity, pending: false } : item)),
       );
-      // A task transition is visible as soon as its result confirms it; the snapshot
-      // later reconciles this row by id (or task, tool and start) instead of adding it twice.
       setActivity((current) =>
         applyTaskToolResult(current, {
           toolCallId: data.toolCallId,
@@ -918,7 +820,6 @@ export function useChat(options: UseChatOptions = {}) {
       }
       void refreshState();
     });
-
     return () => {
       active = false;
       if (retryTimer.current !== undefined) {
@@ -942,9 +843,6 @@ export function useChat(options: UseChatOptions = {}) {
     refreshState,
     transport,
   ]);
-
-  // A run whose frames stop is still running, but its clock must stop too. This is the
-  // same retry budget the server uses to declare a run unhealthy; no second timer on a row.
   useEffect(() => {
     if (runState !== "running") {
       setQuiet(false);
@@ -954,12 +852,9 @@ export function useChat(options: UseChatOptions = {}) {
     setQuiet(false);
     const timer = window.setInterval(() => {
       setQuiet(Date.now() - activityAt.current >= quietAfter.current);
-    }, 1_000);
+    }, 1000);
     return () => window.clearInterval(timer);
   }, [runState]);
-
-  // A snapshot, SSE message, queue update or older page can confirm a pending send at any
-  // time. Retire the optimistic copy then, not only when its own fetch response arrives.
   useEffect(() => {
     if (optimistic.length === 0) return;
     setOptimistic((current) => {
@@ -972,10 +867,8 @@ export function useChat(options: UseChatOptions = {}) {
       return next.length === current.length ? current : next;
     });
   }, [messages, queue, steers, optimistic]);
-
   if (draftThinking.length === 0) draftThinkingAt.current = null;
   else if (draftThinkingAt.current === null) draftThinkingAt.current = new Date().toISOString();
-
   const timeline = useMemo(
     () =>
       buildChatTimeline({
@@ -991,17 +884,12 @@ export function useChat(options: UseChatOptions = {}) {
       }),
     [messages, activity, liveTools, draftText, draftThinking, steers, queue, optimistic],
   );
-
-  // A drop freezes just past the last settled row, not at the end of the transcript forever.
   settledOrderRef.current = lastSettledOrder(messages, activity);
   settledOrdersRef.current = new Set([
     ...messages.map((message) => message.order),
     ...activity.map((item) => item.order),
-    // A steer dropped earlier keeps its place, so a later drop at the same settled boundary
-    // steps over it instead of rendering ahead of it.
     ...steers.flatMap((steer) => (steer.droppedOrder === undefined ? [] : [steer.droppedOrder])),
   ]);
-
   const send = useCallback(
     async (
       text: string,
@@ -1010,9 +898,6 @@ export function useChat(options: UseChatOptions = {}) {
     ): Promise<SendOutcome> => {
       const trimmed = text.trim();
       if (trimmed.length === 0 && attachments.length === 0) return { ok: false, error: null };
-
-      // Paint the bubble now; the request only confirms it. The stable key lets the
-      // queued/placed copy replace this one by id instead of remounting it.
       const key = newClientKey();
       const startMark = `pi.chat.send.start.${key}`;
       markSendTiming(startMark, mode);
@@ -1032,7 +917,6 @@ export function useChat(options: UseChatOptions = {}) {
         measureSendTiming("pi.chat.send.paint", startMark, paintMark);
       });
       const retire = () => setOptimistic((current) => current.filter((item) => item.key !== key));
-
       try {
         const result = await transport.send(trimmed, mode, attachments, key);
         const responseMark = `pi.chat.send.response.${key}`;
@@ -1044,8 +928,6 @@ export function useChat(options: UseChatOptions = {}) {
           return { ok: false, error: result.error };
         }
         const data = result.data;
-        // The queue and the place message use the same client key, so dropping the
-        // optimistic copy in this same batch never blanks the bubble.
         retire();
         const queueIsNewest = acceptQueueRevision(data.queueRevision);
         if (queueIsNewest) setQueue(data.queue);
@@ -1076,7 +958,6 @@ export function useChat(options: UseChatOptions = {}) {
     },
     [runState, refreshState, draftBatch, acceptQueueRevision, transport],
   );
-
   const cancelQueued = useCallback(
     async (id: string): Promise<boolean> => {
       const data = await transport.cancelQueued(id);
@@ -1088,8 +969,6 @@ export function useChat(options: UseChatOptions = {}) {
     },
     [acceptQueueRevision, transport],
   );
-
-  /** Takes back the newest steer the run has not reached; null when there is none left to take. */
   const unsendSteer = useCallback(async (): Promise<QueuedMessage | null> => {
     let latest: PendingSteer | undefined;
     for (let index = steers.length - 1; index >= 0; index -= 1) {
@@ -1110,7 +989,6 @@ export function useChat(options: UseChatOptions = {}) {
     }
     return data.steer;
   }, [steers, refreshState, acceptQueueRevision, transport]);
-
   const steerQueued = useCallback(
     async (id: string): Promise<boolean> => {
       const result = await transport.steerQueued(id);
@@ -1126,19 +1004,16 @@ export function useChat(options: UseChatOptions = {}) {
     },
     [refreshState, acceptQueueRevision, transport],
   );
-
   const stop = useCallback(async () => {
     await transport.stop();
     await refreshState();
   }, [refreshState, transport]);
-
   const visibleError = useMemo(() => {
     for (const candidate of [connectionError, runError]) {
       if (candidate !== null && !dismissedErrors.has(candidate.id)) return candidate;
     }
     return null;
   }, [connectionError, dismissedErrors, runError]);
-
   const dismissRunError = useCallback(
     (id: string) => {
       setDismissedErrors((current) => new Set(current).add(id));
@@ -1148,7 +1023,6 @@ export function useChat(options: UseChatOptions = {}) {
     },
     [transport],
   );
-
   return {
     timeline,
     runError: visibleError,

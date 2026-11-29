@@ -1,18 +1,18 @@
 import type { ReactNode } from "react";
 import type { NoticeIconName } from "../shared/queue";
-
-/** Pixel size of one square icon; it inherits the surrounding text colour. */
 export interface IconProps {
   size?: number;
   className?: string;
 }
-
 function Icon({
   name,
   size = 16,
   className,
   children,
-}: IconProps & { name: string; children: ReactNode }) {
+}: IconProps & {
+  name: string;
+  children: ReactNode;
+}) {
   return (
     <svg
       aria-hidden="true"
@@ -32,7 +32,6 @@ function Icon({
     </svg>
   );
 }
-
 const NOTICE_ICON_PATHS: Record<NoticeIconName, ReactNode> = {
   job: (
     <>
@@ -77,16 +76,18 @@ const NOTICE_ICON_PATHS: Record<NoticeIconName, ReactNode> = {
     </>
   ),
 };
-
-/** A notice's icon, selected by the shared kind-to-icon mapping. */
-export function NoticeIcon({ name, ...props }: IconProps & { name: NoticeIconName }) {
+export function NoticeIcon({
+  name,
+  ...props
+}: IconProps & {
+  name: NoticeIconName;
+}) {
   return (
     <Icon name={name} {...props}>
       {NOTICE_ICON_PATHS[name]}
     </Icon>
   );
 }
-
 export function CheckIcon(props: IconProps) {
   return (
     <Icon name="check" {...props}>
@@ -94,7 +95,6 @@ export function CheckIcon(props: IconProps) {
     </Icon>
   );
 }
-
 export function CloseIcon(props: IconProps) {
   return (
     <Icon name="close" {...props}>
@@ -102,7 +102,6 @@ export function CloseIcon(props: IconProps) {
     </Icon>
   );
 }
-
 export function ChevronIcon(props: IconProps) {
   return (
     <Icon name="chevron" {...props}>
@@ -110,7 +109,6 @@ export function ChevronIcon(props: IconProps) {
     </Icon>
   );
 }
-
 export function ChevronLeftIcon(props: IconProps) {
   return (
     <Icon name="chevron-left" {...props}>
@@ -118,7 +116,6 @@ export function ChevronLeftIcon(props: IconProps) {
     </Icon>
   );
 }
-
 export function ChevronUpIcon(props: IconProps) {
   return (
     <Icon name="chevron-up" {...props}>
@@ -126,7 +123,6 @@ export function ChevronUpIcon(props: IconProps) {
     </Icon>
   );
 }
-
 export function ChevronDownIcon(props: IconProps) {
   return (
     <Icon name="chevron-down" {...props}>
@@ -134,7 +130,6 @@ export function ChevronDownIcon(props: IconProps) {
     </Icon>
   );
 }
-
 export function SearchIcon(props: IconProps) {
   return (
     <Icon name="search" {...props}>
@@ -143,7 +138,6 @@ export function SearchIcon(props: IconProps) {
     </Icon>
   );
 }
-
 export function ArrowDownIcon(props: IconProps) {
   return (
     <Icon name="arrow-down" {...props}>
@@ -152,7 +146,6 @@ export function ArrowDownIcon(props: IconProps) {
     </Icon>
   );
 }
-
 export function RefreshIcon(props: IconProps) {
   return (
     <Icon name="refresh" {...props}>
@@ -161,7 +154,6 @@ export function RefreshIcon(props: IconProps) {
     </Icon>
   );
 }
-
 export function MinusIcon(props: IconProps) {
   return (
     <Icon name="minus" {...props}>
@@ -169,7 +161,6 @@ export function MinusIcon(props: IconProps) {
     </Icon>
   );
 }
-
 export function PlusIcon(props: IconProps) {
   return (
     <Icon name="plus" {...props}>
@@ -177,7 +168,6 @@ export function PlusIcon(props: IconProps) {
     </Icon>
   );
 }
-
 export function GripIcon(props: IconProps) {
   return (
     <Icon name="grip" {...props}>
@@ -190,7 +180,6 @@ export function GripIcon(props: IconProps) {
     </Icon>
   );
 }
-
 export function MoreIcon(props: IconProps) {
   return (
     <Icon name="more" {...props}>
@@ -200,7 +189,6 @@ export function MoreIcon(props: IconProps) {
     </Icon>
   );
 }
-
 export function MoreVerticalIcon(props: IconProps) {
   return (
     <Icon name="more-vertical" {...props}>
@@ -210,7 +198,6 @@ export function MoreVerticalIcon(props: IconProps) {
     </Icon>
   );
 }
-
 export function TrendUpIcon(props: IconProps) {
   return (
     <Icon name="trend-up" {...props}>
@@ -218,7 +205,6 @@ export function TrendUpIcon(props: IconProps) {
     </Icon>
   );
 }
-
 export function TrendDownIcon(props: IconProps) {
   return (
     <Icon name="trend-down" {...props}>
@@ -226,7 +212,6 @@ export function TrendDownIcon(props: IconProps) {
     </Icon>
   );
 }
-
 export function DotIcon(props: IconProps) {
   return (
     <Icon name="dot" {...props}>

@@ -1,9 +1,8 @@
 import { beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-
-type Page = { evaluate: <T, A = undefined>(fn: (arg: A) => T | Promise<T>, arg?: A) => Promise<T> };
-
-/** The visible notices, as kind/role/summary, oldest first. */
+type Page = {
+  evaluate: <T, A = undefined>(fn: (arg: A) => T | Promise<T>, arg?: A) => Promise<T>;
+};
 const notices = (browser: Page) =>
   browser.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>('[data-testid="chat-notice"]')].map((node) => ({
@@ -12,21 +11,17 @@ const notices = (browser: Page) =>
       summary: node.querySelector('[data-testid="chat-notice-summary"]')?.textContent ?? "",
     })),
   );
-/** The job rows on the activity page, oldest first. */
 const jobRows = (browser: Page) =>
   browser.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>('[data-testid="activity-job-summary"]')].map(
       (node) => node.textContent ?? "",
     ),
   );
-
 const dialogText = (browser: Page) =>
   browser.evaluate(() => {
     const dialog = document.querySelector<HTMLDialogElement>('[data-testid="notice-dialog"]');
     return dialog?.open === true ? (dialog.textContent ?? "") : null;
   });
-
-/** No raw job or MCP text is left as a chat bubble. */
 const rawBubbles = (browser: Page) =>
   browser.evaluate(
     () =>
@@ -36,25 +31,24 @@ const rawBubbles = (browser: Page) =>
           /\[background job|MCP event data follows/.test(node.textContent ?? ""),
       ).length,
   );
-
 type ChatState = {
   run?: string;
   messages?: Array<{
     text?: string;
-    notice?: { kind?: string; path?: string };
+    notice?: {
+      kind?: string;
+      path?: string;
+    };
   }>;
 };
-
 const chatState = (browser: Page) =>
   browser.evaluate(
     async () => (await (await fetch("/api/state", { cache: "no-store" })).json()) as ChatState,
   );
-
 describe("notice policy against one shared app", { serial: true }, () => {
   beforeEach(async ({ browser }) => {
     await browser.unrouteAll();
   });
-
   test("a finished job shows one chat chip and keeps its activity row", async ({
     app,
     browser,
@@ -65,19 +59,15 @@ describe("notice policy against one shared app", { serial: true }, () => {
     const marker = `notice-output-${Date.now()}`;
     await screen.getByRole("textbox", "Message").fill(`JOBSTART sleep 1; echo ${marker}; exit 4`);
     await screen.getByRole("button", "Send").tap();
-
     const jobChips = async () =>
       (await notices(browser)).filter(
         (notice) => notice.kind === "job" && notice.summary.includes(marker),
       );
-    await expect.poll(async () => (await jobChips()).length, { timeout: 25_000 }).toBe(1);
+    await expect.poll(async () => (await jobChips()).length, { timeout: 25000 }).toBe(1);
     expect(await rawBubbles(browser)).toBe(0);
-
-    // The durable chip is exactly one row after a reload, not a second copy from the snapshot.
     await browser.reload();
-    await expect.poll(async () => (await jobChips()).length, { timeout: 10_000 }).toBe(1);
+    await expect.poll(async () => (await jobChips()).length, { timeout: 10000 }).toBe(1);
     expect((await jobChips())[0]?.summary).toContain("failed ✗ exit 4");
-
     await app.open("/activity");
     await expect
       .poll(
@@ -85,13 +75,12 @@ describe("notice policy against one shared app", { serial: true }, () => {
           (await jobRows(browser)).some(
             (summary) => summary.includes(marker) && summary.includes("failed ✗ exit 4"),
           ),
-        { timeout: 25_000 },
+        { timeout: 25000 },
       )
       .toBe(true);
-
     await expect
       .poll(async () => (await jobRows(browser)).some((summary) => summary.includes(marker)), {
-        timeout: 10_000,
+        timeout: 10000,
       })
       .toBe(true);
     const failedJobClasses = await browser.evaluate((text) => {
@@ -101,7 +90,6 @@ describe("notice policy against one shared app", { serial: true }, () => {
       return row?.className ?? "";
     }, marker);
     expect(failedJobClasses).toContain("text-destructive");
-
     await browser.evaluate((text) => {
       [...document.querySelectorAll<HTMLElement>('[data-testid="activity-job"]')]
         .find((node) => node.textContent?.includes(text))
@@ -117,7 +105,6 @@ describe("notice policy against one shared app", { serial: true }, () => {
     expect(details).toMatch(new RegExp(`Command\\s*sleep 1; echo ${marker}; exit 4`));
     expect(details).toMatch(new RegExp(`last output[\\s\\S]*${marker}`));
   });
-
   test("a memory write shows one memory chip and starts no follow-up turn", async ({
     app,
     browser,
@@ -141,22 +128,19 @@ describe("notice policy against one shared app", { serial: true }, () => {
       { path, body },
     );
     expect(status).toBe(202);
-
     await expect
       .poll(
         async () =>
           (await notices(browser)).filter(
             (notice) => notice.kind === "memory" && notice.summary.includes(path),
           ).length,
-        { timeout: 60_000 },
+        { timeout: 60000 },
       )
       .toBe(1);
     await expect
-      .poll(async () => (await chatState(browser)).run ?? "", { timeout: 60_000 })
+      .poll(async () => (await chatState(browser)).run ?? "", { timeout: 60000 })
       .toBe("idle");
-
-    // The delta prompt is the only thing that makes the fake model answer with this text.
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await new Promise((resolve) => setTimeout(resolve, 1000));
     const state: ChatState = await chatState(browser);
     expect(state.run).toBe("idle");
     const messages = state.messages ?? [];
@@ -174,7 +158,7 @@ describe("notice policy against one shared app", { serial: true }, () => {
         role: "assistant",
         text: "The partial answer is still here.",
         timestamp: at(1),
-        order: 10_000,
+        order: 10000,
         partial: true,
       },
       {
@@ -182,7 +166,7 @@ describe("notice policy against one shared app", { serial: true }, () => {
         role: "system",
         text: interruptedNote,
         timestamp: at(2),
-        order: 20_000,
+        order: 20000,
         notice: { kind: "interrupted", note: interruptedNote, stopped: false },
       },
     ],
@@ -192,7 +176,6 @@ describe("notice policy against one shared app", { serial: true }, () => {
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: 0 },
     context: { tokens: 0, window: null, percent: null },
   };
-
   test("an interrupted run keeps its partial reply and shows a warning-toned chip", async ({
     app,
     browser,
@@ -210,7 +193,6 @@ describe("notice policy against one shared app", { serial: true }, () => {
       screen.getByText("The partial answer is still here.", { exact: true }),
     ).toBeVisible();
     expect(await rawBubbles(browser)).toBe(0);
-
     const chip = await browser.evaluate(() => {
       const node = document.querySelector<HTMLElement>(
         '[data-testid="chat-notice"][data-notice-kind="interrupted"]',
@@ -250,7 +232,6 @@ describe("notice policy against one shared app", { serial: true }, () => {
     expect(chip?.tag).toBe("SPAN");
     expect(chip?.hasPopup).toBe(false);
     expect(chip?.title).toBeNull();
-
     await browser.evaluate(() => {
       document
         .querySelector<HTMLElement>('[data-testid="chat-notice"][data-notice-kind="interrupted"]')

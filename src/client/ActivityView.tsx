@@ -11,20 +11,17 @@ import { PageSheet } from "./PageSheet";
 import { PiMenu } from "./PiMenu";
 import { groupTimeline } from "./timeline-groups";
 import type { TimelineItem } from "./use-chat";
-
 interface ActivityViewProps {
   timeline: TimelineItem[];
   ready: boolean;
-  /** Restrict the list to one timeline group; defaults to the page's ?run= value. */
   run?: string | null;
-  /** Running shell jobs, shown through the same job row as finished ones. */
   jobs?: readonly BuiltinJob[];
-  /** Focus one live job when arriving from the background-work sheet. */
   focusJobId?: string | null;
-  /** Render as the body of a modal instead of a standalone page. */
-  dialog?: { onClose: () => void; titleId: string };
+  dialog?: {
+    onClose: () => void;
+    titleId: string;
+  };
 }
-
 interface ActivityDialogProps {
   timeline: TimelineItem[];
   ready: boolean;
@@ -33,19 +30,13 @@ interface ActivityDialogProps {
   focusJobId?: string | null;
   onClose: () => void;
 }
-
-/** Output longer than this shows its start until the reader asks for the rest. */
 const PREVIEW_LINES = 40;
 const PREVIEW_CHARS = 4000;
-/** A single line's 12px text has its cap-height centre 1.5px above the line box. */
 const DISCLOSURE_BOX =
   "flex size-4 shrink-0 items-center justify-center transition-transform group-data-[state=open]:rotate-90 motion-reduce:transition-none";
 const SINGLE_LINE_SHIFT = "-translate-y-[1.5px]";
-/** An expanded row's panel: a four-sided card, not a cropped strip of background. */
 const EXPANDED_PANEL =
   "theme-radius mb-lg space-y-xl border border-border bg-muted/40 px-xl py-xl text-xs";
-
-/** Keep the optical shift for one-line summaries, but leave a wrapped block centred. */
 function useDisclosureAlignment() {
   const summaryRef = useRef<HTMLSpanElement>(null);
   const [wrapped, setWrapped] = useState(false);
@@ -71,13 +62,11 @@ function useDisclosureAlignment() {
     disclosureClassName: cn(DISCLOSURE_BOX, !wrapped && SINGLE_LINE_SHIFT),
   };
 }
-
 function preview(text: string): string | null {
   const lines = text.split("\n");
   if (lines.length <= PREVIEW_LINES && text.length <= PREVIEW_CHARS) return null;
   return lines.slice(0, PREVIEW_LINES).join("\n").slice(0, PREVIEW_CHARS);
 }
-
 function Detail({ label, children, error }: { label: string; children: string; error?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const short = useMemo(() => preview(children), [children]);
@@ -110,8 +99,14 @@ function Detail({ label, children, error }: { label: string; children: string; e
     </div>
   );
 }
-
-function jobStatus(activity: Extract<ActivityItem, { kind: "job" }>): string {
+function jobStatus(
+  activity: Extract<
+    ActivityItem,
+    {
+      kind: "job";
+    }
+  >,
+): string {
   switch (activity.notice.status) {
     case "exited":
       return "finished";
@@ -121,7 +116,6 @@ function jobStatus(activity: Extract<ActivityItem, { kind: "job" }>): string {
       return activity.notice.status;
   }
 }
-
 function JobField({ label, value }: { label: string; value: string }) {
   return (
     <div className="contents">
@@ -130,12 +124,16 @@ function JobField({ label, value }: { label: string; value: string }) {
     </div>
   );
 }
-
 function JobActivityRow({
   activity,
   defaultOpen = false,
 }: {
-  activity: Extract<ActivityItem, { kind: "job" }>;
+  activity: Extract<
+    ActivityItem,
+    {
+      kind: "job";
+    }
+  >;
   defaultOpen?: boolean;
 }) {
   const { notice } = activity;
@@ -190,8 +188,6 @@ function JobActivityRow({
     </Collapsible>
   );
 }
-
-/** A running job in the same shape the activity page already renders. */
 function liveJobActivity(job: BuiltinJob, output: string): ActivityItem {
   return {
     kind: "job",
@@ -212,7 +208,6 @@ function liveJobActivity(job: BuiltinJob, output: string): ActivityItem {
     order: -1,
   };
 }
-
 function ActivityRow({
   activity,
   previous,
@@ -226,12 +221,16 @@ function ActivityRow({
     return <JobActivityRow activity={activity} defaultOpen={defaultOpen} />;
   return <TextActivityRow activity={activity} previous={previous} />;
 }
-
 function TextActivityRow({
   activity,
   previous,
 }: {
-  activity: Exclude<ActivityItem, { kind: "job" }>;
+  activity: Exclude<
+    ActivityItem,
+    {
+      kind: "job";
+    }
+  >;
   previous?: ActivityItem;
 }) {
   const durationMs = rowDurationMs(activity, previous);
@@ -280,8 +279,6 @@ function TextActivityRow({
     </Collapsible>
   );
 }
-
-/** The run's activity list, shared by the standalone page and the chat's modal. */
 export function ActivityView({
   timeline,
   ready,
@@ -314,7 +311,9 @@ export function ActivityView({
           cache: "no-store",
         });
         if (!response.ok) return [job.id, ""] as const;
-        const data = (await response.json()) as { text?: string };
+        const data = (await response.json()) as {
+          text?: string;
+        };
         return [job.id, data.text ?? ""] as const;
       } catch {
         return [job.id, ""] as const;
@@ -332,12 +331,11 @@ export function ActivityView({
     [liveJobs, liveOutputs],
   );
   const shownActivities = useMemo(() => {
-    const rows: { activity: ActivityItem; previous?: ActivityItem }[] = liveActivities.map(
-      (activity) => ({ activity }),
-    );
+    const rows: {
+      activity: ActivityItem;
+      previous?: ActivityItem;
+    }[] = liveActivities.map((activity) => ({ activity }));
     if (focusJobId !== undefined && focusJobId !== null) return rows;
-    // Each group is one contiguous turn. Its first row has no predecessor, so a new turn
-    // never measures its first step from the previous turn's last row.
     for (const items of activityGroups) {
       for (const [index, activity] of items.entries()) {
         rows.push(index === 0 ? { activity } : { activity, previous: items[index - 1] });
@@ -345,7 +343,6 @@ export function ActivityView({
     }
     return rows;
   }, [activityGroups, focusJobId, liveActivities]);
-
   const card = (
     <div
       data-testid="activity-card"
@@ -415,14 +412,11 @@ export function ActivityView({
       </div>
     </div>
   );
-
   if (dialog !== undefined) {
     return <div className="flex min-h-0 flex-1 flex-col safe-bottom">{card}</div>;
   }
   return <div className="activity-screen">{card}</div>;
 }
-
-/** The activity view in a native modal over the chat. */
 export function ActivityDialog({
   timeline,
   ready,

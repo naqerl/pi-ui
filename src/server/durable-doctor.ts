@@ -3,26 +3,14 @@ import { copyFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { apply } from "@earendil-works/chord/delta";
-
-/**
- * pi-durable 1.5 materialises a document by applying every delta after its newest base directly to the
- * parsed base value. A delta that was replayed onto a base which already contains it can therefore
- * corrupt the materialised view even though every stored revision row is valid JSON. The doctor reads
- * that same table, materialises idempotently, validates the document shape, and can append a clean base
- * revision that pins the repaired value. It deliberately works against the SQLite table instead of
- * editing the package in node_modules.
- */
-
 export const DURABLE_DOCUMENT_KINDS = ["pi.live", "pi.agent", "pi.inbox"] as const;
 export type DurableDocumentKind = (typeof DURABLE_DOCUMENT_KINDS)[number];
-
 export interface DoctorRevision {
   readonly seq: number;
   readonly kind: "base" | "delta";
   readonly version: number;
   readonly content: string;
 }
-
 export interface MaterializedDurableDocument {
   readonly value: unknown;
   readonly baseRevision: number;
@@ -33,7 +21,6 @@ export interface MaterializedDurableDocument {
   readonly skippedDeltas: number;
   readonly residueDropped: readonly string[];
 }
-
 export interface DurableDocumentReport {
   readonly kind: DurableDocumentKind;
   readonly documentId: number;
@@ -47,7 +34,6 @@ export interface DurableDocumentReport {
   readonly revisionWritten?: number;
   readonly reason?: string;
 }
-
 export interface DurableDoctorReport {
   readonly databasePath: string;
   readonly documentCount: number;
@@ -57,39 +43,29 @@ export interface DurableDoctorReport {
   readonly backupPath?: string;
   readonly lines: readonly string[];
 }
-
 export interface DurableDoctorOptions {
-  /** Explicit database file. Otherwise `<DATA_DIR>/pi.sqlite3`, or `<cwd>/data/pi.sqlite3`. */
   readonly databasePath?: string;
-  /** Repair torn documents (after taking a backup). Defaults to false, i.e. a dry run. */
   readonly repair?: boolean;
-  /** Only inspect these document kinds. */
   readonly kinds?: readonly DurableDocumentKind[];
-  /** Only inspect one document id (the current conversation's document, for example). */
   readonly documentId?: number;
 }
-
 interface RevisionRow {
   seq: number;
   kind: string;
   version: number;
   content: string;
 }
-
 interface DocumentRow {
   id: number;
   kind: string;
   owner_id: number;
   record: string;
 }
-
 interface MaterializeOutcome extends MaterializedDurableDocument {
   readonly repairedValue: unknown;
 }
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-
 function jsonEqual(left: unknown, right: unknown): boolean {
   if (left === right) return true;
   if (Array.isArray(left) && Array.isArray(right)) {
@@ -107,11 +83,9 @@ function jsonEqual(left: unknown, right: unknown): boolean {
   }
   return false;
 }
-
 function cloneJson<T>(value: T): T {
   return structuredClone(value);
 }
-
 function safePath(path: unknown): path is readonly (string | number)[] {
   return (
     Array.isArray(path) &&
@@ -125,7 +99,6 @@ function safePath(path: unknown): path is readonly (string | number)[] {
     )
   );
 }
-
 function readAt(root: unknown, path: readonly (string | number)[]): unknown {
   let node = root;
   for (const segment of path) {
@@ -139,7 +112,6 @@ function readAt(root: unknown, path: readonly (string | number)[]): unknown {
   }
   return node;
 }
-
 function writeAt(root: unknown, path: readonly (string | number)[], value: unknown): boolean {
   const parent = readAt(root, path.slice(0, -1));
   const key = path.at(-1);
@@ -160,7 +132,6 @@ function writeAt(root: unknown, path: readonly (string | number)[], value: unkno
   });
   return true;
 }
-
 function deleteAt(root: unknown, path: readonly (string | number)[]): boolean {
   const parent = readAt(root, path.slice(0, -1));
   const key = path.at(-1);
@@ -174,7 +145,6 @@ function deleteAt(root: unknown, path: readonly (string | number)[]): boolean {
   delete parent[key];
   return true;
 }
-
 function itemIdentity(item: unknown): string | undefined {
   if (!isRecord(item)) return undefined;
   for (const key of ["callId", "id", "key"] as const) {
@@ -184,12 +154,6 @@ function itemIdentity(item: unknown): string | undefined {
   }
   return undefined;
 }
-
-/**
- * Insert at a splice position, updating an existing element with the same identity instead of
- * duplicating it. Chord's tracker writes an append as `["p", path, 0, 0, [item]]`, so the
- * position alone cannot distinguish an append from a prepend.
- */
 function mergeAppend(target: unknown[], index: number, items: readonly unknown[]): void {
   const existing = new Map<string, number>();
   target.forEach((item, at) => {
@@ -215,11 +179,6 @@ function mergeAppend(target: unknown[], index: number, items: readonly unknown[]
   }
   if (inserted.length > 0) target.splice(Math.min(index, target.length), 0, ...inserted);
 }
-
-/**
- * Apply one decoded delta batch, treating value replacement and duplicate appends as no-ops.
- * This is the small, self-contained subset of Chord's op grammar that durable stores.
- */
 function applyOpsIdempotent(root: unknown, ops: readonly unknown[]): unknown {
   let value = root;
   for (const raw of ops) {
@@ -302,15 +261,18 @@ function applyOpsIdempotent(root: unknown, ops: readonly unknown[]): unknown {
   }
   return value;
 }
-
 function deltaOps(content: unknown): readonly unknown[] | undefined {
   if (Array.isArray(content)) return content;
   if (!isRecord(content)) return undefined;
   if (Array.isArray(content.ops)) return content.ops;
   return undefined;
 }
-
-function deltaSnapshot(content: unknown): { value: unknown; seq?: number } | undefined {
+function deltaSnapshot(content: unknown):
+  | {
+      value: unknown;
+      seq?: number;
+    }
+  | undefined {
   if (!isRecord(content)) return undefined;
   const seq =
     typeof content.seq === "number" && Number.isSafeInteger(content.seq)
@@ -327,19 +289,10 @@ function deltaSnapshot(content: unknown): { value: unknown; seq?: number } | und
   }
   return undefined;
 }
-
 function slotKey(slot: Record<string, unknown>, index: number): string {
   const id = slot.callId ?? slot.id;
   return typeof id === "string" || typeof id === "number" ? String(id) : `#${index}`;
 }
-
-/**
- * The authored shape rule says a terminal slot needs a result id. pi-durable's ToolSlot contract
- * documents `entry` as absent when a tool task faulted or was orphaned, so rejecting `done`
- * without an entry would reject a valid base and discard newer deltas. That is the deliberate
- * exception here. Pending/running slots without a result are residue; a repaired base marks them
- * interrupted instead of deleting the call.
- */
 function validateLive(value: unknown): string | undefined {
   if (!isRecord(value)) return "document is not an object";
   const checkSlots = (name: "tools" | "nestedTools"): string | undefined => {
@@ -359,14 +312,11 @@ function validateLive(value: unknown): string | undefined {
       if (slot.status !== undefined && typeof slot.status !== "string") {
         return `${name}[${index}] has an invalid status`;
       }
-      // pi-durable intentionally leaves `entry` absent when a tool task faulted or was
-      // orphaned, and `summary` absent for the same nested outcomes. Those are valid.
     }
     return undefined;
   };
   return checkSlots("tools") ?? checkSlots("nestedTools");
 }
-
 function validateAgent(value: unknown): string | undefined {
   if (!isRecord(value)) return "document is not an object";
   for (const name of ["tools", "modelTools"] as const) {
@@ -384,7 +334,6 @@ function validateAgent(value: unknown): string | undefined {
   }
   return undefined;
 }
-
 function validateInbox(value: unknown): string | undefined {
   if (!isRecord(value)) return "document is not an object";
   const items = value.items;
@@ -400,7 +349,6 @@ function validateInbox(value: unknown): string | undefined {
   }
   return undefined;
 }
-
 function validateDocument(kind: DurableDocumentKind, value: unknown): string | undefined {
   switch (kind) {
     case "pi.live":
@@ -411,8 +359,10 @@ function validateDocument(kind: DurableDocumentKind, value: unknown): string | u
       return validateInbox(value);
   }
 }
-
-function markResidueInterrupted(value: unknown): { value: unknown; dropped: string[] } {
+function markResidueInterrupted(value: unknown): {
+  value: unknown;
+  dropped: string[];
+} {
   const repaired = cloneJson(value);
   if (!isRecord(repaired)) return { value: repaired, dropped: [] };
   const dropped: string[] = [];
@@ -432,17 +382,9 @@ function markResidueInterrupted(value: unknown): { value: unknown; dropped: stri
   }
   return { value: repaired, dropped };
 }
-
 function parseRevisionContent(content: string): unknown {
   return JSON.parse(content) as unknown;
 }
-
-/**
- * Materialise one document from its stored revisions. The newest base is preferred; if applying its
- * trailing deltas fails (or the result fails shape validation), the newest base that validates is used
- * and every trailing delta is dropped. A delta whose exact content already appeared after the base is
- * skipped, so replaying the same revision is a no-op.
- */
 export function materializeStoredDocument(
   kind: DurableDocumentKind,
   revisions: readonly DoctorRevision[],
@@ -462,7 +404,6 @@ export function materializeStoredDocument(
       residueDropped: [],
     };
   }
-
   let fallbackReason: string | undefined;
   for (let baseIndex = bases.length - 1; baseIndex >= 0; baseIndex--) {
     const base = bases[baseIndex];
@@ -479,7 +420,6 @@ export function materializeStoredDocument(
       fallbackReason = `base revision ${base.seq} is ${baseProblem}`;
       continue;
     }
-
     const isNewestBase = baseIndex === bases.length - 1;
     const tail = ordered.filter((revision) => revision.seq > base.seq && revision.kind === "delta");
     if (!isNewestBase) {
@@ -496,10 +436,7 @@ export function materializeStoredDocument(
         residueDropped: residue.dropped,
       };
     }
-
     let value = cloneJson(parsedBase);
-    // The package view is what the next resume would read. Track it with the package's strict
-    // applier, so a deduplication that changes the value is detected instead of hidden.
     let packageValue = cloneJson(parsedBase);
     const seenDestructive = new Set<string>();
     let destructiveReplay = false;
@@ -542,8 +479,6 @@ export function materializeStoredDocument(
           );
           const fingerprint = destructive ? JSON.stringify(content) : undefined;
           if (fingerprint !== undefined && seenDestructive.has(fingerprint)) {
-            // A splice removal replayed twice would remove another item (or throw). Keep both
-            // replays at the first application and force a clean base below.
             destructiveReplay = true;
             skippedDeltas++;
           } else {
@@ -557,8 +492,6 @@ export function materializeStoredDocument(
         droppedDeltas = tail.length;
         break;
       }
-      // A replayed state-setting delta (the observed pending -> running duplicate) is a no-op.
-      // Text appends that genuinely repeat a chunk still change the value and are applied.
       if (jsonEqual(before, value)) skippedDeltas++;
     }
     if (failure === undefined) {
@@ -600,8 +533,6 @@ export function materializeStoredDocument(
         };
       }
     }
-
-    // The newest base itself validates: use it exactly as stored, dropping the trailing deltas.
     const residue = markResidueInterrupted(parsedBase);
     return {
       value: residue.value,
@@ -615,7 +546,6 @@ export function materializeStoredDocument(
       residueDropped: residue.dropped,
     };
   }
-
   return {
     value: undefined,
     repairedValue: undefined,
@@ -628,16 +558,13 @@ export function materializeStoredDocument(
     residueDropped: [],
   };
 }
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
-
 function defaultDatabasePath(): string {
   const dataDir = process.env.DATA_DIR?.trim() || "data";
   return resolve(process.cwd(), dataDir, "pi.sqlite3");
 }
-
 function conversationIdOf(row: DocumentRow): number | undefined {
   try {
     const record = JSON.parse(row.record) as unknown;
@@ -645,20 +572,19 @@ function conversationIdOf(row: DocumentRow): number | undefined {
       const id = record.scope.conversationId;
       if (typeof id === "number" && Number.isSafeInteger(id)) return id;
     }
-  } catch {
-    // Keep the owner column as the fallback.
-  }
+  } catch {}
   return Number.isSafeInteger(row.owner_id) ? row.owner_id : undefined;
 }
-
 function tableExists(db: DatabaseSync, table: string): boolean {
   const row = db
     .prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?")
-    .get(table) as { name?: string } | undefined;
+    .get(table) as
+    | {
+        name?: string;
+      }
+    | undefined;
   return row?.name !== undefined;
 }
-
-/** pi-durable stores indexed strings JSON-encoded; older test rows may use the plain form. */
 function decodeIndexedString(value: string): string {
   if (!value.startsWith('"')) return value;
   try {
@@ -668,7 +594,6 @@ function decodeIndexedString(value: string): string {
     return value;
   }
 }
-
 function readDocumentRows(
   db: DatabaseSync,
   kinds: readonly DurableDocumentKind[],
@@ -693,7 +618,6 @@ function readDocumentRows(
     return kinds.includes(kind as DurableDocumentKind) ? [{ ...row, kind }] : [];
   });
 }
-
 function readRevisions(db: DatabaseSync, documentId: number): DoctorRevision[] {
   const rows = db
     .prepare(
@@ -707,16 +631,16 @@ function readRevisions(db: DatabaseSync, documentId: number): DoctorRevision[] {
     content: String(row.content),
   }));
 }
-
 function nextSequence(db: DatabaseSync, fallback: number): number {
   if (!tableExists(db, "durable_metadata")) return fallback;
   const row = db.prepare("SELECT next_seq FROM durable_metadata WHERE singleton = 1").get() as
-    | { next_seq?: number | string }
+    | {
+        next_seq?: number | string;
+      }
     | undefined;
   const value = Number(row?.next_seq);
   return Number.isSafeInteger(value) && value > 0 ? Math.max(value, fallback) : fallback;
 }
-
 function writeRepairs(
   db: DatabaseSync,
   repairs: readonly {
@@ -733,15 +657,19 @@ function writeRepairs(
   db.exec("BEGIN IMMEDIATE");
   try {
     const maxRow = db.prepare("SELECT MAX(seq) AS seq FROM document_revisions").get() as
-      | { seq?: number | null }
+      | {
+          seq?: number | null;
+        }
       | undefined;
     let seq = nextSequence(db, Number(maxRow?.seq ?? 0) + 1);
     for (const repair of repairs) {
-      // A live commit may land between the scan and this transaction. Never supersede it with a
-      // base built from an older revision; the next rescue will see and repair the newer state.
       const current = db
         .prepare("SELECT MAX(seq) AS seq FROM document_revisions WHERE document_id = ?")
-        .get(repair.documentId) as { seq?: number | null } | undefined;
+        .get(repair.documentId) as
+        | {
+            seq?: number | null;
+          }
+        | undefined;
       if (Number(current?.seq ?? 0) !== repair.scannedSeq) continue;
       const content = JSON.stringify(repair.value);
       db.prepare(
@@ -753,7 +681,6 @@ function writeRepairs(
     if (tableExists(db, "durable_metadata")) {
       db.prepare("UPDATE durable_metadata SET next_seq = ? WHERE singleton = 1").run(seq);
     }
-    // Newer store records carry the document revision; keep it ahead of the base we appended.
     for (const repair of repairs) {
       let record: unknown;
       try {
@@ -771,32 +698,25 @@ function writeRepairs(
           JSON.stringify(record),
           repair.documentId,
         );
-      } catch {
-        // A store that exposes `documents` as a view derives the record; the appended base is enough.
-      }
+      } catch {}
     }
     db.exec("COMMIT");
   } catch (error) {
     try {
       db.exec("ROLLBACK");
-    } catch {
-      // Preserve the original failure.
-    }
+    } catch {}
     throw error;
   }
   return written;
 }
-
 function backupPathFor(databasePath: string): string {
   return `${databasePath}.bak-${new Date().toISOString().replace(/[:.]/g, "-")}`;
 }
-
 async function backupDatabase(databasePath: string): Promise<string> {
   const backupPath = backupPathFor(databasePath);
   await copyFile(databasePath, backupPath);
   return backupPath;
 }
-
 function reportLine(report: DurableDocumentReport): string {
   const where =
     report.conversationId === undefined
@@ -828,8 +748,6 @@ function reportLine(report: DurableDocumentReport): string {
   }
   return parts.join(" — ");
 }
-
-/** The one-line description a caller can put in the chat for the first repaired document. */
 export function durableRepairNotice(
   report: DurableDoctorReport,
   conversationId?: number,
@@ -842,7 +760,6 @@ export function durableRepairNotice(
         document.kind === kind &&
         (conversationId === undefined || document.conversationId === conversationId),
     );
-  // The live document is what the chat reads first; prefer it when several documents were repaired.
   const repaired = repairedFor("pi.live") ?? repairedFor("pi.agent") ?? repairedFor("pi.inbox");
   if (repaired === undefined) return undefined;
   const label =
@@ -856,11 +773,6 @@ export function durableRepairNotice(
     residue === 0 ? "" : ` — dropped ${residue} pending tool call${residue === 1 ? "" : "s"}`;
   return `repaired ${label} from revision ${repaired.baseRevision}${dropped}`;
 }
-
-/**
- * Inspect (and optionally repair) the durable documents in a pi-ui SQLite store. The report is safe to
- * print: it contains revision numbers and reasons, never the document values.
- */
 export async function durableDoctor(
   options: DurableDoctorOptions = {},
 ): Promise<DurableDoctorReport> {
@@ -876,7 +788,7 @@ export async function durableDoctor(
     };
   }
   const kinds = options.kinds ?? DURABLE_DOCUMENT_KINDS;
-  let db = new DatabaseSync(databasePath, { timeout: 5_000 });
+  let db = new DatabaseSync(databasePath, { timeout: 5000 });
   let documents: DurableDocumentReport[] = [];
   const repairs: {
     documentId: number;
@@ -918,19 +830,15 @@ export async function durableDoctor(
       }
     }
   } finally {
-    // WAL content must be in the main file before it is copied as the backup.
     try {
       db.exec("PRAGMA wal_checkpoint(FULL)");
-    } catch {
-      // A reader may hold the file; the backup still names the main database.
-    }
+    } catch {}
     db.close();
   }
-
   let backupPath: string | undefined;
   if (options.repair === true && repairs.length > 0) {
     backupPath = await backupDatabase(databasePath);
-    db = new DatabaseSync(databasePath, { timeout: 5_000 });
+    db = new DatabaseSync(databasePath, { timeout: 5000 });
     try {
       const written = writeRepairs(db, repairs);
       documents = documents.map((document) => {
@@ -943,7 +851,6 @@ export async function durableDoctor(
       db.close();
     }
   }
-
   const lines = documents.map(reportLine);
   if (backupPath !== undefined) lines.push(`backup: ${backupPath}`);
   return {
@@ -956,7 +863,6 @@ export async function durableDoctor(
     lines,
   };
 }
-
 export function formatDoctorReport(report: DurableDoctorReport): string {
   return report.lines.join("\n");
 }

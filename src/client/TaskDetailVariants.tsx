@@ -35,15 +35,12 @@ import { TaskQuestionPanel } from "./TaskQuestionPanel";
 import { answerTaskQuestions, dismissTaskQuestions } from "./task-client";
 import { usePager } from "./use-pager";
 import type { TaskMedia } from "./use-task-media";
-
 function shortId(id: string): string {
   return id.slice(0, 4);
 }
-
 const SCROLLBAR_GUTTER = "[scrollbar-gutter:stable]";
 const QUIET = "text-foreground/75";
 const DETAIL_CARD = "bg-surface theme-radius p-xl";
-
 export interface TaskDetailModel {
   task: Task;
   tasks: Task[];
@@ -52,7 +49,6 @@ export interface TaskDetailModel {
   trace: TaskTrace | undefined;
   wide: boolean;
   dockClearance: number;
-  /** This task's plan agent currently has a live run. */
   planning: boolean;
   statusPending: boolean;
   notice: string | null;
@@ -95,7 +91,11 @@ export interface TaskDetailModel {
   openChildren: boolean;
   parent: Task | undefined;
   children: Task[];
-  blockers: Array<{ id: string; title: string; done: boolean }>;
+  blockers: Array<{
+    id: string;
+    title: string;
+    done: boolean;
+  }>;
   reason: string | null;
   badge: string;
   title: string;
@@ -109,7 +109,6 @@ export interface TaskDetailModel {
   onRemove: () => void;
   onLedger?: (ledger: TaskLedger) => void;
 }
-
 function ErrorLine({ children }: { children: ReactNode }) {
   return (
     <p role="alert" data-testid="task-error" className="px-sm text-xs leading-4 text-destructive">
@@ -117,11 +116,9 @@ function ErrorLine({ children }: { children: ReactNode }) {
     </p>
   );
 }
-
 function SectionLabel({ children }: { children: ReactNode }) {
   return <h3 className="text-sm font-medium leading-5 text-foreground">{children}</h3>;
 }
-
 function TitleField({ model, className }: { model: TaskDetailModel; className?: string }) {
   const {
     task,
@@ -169,7 +166,6 @@ function TitleField({ model, className }: { model: TaskDetailModel; className?: 
   }
   return (
     <div className={cn("w-full min-w-0", STACK_4)}>
-      {/* biome-ignore lint/a11y/useSemanticElements: the read-only markdown is replaced by a textarea when focused. */}
       <div
         role="textbox"
         aria-readonly="true"
@@ -199,7 +195,6 @@ function TitleField({ model, className }: { model: TaskDetailModel; className?: 
     </div>
   );
 }
-
 function ProjectPicker({
   model,
   startOpen = false,
@@ -232,7 +227,6 @@ function ProjectPicker({
   const exact = projects.some((name) => name.toLowerCase() === lowered);
   const canCreate = query.length > 0 && !exact;
   const label = current.length > 0 ? `@${current}` : "No project";
-
   const openMenu = (next: boolean) => {
     setOpen(next);
     setProjectOpen(next);
@@ -244,7 +238,6 @@ function ProjectPicker({
       onClose?.();
     }
   };
-
   useEffect(() => {
     if (!startOpen) return;
     setProjectOpen(true);
@@ -252,12 +245,10 @@ function ProjectPicker({
     setProjectError(null);
     setProjectActive(0);
   }, [startOpen, current, setProjectOpen, setProjectDraft, setProjectError, setProjectActive]);
-
   useEffect(() => {
     if (!open) return;
     inputRef.current?.focus();
   }, [open]);
-
   return (
     <div className="min-w-0" data-testid="task-project-line">
       <DropdownMenu open={open} onOpenChange={openMenu}>
@@ -334,7 +325,6 @@ function ProjectPicker({
     </div>
   );
 }
-
 function BodyField({ model, fill }: { model: TaskDetailModel; fill?: boolean }) {
   const {
     task,
@@ -351,8 +341,6 @@ function BodyField({ model, fill }: { model: TaskDetailModel; fill?: boolean }) 
     saveBody,
   } = model;
   const grow = fill === true;
-  // A wide plan card scrolls its own body; a narrow one leaves the body at its
-  // natural height so the detail pane stays the only scroll owner.
   const bodyScroll = grow
     ? cn("min-h-0 max-h-full flex-1 overflow-y-auto", SCROLLBAR_GUTTER)
     : undefined;
@@ -409,7 +397,6 @@ function BodyField({ model, fill }: { model: TaskDetailModel; fill?: boolean }) 
     );
   }
   return (
-    // biome-ignore lint/a11y/useSemanticElements: the body keeps its markdown descendants instead of becoming a fieldset.
     <div
       data-testid="task-body-section"
       role="group"
@@ -453,7 +440,6 @@ function BodyField({ model, fill }: { model: TaskDetailModel; fill?: boolean }) 
     </div>
   );
 }
-
 function MetaBlock({ model }: { model: TaskDetailModel }) {
   const { task, reason } = model;
   return (
@@ -526,7 +512,6 @@ function MetaBlock({ model }: { model: TaskDetailModel }) {
     </div>
   );
 }
-
 function StatusMark({ done }: { done: boolean }) {
   return (
     <span
@@ -538,7 +523,6 @@ function StatusMark({ done }: { done: boolean }) {
     />
   );
 }
-
 function RelationRow({
   wide,
   done,
@@ -560,7 +544,6 @@ function RelationRow({
     </li>
   );
 }
-
 function Subtasks({ model, heading = true }: { model: TaskDetailModel; heading?: boolean }) {
   if (model.children.length === 0) return null;
   return (
@@ -583,7 +566,6 @@ function Subtasks({ model, heading = true }: { model: TaskDetailModel; heading?:
     </section>
   );
 }
-
 function Attachments({ model }: { model: TaskDetailModel }) {
   const { media } = model;
   const count = media.attachments.length + media.pending.length;
@@ -647,7 +629,6 @@ function Attachments({ model }: { model: TaskDetailModel }) {
     </section>
   );
 }
-
 export function TaskActionsMenu({
   model,
   bar = false,
@@ -771,7 +752,6 @@ export function TaskActionsMenu({
     </DropdownMenu>
   );
 }
-
 function MetaLine({ model }: { model: TaskDetailModel }) {
   const created = formatCompactDateTime(model.task.createdAt);
   const closed =
@@ -833,7 +813,6 @@ function MetaLine({ model }: { model: TaskDetailModel }) {
     </div>
   );
 }
-
 function TitleCard({
   model,
   tabs,
@@ -844,7 +823,6 @@ function TitleCard({
   flush?: boolean;
 }) {
   const [projectPanel, setProjectPanel] = useState(false);
-
   if (model.wide) {
     return (
       <header data-testid="task-header" className={cn("col-start-2 col-span-2 min-w-0", STACK_8)}>
@@ -899,7 +877,6 @@ function TitleCard({
       </header>
     );
   }
-
   return (
     <header
       data-testid="task-header"
@@ -933,7 +910,6 @@ function TitleCard({
     </header>
   );
 }
-
 function hasLeftoverMeta(model: TaskDetailModel): boolean {
   const { task, reason, done } = model;
   return (
@@ -944,8 +920,6 @@ function hasLeftoverMeta(model: TaskDetailModel): boolean {
     done
   );
 }
-
-/** The one place a proposal or plan draft is approved or dismissed. */
 function DecisionActions({ model }: { model: TaskDetailModel }) {
   const { draft, proposed, title, onApprove, onDismiss } = model;
   if (!draft && !proposed) return null;
@@ -980,7 +954,6 @@ function DecisionActions({ model }: { model: TaskDetailModel }) {
     </div>
   );
 }
-
 function PlanSections({ model }: { model: TaskDetailModel }) {
   const hasAttachments = model.media.attachments.length + model.media.pending.length > 0;
   const leftoverMeta = hasLeftoverMeta(model);
@@ -1045,7 +1018,6 @@ function PlanSections({ model }: { model: TaskDetailModel }) {
     </div>
   );
 }
-
 function TabBar({ tab, onTab }: { tab: "plan" | "chat"; onTab: (tab: "plan" | "chat") => void }) {
   const tabs = [
     { id: "plan" as const, label: "Plan" },
@@ -1074,32 +1046,23 @@ function TabBar({ tab, onTab }: { tab: "plan" | "chat"; onTab: (tab: "plan" | "c
     </div>
   );
 }
-
 function linkedTab(taskId: string): "plan" | "chat" {
   const link =
     typeof window === "undefined" ? null : taskDeepLinkFromLocation(window.location.href);
   return link !== null && link.id === taskId && link.tab !== null ? "chat" : "plan";
 }
-
 const TAB_INDEX = { plan: 0, chat: 1 } as const;
-
 function MobileDetail({ model }: { model: TaskDetailModel }) {
   const [tab, setTab] = useState<"plan" | "chat">(() => linkedTab(model.task.id));
   const { onTabChange } = model;
-  // The same pager that drives the app's pages, nested in the detail body. It
-  // owns the swipe-to-tab state machine; `tab` stays the label TabBar and the
-  // hash link read.
   const tabs = usePager(2, TAB_INDEX[tab], { nested: true, keyboard: false });
   const lastTab = useRef(tabs.page);
-
   useEffect(() => {
     setTab(tabs.page === TAB_INDEX.chat ? "chat" : "plan");
   }, [tabs.page]);
-
   useLayoutEffect(() => {
     onTabChange(tab);
   }, [onTabChange, tab]);
-
   useEffect(() => {
     const sync = () => {
       const next = linkedTab(model.task.id);
@@ -1109,15 +1072,11 @@ function MobileDetail({ model }: { model: TaskDetailModel }) {
     window.addEventListener("hashchange", sync);
     return () => window.removeEventListener("hashchange", sync);
   }, [model.task.id, tabs.setPage]);
-
-  // A committed tab change is worth a tap of haptics; the first paint and a
-  // snap back to the current tab stay silent.
   useEffect(() => {
     if (lastTab.current === tabs.page) return;
     lastTab.current = tabs.page;
     haptic(10);
   }, [tabs.page]);
-
   return (
     <article
       data-testid="task-detail"
@@ -1189,7 +1148,6 @@ function MobileDetail({ model }: { model: TaskDetailModel }) {
     </article>
   );
 }
-
 function DesktopPlan({ model }: { model: TaskDetailModel }) {
   return (
     <article
@@ -1202,7 +1160,6 @@ function DesktopPlan({ model }: { model: TaskDetailModel }) {
     </article>
   );
 }
-
 export function TaskDetailVariant({ model }: { model: TaskDetailModel }) {
   return (
     <>

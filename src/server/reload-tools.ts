@@ -4,33 +4,27 @@ import {
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
-
 export const RELOAD_TARGETS = ["mcp", "subscriptions", "prompt", "models", "all"] as const;
 export type ReloadTarget = (typeof RELOAD_TARGETS)[number];
-
 export interface ReloadTargetOutcome {
   readonly ok: boolean;
   readonly details: Record<string, unknown>;
   readonly errors?: readonly string[];
 }
-
 export interface ReloadSummary {
   readonly target: ReloadTarget;
   readonly ok: boolean;
   readonly details: Record<string, unknown>;
   readonly errors: string[];
 }
-
 export interface ReloadHooks {
   readonly mcp: () => Promise<ReloadTargetOutcome>;
   readonly subscriptions?: () => Promise<ReloadTargetOutcome>;
   readonly prompt?: () => Promise<ReloadTargetOutcome>;
   readonly models?: () => Promise<ReloadTargetOutcome>;
 }
-
 const TARGET_ORDER = ["mcp", "prompt", "models"] as const;
 type IndividualTarget = "mcp" | "subscriptions" | "prompt" | "models";
-
 function targetOutcome(target: IndividualTarget, hooks: ReloadHooks): Promise<ReloadTargetOutcome> {
   const run = hooks[target];
   if (run === undefined) {
@@ -42,7 +36,6 @@ function targetOutcome(target: IndividualTarget, hooks: ReloadHooks): Promise<Re
   }
   return run();
 }
-
 async function runTarget(
   target: IndividualTarget,
   hooks: ReloadHooks,
@@ -57,7 +50,6 @@ async function runTarget(
     };
   }
 }
-
 function json(value: unknown, isError = false): ToolExecutionResult {
   return {
     output: [{ type: "text", text: JSON.stringify(value, null, 2) }],
@@ -65,14 +57,8 @@ function json(value: unknown, isError = false): ToolExecutionResult {
     ...(isError ? { isError: true } : {}),
   };
 }
-
-/**
- * The agent-facing reload tool. It never restarts the process, and a second
- * call made while one is running reports `busy` instead of racing it.
- */
 export function createReloadTool(hooks: ReloadHooks): ToolRegistration {
   let running = false;
-
   return defineTool({
     name: "reload",
     description:
@@ -104,7 +90,6 @@ export function createReloadTool(hooks: ReloadHooks): ToolRegistration {
         };
         return json(summary, true);
       }
-
       running = true;
       try {
         if (target !== "all") {
@@ -117,7 +102,6 @@ export function createReloadTool(hooks: ReloadHooks): ToolRegistration {
           };
           return json(summary, !summary.ok);
         }
-
         const details: Record<string, unknown> = {};
         const errors: string[] = [];
         let ok = true;

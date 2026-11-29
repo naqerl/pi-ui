@@ -14,10 +14,7 @@ import {
   TranscriptBuilder,
 } from "../src/server/session.js";
 import type { QueuedMessage } from "../src/shared/types.js";
-
 const diagramId = "abcdefghij";
-
-/** A finished job result, in the shape the server records for the model and the chat. */
 const JOB_NOTICE = [
   "[background job j12 finished] j12 exited 0 after 12s: build",
   "Command: npm run build",
@@ -27,16 +24,12 @@ const JOB_NOTICE = [
   "```",
   "Read more with job_output id=j12.",
 ].join("\n");
-
-/** An MCP status notice the parser recognises: a head line plus its JSON payload. */
 function mcpStatus(status: string): string {
   return [
     "MCP subscription status follows.",
     JSON.stringify({ subscriptions: [{ server: "tracer", name: "session", status }] }),
   ].join("\n");
 }
-
-/** A sequence that exercises every row kind, every retroactive update and the reset cut. */
 function conversation(): EntryRecord[] {
   const entries: unknown[] = [
     { id: 10, kind: UserEntry.kind, model: [{ role: "user", content: "hello", timestamp: 1 }] },
@@ -75,7 +68,6 @@ function conversation(): EntryRecord[] {
       model: [{ role: "user", content: "queued input", timestamp: 4 }],
     },
     {
-      // A decision shares the queued copy's key, so the copy must not also show.
       id: 14,
       kind: "ui.task-decision",
       data: {
@@ -136,7 +128,6 @@ function conversation(): EntryRecord[] {
   ];
   return entries as EntryRecord[];
 }
-
 test("appending one entry at a time equals the whole-list build", () => {
   const entries = conversation();
   const whole = buildTranscript(entries);
@@ -146,14 +137,11 @@ test("appending one entry at a time equals the whole-list build", () => {
     builder.append(entry);
     incremental.push(structuredClone(builder.build()));
   }
-
-  // Every prefix must match the same prefix built from scratch, not just the last one.
   for (let end = 1; end <= entries.length; end++) {
     assert.deepEqual(incremental[end - 1], buildTranscript(entries.slice(0, end)));
   }
   assert.deepEqual(incremental.at(-1), whole);
 });
-
 test("a later MCP notice updates the one row its group already shows", () => {
   const transcript = buildTranscript(conversation());
   const notices = transcript.messages.filter((message) => message.id === "m-15");
@@ -161,10 +149,8 @@ test("a later MCP notice updates the one row its group already shows", () => {
   assert.equal(notices[0]?.text, mcpStatus("connected, list refreshed"));
   assert.equal(notices[0]?.timestamp, "2026-01-01T00:00:03.000Z");
 });
-
 test("a decision drops the queued copy it shares a key with", () => {
   const transcript = buildTranscript(conversation());
-  // The notice owns the shared id; the queued input must not also show as a user message.
   const shared = transcript.messages.filter((message) => message.id === "m-queue-1");
   assert.equal(shared.length, 1);
   assert.equal(shared[0]?.notice?.kind, "decision");
@@ -173,13 +159,11 @@ test("a decision drops the queued copy it shares a key with", () => {
     false,
   );
 });
-
 test("an interrupt marks the reply it cut off as partial", () => {
   const transcript = buildTranscript(conversation());
   const partial = transcript.messages.find((message) => message.id === "m-17");
   assert.equal(partial?.partial, true);
 });
-
 test("a legacy question-answer entry still renders its recorded rows", () => {
   const transcript = buildTranscript([
     {
@@ -211,7 +195,6 @@ test("a legacy question-answer entry still renders its recorded rows", () => {
       },
     },
   ] as unknown as EntryRecord[]);
-
   const notice = transcript.messages[0]?.notice;
   if (notice === undefined || !("answers" in notice)) {
     return assert.fail("expected a question notice");
@@ -228,32 +211,26 @@ test("a legacy question-answer entry still renders its recorded rows", () => {
     ],
   );
 });
-
 test("a replaced drawing raises the revision of the row already shown", () => {
   let revision = 1;
   const builder = new TranscriptBuilder(undefined, (id) =>
     id === diagramId ? revision : undefined,
   );
   for (const entry of conversation()) builder.append(entry);
-
   const before = builder.build().messages.find((message) => message.id === "m-12");
   assert.equal(before?.parts?.[0]?.kind === "diagram" ? before.parts[0].diagram.revision : 0, 1);
-
   revision = 2;
   assert.equal(builder.refreshDiagrams(), true);
   const after = builder.build().messages.find((message) => message.id === "m-12");
   assert.equal(after?.parts?.[0]?.kind === "diagram" ? after.parts[0].diagram.revision : 0, 2);
-  // A second pass with nothing moved must not report a change.
   assert.equal(builder.refreshDiagrams(), false);
 });
-
 test("a reset hides everything the transcript showed before it", () => {
   const transcript = buildTranscript([
     { id: 1, kind: UserEntry.kind, model: [{ role: "user", content: "gone", timestamp: 1 }] },
     { id: 2, kind: ResetEntry.kind, model: [{ role: "system", content: "", timestamp: 2 }] },
     { id: 3, kind: UserEntry.kind, model: [{ role: "user", content: "kept", timestamp: 3 }] },
   ] as unknown as EntryRecord[]);
-
   assert.equal(
     transcript.messages.some((message) => message.text === "gone"),
     false,
@@ -267,7 +244,6 @@ test("a reset hides everything the transcript showed before it", () => {
     true,
   );
 });
-
 test("a job notice shows one chat chip and keeps its activity row", () => {
   const transcript = buildTranscript([
     {
@@ -278,10 +254,9 @@ test("a job notice shows one chat chip and keeps its activity row", () => {
     {
       id: 2,
       kind: UserEntry.kind,
-      model: [{ role: "user", content: JOB_NOTICE, timestamp: 1_790_000_012_000 }],
+      model: [{ role: "user", content: JOB_NOTICE, timestamp: 1790000012000 }],
     },
   ] as unknown as EntryRecord[]);
-
   const chips = transcript.messages.filter((message) => message.notice?.kind === "job");
   assert.deepEqual(
     chips.map((message) => [message.id, message.role]),
@@ -303,7 +278,6 @@ test("a job notice shows one chat chip and keeps its activity row", () => {
     ["j-1", "j-2"],
   );
 });
-
 test("a placed job notice keeps its queued chip id so the pending copy retires", () => {
   const key = "job-q2";
   const transcript = buildTranscript([
@@ -314,7 +288,6 @@ test("a placed job notice keeps its queued chip id so the pending copy retires",
     },
   ] as unknown as EntryRecord[]);
   assert.equal(transcript.messages[0]?.id, `m-${key}`);
-
   const queued: QueuedMessage = {
     id: "8",
     key,

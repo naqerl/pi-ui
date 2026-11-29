@@ -1,14 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-// Prepare / commit a consolidation pass over the memory journal.
-//   node dream.mjs            → writes .dream/queue-YYYY-MM-DD.md
-//   node dream.mjs --commit   → archives consumed daily logs, updates state, rebuilds the map
-//
-// The point of the prepare step is not to summarise: it attaches every journalled line to the
-// topic file it most likely belongs to, so the merge is "edit these files" rather than "sort a pile".
 import fs from "node:fs";
 import path from "node:path";
-
 const MEM = (() => {
   const eq = process.argv.find((a) => a.startsWith("--memory="));
   const dir = eq
@@ -23,7 +16,6 @@ const COMMIT = process.argv.includes("--commit");
 const EMIT = process.argv.includes("--emit")
   ? process.argv[process.argv.indexOf("--emit") + 1]
   : null;
-
 const readJSON = (p, fb) => {
   try {
     return JSON.parse(fs.readFileSync(p, "utf8"));
@@ -33,7 +25,6 @@ const readJSON = (p, fb) => {
 };
 const state = readJSON(STATE, { version: 1, lastRunAt: null, consumed: [] });
 const consumed = new Set(state.consumed || []);
-
 const STOP = new Set(
   "the a an and or of to in on for with that this it is are was were be been by as at from not no do does did but if then than so we you i my your our their its there these those".split(
     " ",
@@ -46,8 +37,6 @@ const tok = (s) =>
     .split(/[^a-z0-9./:_-]+/)
     .map((w) => w.replace(/^[-./:]+|[-./:]+$/g, ""))
     .filter((w) => w.length > 1 && !STOP.has(w));
-
-// --- topic corpus (targets for the merge) --------------------------------
 const topicsDir = path.join(MEM, "topics");
 const topics = [];
 if (fs.existsSync(topicsDir)) {
@@ -79,7 +68,6 @@ const N = Math.max(1, topics.length);
 const df = new Map();
 for (const t of topics) for (const w of t.tf.keys()) df.set(w, (df.get(w) || 0) + 1);
 const idf = (w) => Math.log(1 + N / (1 + (df.get(w) || 0)));
-
 const scoreTopic = (words, t) => {
   let s = 0;
   for (const w of words) {
@@ -96,8 +84,6 @@ const match = (text) => {
     .sort((a, b) => b.s - a.s)
     .slice(0, 3);
 };
-
-// --- sources -------------------------------------------------------------
 const dailyDir = path.join(MEM, "daily");
 const daily = fs.existsSync(dailyDir)
   ? fs
@@ -107,8 +93,6 @@ const daily = fs.existsSync(dailyDir)
   : [];
 const pending = daily.filter((f) => !consumed.has(f));
 const todayName = `${TODAY}.md`;
-
-// blocks = pi-memory stamp-delimited entries; each keeps its context
 const blocks = [];
 for (const f of pending) {
   const txt = fs.readFileSync(path.join(dailyDir, f), "utf8");
@@ -124,7 +108,6 @@ for (const f of pending) {
     blocks.push({ file: f, heading, text: body, lines: blockLines });
   }
 }
-
 const pad = path.join(MEM, "SCRATCHPAD.md");
 const openItems = fs.existsSync(pad)
   ? fs
@@ -133,9 +116,7 @@ const openItems = fs.existsSync(pad)
       .filter((l) => /^\s*-\s*\[ \]/.test(l))
       .map((l) => l.replace(/^\s*-\s*\[ \]\s*/, ""))
   : [];
-
-// --- attach blocks to topics --------------------------------------------
-const attached = new Map(); // rel → {topic, blocks}
+const attached = new Map();
 const unattached = [];
 for (const b of blocks) {
   const cands = match(`${b.heading}\n${b.text}`);
@@ -146,8 +127,6 @@ for (const b of blocks) {
     attached.get(key).blocks.push(b);
   } else unattached.push(b);
 }
-
-// --- duplicate detection within an attachment group ----------------------
 const shingles = (s) => {
   const w = tok(s);
   const out = new Set();
@@ -169,11 +148,8 @@ for (const [rel, g] of attached) {
       if (s >= 0.7) dupes.push({ rel, score: s, a: g.blocks[i], b: g.blocks[j] });
     }
 }
-
 const oversized = topics.filter((t) => t.bytes > 6000).sort((a, b) => b.bytes - a.bytes);
 const unindexed = topics.filter((t) => !t.indexed);
-
-// --- report --------------------------------------------------------------
 const out = [
   `# Dream queue — ${TODAY}`,
   "",
@@ -239,9 +215,7 @@ out.push(
   "- [ ] finish with `node dream.mjs --commit` (archives daily logs, rebuilds the map)",
 );
 const report = `${out.join("\n")}\n`;
-
 if (EMIT) {
-  // one work item per merge target, so a single agent turn can fold one topic
   fs.mkdirSync(EMIT, { recursive: true });
   const emitted = [];
   for (const [rel, g] of groups) {

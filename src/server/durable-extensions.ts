@@ -10,20 +10,12 @@ import {
 import type { Static, TSchema } from "typebox";
 import { MCP_STATUS_HEAD } from "../shared/notices.js";
 import type { ExtensionNotice } from "./mcp-events.js";
-
-/**
- * The small part of pi's extension API that the MCP adapter and pi-mcp-events
- * use. pi-ui has no general extension loader: tools registered here are
- * installed into the durable registry and messages go through the chat's
- * durable submit path.
- */
 export interface DurableExtensionApi {
   readonly events: EventEmitter;
   registerTool(tool: DurableExtensionTool): void;
   on(event: string, handler: DurableExtensionHandler): void;
   sendMessage(message: DurableExtensionMessage, options?: DurableSendOptions): void;
 }
-
 export interface DurableExtensionTool {
   readonly name: string;
   readonly label?: string;
@@ -36,41 +28,32 @@ export interface DurableExtensionTool {
     signal: AbortSignal | undefined,
   ): Promise<AgentToolResult>;
 }
-
 export type DurableExtensionHandler = (
   event: unknown,
   context: DurableExtensionContext,
 ) => void | Promise<void>;
-
 export interface DurableExtensionContext {
   readonly ui: {
     notify(text: string, level?: "info" | "warning" | "error"): void;
   };
 }
-
 export interface DurableExtensionMessage {
   readonly customType?: string;
   readonly content: string | readonly DurableExtensionContent[];
   readonly display?: boolean;
   readonly details?: JsonValue;
 }
-
 interface DurableExtensionContent {
   readonly type: string;
   readonly text?: string;
 }
-
 export interface DurableSendOptions {
   readonly triggerTurn?: boolean;
   readonly deliverAs?: "steer" | "followUp" | "nextTurn";
-  /** Extension notice identity, forwarded so the sink can tell notices apart. */
   readonly customType?: string;
   readonly details?: unknown;
 }
-
 export type DurableExtensionSink = (text: string, options: DurableSendOptions) => void;
-
-/** ` : 2 events from stub` style detail for the one-line notice log. */
 function noticeSummary(details: unknown): string {
   if (typeof details !== "object" || details === null) return "";
   const record = details as Record<string, unknown>;
@@ -93,7 +76,6 @@ function noticeSummary(details: unknown): string {
   }
   return "";
 }
-
 function messageText(message: DurableExtensionMessage): string {
   if (typeof message.content === "string") return message.content;
   return message.content
@@ -101,11 +83,6 @@ function messageText(message: DurableExtensionMessage): string {
     .map((part) => part.text ?? "")
     .join("\n");
 }
-
-/**
- * A deliberately small ExtensionAPI stand-in. It exposes only registration,
- * an event bus, handler hooks, and durable message submission.
- */
 export class DurableExtensionShim implements DurableExtensionApi {
   readonly events = new EventEmitter();
   private readonly installed: ToolRegistration[] = [];
@@ -118,22 +95,17 @@ export class DurableExtensionShim implements DurableExtensionApi {
     | undefined;
   private closed = false;
   private readonly earlyMessages: Array<[DurableExtensionMessage, DurableSendOptions]> = [];
-
   setObserver(observer: ((notice: ExtensionNotice) => unknown) | undefined): void {
     this.observer = observer;
   }
-
-  /** Add runtime-only metadata to a tool notice before it reaches the feed. */
   setNoticeEnricher(
     enricher: ((notice: ExtensionNotice) => ExtensionNotice | Promise<ExtensionNotice>) | undefined,
   ): void {
     this.noticeEnricher = enricher;
   }
-
   get tools(): readonly ToolRegistration[] {
     return this.installed;
   }
-
   setMessageSink(sink: DurableExtensionSink | undefined): void {
     this.sink = sink;
     if (sink !== undefined) {
@@ -141,7 +113,6 @@ export class DurableExtensionShim implements DurableExtensionApi {
         this.sendMessage(message, options);
     }
   }
-
   registerTool(tool: DurableExtensionTool): void {
     if (this.closed) throw new Error("Extension API is closed");
     if (this.installed.some((entry) => entry.name === tool.name)) {
@@ -152,7 +123,6 @@ export class DurableExtensionShim implements DurableExtensionApi {
       description: tool.description,
       parameters: tool.parameters,
       ...(tool.promptSnippet === undefined ? {} : { promptSnippet: tool.promptSnippet }),
-      // MCP tools stay behind tool_search, as the hand-rolled bridge did.
       deferred: true,
       callers: ["model", "tools"],
       execute: async (args: Static<TSchema>, api, context) => {
@@ -163,8 +133,6 @@ export class DurableExtensionShim implements DurableExtensionApi {
             details: {
               args,
               result: result.details ?? null,
-              // Kept so the runtime can tell a failed tool call from a
-              // successful one without the adapter's details shape.
               ...(result.isError === true ? { isError: true } : {}),
             },
           };
@@ -187,8 +155,6 @@ export class DurableExtensionShim implements DurableExtensionApi {
     this.installed.push(registration);
     this.extensionTools.set(tool.name, tool);
   }
-
-  /** Drop tools a reloaded extension no longer offers. */
   removeTools(names: readonly string[]): void {
     if (names.length === 0) return;
     const removed = new Set(names);
@@ -198,31 +164,17 @@ export class DurableExtensionShim implements DurableExtensionApi {
     }
     for (const name of removed) this.extensionTools.delete(name);
   }
-
-  /**
-   * Invoke an extension tool directly. pi-mcp-events registers `mcp_events`
-   * this way, so boot-time restoration can subscribe with a stored cursor
-   * without going through the model or the durable tool registry.
-   */
   async callTool(name: string, params: unknown, signal?: AbortSignal): Promise<AgentToolResult> {
     if (this.closed) throw new Error("Extension API is closed");
     const tool = this.extensionTools.get(name);
     if (tool === undefined) throw new Error(`Unknown extension tool: ${name}`);
     return tool.execute(`ext-${name}-${Date.now()}`, params, signal);
   }
-
   on(event: string, handler: DurableExtensionHandler): void {
     const handlers = this.handlers.get(event) ?? [];
     handlers.push(handler);
     this.handlers.set(event, handlers);
   }
-
-  /**
-   * Bound, so an extension that keeps `pi.sendMessage` apart from `pi`, or
-   * gets an `Object.create(shim)` view, still reaches this observer and sink.
-   * Extensions call this from timers (pi-mcp-events batches for 500ms), where
-   * a throw would vanish, so every failure is logged here instead.
-   */
   readonly sendMessage = (
     message: DurableExtensionMessage,
     options: DurableSendOptions = {},
@@ -264,10 +216,7 @@ export class DurableExtensionShim implements DurableExtensionApi {
       console.error(`[mcp] ${kind} notice submit failed`, error);
     }
   };
-
   install(registry: Registry<ToolRegistration>): void {
-    // Install even when empty: a reload may have removed the last server, and
-    // the empty replacement is what drops its tools from the registry.
     registry.install(
       Object.freeze({
         name: "pi-ui-mcp-tools",
@@ -275,7 +224,6 @@ export class DurableExtensionShim implements DurableExtensionApi {
       }),
     );
   }
-
   async dispatch(event: string): Promise<void> {
     const handlers = this.handlers.get(event);
     if (handlers === undefined) return;
@@ -295,7 +243,6 @@ export class DurableExtensionShim implements DurableExtensionApi {
       );
     }
   }
-
   close(): void {
     if (this.closed) return;
     this.closed = true;

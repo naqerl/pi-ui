@@ -1,17 +1,6 @@
-/**
- * Delivery policy for MCP event notices.
- *
- * Subscription events are news for the activity page and every widget, but not
- * every event deserves its own chat notice and turn. This module decides which
- * events start a notice, which ones fold into the notice already open for the
- * same subject, and which ones say nothing new at all.
- */
-
 export type NoticeMode = "immediate" | "coalesce" | "drop";
 export type NoticeAction = "deliver" | "update" | "drop";
-
 export interface ClassifiedNotice {
-  /** `${server}/${event name}/${subjectId}`, or the event id when there is no subject. */
   readonly key: string;
   readonly mode: NoticeMode;
   readonly reason: string;
@@ -21,45 +10,30 @@ export interface ClassifiedNotice {
   readonly eventId: string;
   readonly subjectId: string | null;
   readonly subjectField: string | null;
-  /** Epoch milliseconds, from the event timestamp when it has one. */
   readonly at: number;
 }
-
 export interface NoticeDecision extends ClassifiedNotice {
   readonly action: NoticeAction;
-  /** True for the first notice of a key/window (or any immediate notice). */
   readonly first: boolean;
-  /** A dropped event that still belongs in the open notice's text. */
   readonly fold: boolean;
-  /** Stable per-window transcript id, so two windows of one key stay separate. */
   readonly noticeId: string | null;
 }
-
 export interface NoticeCoalescerOptions {
-  /** How long one key's notice stays open. Zero disables coalescing entirely. */
   readonly windowMs?: number;
-  /** Current time, injectable for tests. */
   readonly now?: () => number;
-  /** Two starts closer than this are the same transition, not two of them. */
   readonly sameFrameMs?: number;
-  /** The boundary and job/run pairs are immediate repeats only within this gap. */
   readonly sameMomentMs?: number;
 }
-
-export const DEFAULT_MCP_EVENT_WINDOW_MS = 600_000;
-/** The environment variable that overrides the window, in milliseconds. */
+export const DEFAULT_MCP_EVENT_WINDOW_MS = 600000;
 export const MCP_EVENT_WINDOW_MS = DEFAULT_MCP_EVENT_WINDOW_MS;
-const DEFAULT_SAME_FRAME_MS = 1_000;
-const DEFAULT_SAME_MOMENT_MS = 10_000;
-
-/** `MCP_EVENT_WINDOW_MS`, where zero disables coalescing and junk keeps the default. */
+const DEFAULT_SAME_FRAME_MS = 1000;
+const DEFAULT_SAME_MOMENT_MS = 10000;
 export function mcpEventWindowMs(): number {
   const raw = process.env.MCP_EVENT_WINDOW_MS;
   if (raw === undefined || raw.trim() === "") return DEFAULT_MCP_EVENT_WINDOW_MS;
   const value = Number(raw);
   return Number.isFinite(value) && value >= 0 ? value : DEFAULT_MCP_EVENT_WINDOW_MS;
 }
-
 const TERMINAL_WORDS = new Set([
   "cancelled",
   "canceled",
@@ -82,7 +56,6 @@ const TERMINAL_WORDS = new Set([
   "timed_out",
   "timeout",
 ]);
-
 const START_WORDS = new Set([
   "accepted",
   "accepting",
@@ -95,9 +68,7 @@ const START_WORDS = new Set([
   "started",
   "starting",
 ]);
-
 const WARNING_RE = /has been running for\s+\d+\s*m(?:in(?:ute)?s?)?\b/i;
-
 interface Facts {
   readonly server: string;
   readonly kind: string;
@@ -116,7 +87,6 @@ interface Facts {
   readonly runCursor: string | null;
   readonly warning: string | null;
 }
-
 interface OpenNotice {
   readonly id: string;
   readonly key: string;
@@ -124,17 +94,14 @@ interface OpenNotice {
   updatedAt: number;
   facts: Facts;
 }
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-
 function stringValue(value: unknown): string | null {
   if (typeof value === "string" && value.trim().length > 0) return value;
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   return null;
 }
-
 function firstString(...values: unknown[]): string | null {
   for (const value of values) {
     const text = stringValue(value);
@@ -142,28 +109,23 @@ function firstString(...values: unknown[]): string | null {
   }
   return null;
 }
-
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return isRecord(value) ? value : undefined;
 }
-
 function normalizedWord(value: string | null): string | null {
   if (value === null) return null;
   return value.trim().toLowerCase().replaceAll("-", "_").replaceAll(" ", "_");
 }
-
 function isStart(action: string | null): boolean {
   if (action === null) return false;
   return [...START_WORDS].some((word) => action === word || action.startsWith(`${word}_`));
 }
-
 function isWarning(facts: Facts): boolean {
   if (facts.warning !== null && WARNING_RE.test(facts.warning)) return true;
   return (
     facts.kind.toLowerCase().includes("warning") || facts.kind.toLowerCase().includes("heartbeat")
   );
 }
-
 function warningStatement(facts: Facts): string | null {
   if (facts.warning === null) return null;
   return facts.warning
@@ -171,11 +133,9 @@ function warningStatement(facts: Facts): string | null {
     .replace(/\s+/g, " ")
     .trim();
 }
-
 function progressSignature(facts: Facts): string {
   return JSON.stringify([facts.kind, facts.node, facts.phase, facts.action, facts.warning]);
 }
-
 function factsFrom(input: unknown): Facts {
   const outer = asRecord(input) ?? {};
   const nested = asRecord(outer.event);
@@ -186,7 +146,6 @@ function factsFrom(input: unknown): Facts {
     asRecord(outer.payload) ??
     (nested === undefined ? asRecord(event) : undefined) ??
     {};
-
   const server = firstString(outer.server, event.server) ?? "unknown";
   const explicitName = firstString(event.name, outer.name, outer.eventName);
   const eventName = explicitName ?? "event";
@@ -194,7 +153,6 @@ function factsFrom(input: unknown): Facts {
   const eventId =
     firstString(event.eventId, event.eventID, event.id, outer.eventId) ??
     `${server}:${kind}:${firstString(event.timestamp, outer.timestamp) ?? "unknown"}`;
-
   const subjectFields = ["jobId", "runId", "leaseId", "subscriptionId", "id"] as const;
   const runId = stringValue(payload.runId) ?? stringValue(payload.run_id);
   let subjectId: string | null = null;
@@ -207,7 +165,6 @@ function factsFrom(input: unknown): Facts {
       break;
     }
   }
-
   const timestamp = firstString(event.timestamp, outer.timestamp, payload.timestamp);
   const parsedTimestamp = timestamp === null ? Number.NaN : Date.parse(timestamp);
   const numericTimestamp =
@@ -221,7 +178,6 @@ function factsFrom(input: unknown): Facts {
     : Number.isFinite(numericTimestamp)
       ? numericTimestamp
       : Date.now();
-
   const summary = asRecord(payload.summary);
   const node = firstString(summary?.node, payload.node);
   const phase = firstString(payload.phase, payload.stage, summary?.phase);
@@ -237,7 +193,6 @@ function factsFrom(input: unknown): Facts {
     summary?.text,
     typeof payload.summary === "string" ? payload.summary : null,
   );
-
   const replayFlag =
     outer.replayed === true ||
     event.replayed === true ||
@@ -265,7 +220,6 @@ function factsFrom(input: unknown): Facts {
   ]
     .map((value) => normalizedWord(stringValue(value)))
     .find((value) => value !== null && TERMINAL_WORDS.has(value));
-
   return {
     server,
     kind,
@@ -285,16 +239,13 @@ function factsFrom(input: unknown): Facts {
     warning,
   };
 }
-
 function keyFor(facts: Facts): string {
   const name = facts.hasEventName ? facts.eventName : facts.kind;
   return `${facts.server}/${name}/${facts.subjectId ?? facts.eventId}`;
 }
-
 function runKeyFor(facts: Facts): string | null {
   return facts.runId === null ? null : `${facts.server}/${facts.runId}`;
 }
-
 function classification(facts: Facts, mode: NoticeMode, reason: string): ClassifiedNotice {
   return {
     key: keyFor(facts),
@@ -309,7 +260,6 @@ function classification(facts: Facts, mode: NoticeMode, reason: string): Classif
     at: facts.at,
   };
 }
-
 function sameSubject(first: Facts, second: Facts): boolean {
   return (
     first.server === second.server &&
@@ -318,7 +268,6 @@ function sameSubject(first: Facts, second: Facts): boolean {
     first.subjectId === second.subjectId
   );
 }
-
 function jobRunPair(first: Facts, second: Facts): boolean {
   const firstKind = first.kind.toLowerCase();
   const secondKind = second.kind.toLowerCase();
@@ -327,19 +276,12 @@ function jobRunPair(first: Facts, second: Facts): boolean {
     (secondKind.endsWith(".run") || secondKind.endsWith("_run") || secondKind === "run")
   );
 }
-
 function samePhase(first: Facts, second: Facts): boolean {
   return first.phase !== null && second.phase !== null && first.phase === second.phase;
 }
-
 function isRunning(facts: Facts): boolean {
   return normalizedWord(facts.action) === "running" || normalizedWord(facts.phase) === "running";
 }
-
-/**
- * The stateful drop rules. `previous` is the last event observed, while `open`
- * is the notice the event would otherwise update.
- */
 function redundancyReason(
   current: Facts,
   previous: Facts | undefined,
@@ -348,11 +290,12 @@ function redundancyReason(
   sameFrameMs: number,
   sameMomentMs: number,
   trackSequenceRules: boolean,
-): { reason: string; fold: boolean } | null {
+): {
+  reason: string;
+  fold: boolean;
+} | null {
   if (previous !== undefined) {
     const elapsed = Math.abs(current.at - previous.at);
-    // A boundary frame announces the transition with no node; the frame that
-    // immediately names the node is the same moment.
     if (
       elapsed <= sameMomentMs &&
       sameSubject(previous, current) &&
@@ -362,9 +305,6 @@ function redundancyReason(
     ) {
       return { reason: "boundary-node", fold: false };
     }
-
-    // Two executions opening in the same frame are one transition. Keep the
-    // first notice and fold the second event into it.
     if (
       elapsed <= sameFrameMs &&
       sameSubject(previous, current) &&
@@ -377,9 +317,6 @@ function redundancyReason(
     ) {
       return { reason: "duplicate-transition", fold: open !== undefined };
     }
-
-    // A repeated (node, phase) whose only change is the run cursor is the same
-    // statement again, such as v2:3 -> v2:6 -> v2:7 on an unchanged node.
     if (
       trackSequenceRules &&
       sameSubject(previous, current) &&
@@ -394,8 +331,6 @@ function redundancyReason(
     ) {
       return { reason: "cursor-only", fold: false };
     }
-
-    // Periodic "has been running for Nm" warnings repeat one statement.
     if (
       trackSequenceRules &&
       sameSubject(previous, current) &&
@@ -407,11 +342,8 @@ function redundancyReason(
       return { reason: "repeated-warning", fold: false };
     }
   }
-
   if (previousRun !== undefined) {
     const elapsed = Math.abs(current.at - previousRun.at);
-    // The job frame already said the run is running. The run frame with the
-    // same run id and phase adds nothing.
     if (
       elapsed <= sameMomentMs &&
       previousRun.server === current.server &&
@@ -425,15 +357,9 @@ function redundancyReason(
   }
   return null;
 }
-
-/** Decide what to do with one event, optionally in the context of the previous one. */
 export function classifyNotice(input: unknown, previousInput?: unknown): ClassifiedNotice {
   const facts = factsFrom(input);
-  // A replay flag is provenance, not novelty: the hub serves anything after a cursor
-  // marked `replayed: true`, and dropping it silently starves the conversation
-  // (SEP-3415 dedupes by eventId, so the delivered-id set decides what is news).
   if (facts.terminal) return classification(facts, "immediate", "terminal-state");
-
   const previous = previousInput === undefined ? undefined : factsFrom(previousInput);
   if (previous !== undefined) {
     const redundant = redundancyReason(
@@ -447,16 +373,9 @@ export function classifyNotice(input: unknown, previousInput?: unknown): Classif
     );
     if (redundant !== null) return classification(facts, "drop", redundant.reason);
   }
-
   if (facts.subjectId === null) return classification(facts, "immediate", "no-subject-id");
   return classification(facts, "coalesce", "coalescible");
 }
-
-/**
- * Small per-key window. The first event of a key opens a notice; later
- * coalescible events update it until the window closes. Immediate events never
- * wait, and the drop rules keep the notice text from repeating itself.
- */
 export class NoticeCoalescer {
   private readonly windowMs: number;
   private readonly clock: () => number;
@@ -466,7 +385,6 @@ export class NoticeCoalescer {
   private readonly previousByKey = new Map<string, Facts>();
   private readonly previousByRun = new Map<string, Facts>();
   private nextWindow = 0;
-
   constructor(options: NoticeCoalescerOptions | number = {}) {
     const settings = typeof options === "number" ? { windowMs: options } : options;
     this.windowMs = settings.windowMs ?? mcpEventWindowMs();
@@ -474,18 +392,14 @@ export class NoticeCoalescer {
     this.sameFrameMs = settings.sameFrameMs ?? DEFAULT_SAME_FRAME_MS;
     this.sameMomentMs = settings.sameMomentMs ?? DEFAULT_SAME_MOMENT_MS;
   }
-
   get window(): number {
     return this.windowMs;
   }
-
-  /** Classify and advance the window state. */
   observe(input: unknown): NoticeDecision {
     const now = this.clock();
     const facts = factsFrom(input);
     const key = keyFor(facts);
     const runKey = runKeyFor(facts);
-
     if (facts.terminal) {
       this.open.delete(key);
       this.remember(key, runKey, facts);
@@ -497,7 +411,6 @@ export class NoticeCoalescer {
         noticeId: null,
       };
     }
-
     const storedOpen = this.open.get(key);
     const open =
       storedOpen !== undefined && now - storedOpen.openedAt <= this.windowMs
@@ -529,7 +442,6 @@ export class NoticeCoalescer {
         };
       }
     }
-
     if (this.windowMs <= 0) {
       this.remember(key, runKey, facts);
       return {
@@ -540,7 +452,6 @@ export class NoticeCoalescer {
         noticeId: null,
       };
     }
-
     if (facts.subjectId === null) {
       this.remember(key, runKey, facts);
       return {
@@ -551,7 +462,6 @@ export class NoticeCoalescer {
         noticeId: null,
       };
     }
-
     this.remember(key, runKey, facts);
     if (open !== undefined) {
       open.updatedAt = now;
@@ -564,7 +474,6 @@ export class NoticeCoalescer {
         noticeId: open.id,
       };
     }
-
     this.nextWindow += 1;
     const noticeId = `${key}#${now.toString(36)}-${this.nextWindow.toString(36)}`;
     this.open.set(key, { id: noticeId, key, openedAt: now, updatedAt: now, facts });
@@ -576,43 +485,32 @@ export class NoticeCoalescer {
       noticeId,
     };
   }
-
   private remember(key: string, runKey: string | null, facts: Facts): void {
     this.previousByKey.set(key, facts);
     if (runKey !== null) this.previousByRun.set(runKey, facts);
   }
-
-  /** Aliases with verbs that read naturally at different call sites. */
   decide(input: unknown): NoticeDecision {
     return this.observe(input);
   }
-
   classify(input: unknown): NoticeDecision {
     return this.observe(input);
   }
-
   push(input: unknown): NoticeDecision {
     return this.observe(input);
   }
-
-  /** The open notice for a key, when its window is still active. */
   openNotice(key: string): OpenNotice | undefined {
     const open = this.open.get(key);
     if (open === undefined || !this.active(open)) return undefined;
     return open;
   }
-
-  /** Every open notice, oldest first. */
   notices(): readonly OpenNotice[] {
     return [...this.open.values()]
       .filter((open) => this.active(open))
       .sort((first, second) => first.openedAt - second.openedAt);
   }
-
   private active(open: OpenNotice): boolean {
     return this.windowMs > 0 && this.clock() - open.openedAt <= this.windowMs;
   }
-
   reset(): void {
     this.open.clear();
     this.previousByKey.clear();

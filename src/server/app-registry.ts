@@ -31,7 +31,6 @@ import { createOperatorTools, type OperatorBridge } from "./operator-tools.js";
 import { createReloadTool } from "./reload-tools.js";
 import { attributeTools } from "./task-attribution.js";
 import { createTaskTools, type TaskBridge } from "./task-tools.js";
-
 export interface AppRegistryBoot {
   readonly registry: Registry<ToolRegistration>;
   readonly mcp: McpRuntime;
@@ -45,41 +44,29 @@ export interface AppRegistryBoot {
   readonly operatorTools: readonly string[];
   readonly reloadTools: readonly string[];
 }
-
 export interface AppRegistryOptions {
   readonly dataDir?: string;
   readonly bili?: BillionContextInline;
   readonly tasks: TaskBridge;
-  /** Background shell jobs. Without it, the job tools are not offered. */
   readonly jobs?: JobManager;
-  /** Sub-agent runs. Without it, the delegate tools are not offered. */
   readonly delegates?: DelegateManager;
-  /** The agent-editable dashboard page. Without it, the dashboard tools are not offered. */
   readonly dashboard?: DashboardManager;
-  /** The layered memory tree, its injected-snapshot cache and the write notice hook. */
   readonly memory?: {
     readonly store: MemoryStore;
     readonly snapshot?: SnapshotCache;
     readonly onWrite?: (record: MemoryWriteRecord) => void | Promise<void>;
   };
-  /** Diagrams the agent draws into the chat. Without it, the diagram tools are not offered. */
   readonly diagrams?: DiagramBridge;
-  /** Web push plus the chat chip for an explicit operator request. */
   readonly operator?: OperatorBridge;
-  /** Rebuild the chat session's own prompt or model catalog when `reload` is called. */
   readonly reload?: {
-    readonly prompt?: () => Promise<{ readonly instructions: string; readonly changed: boolean }>;
+    readonly prompt?: () => Promise<{
+      readonly instructions: string;
+      readonly changed: boolean;
+    }>;
     readonly models?: () => Promise<ModelCatalogReload>;
   };
 }
-
-/**
- * The registry the server boots with. MCP tools stay deferred; `tool_search`
- * is installed alongside them so loading a tool can expose it later. A legacy `piuiTaskId`
- * argument is still stripped before a tool runs, but no tool advertises it.
- */
 export async function createAppRegistry(options: AppRegistryOptions): Promise<AppRegistryBoot> {
-  // Every tool accepts and strips the legacy task id; see task-attribution.
   const registry = attributeTools(createRegistry());
   const taskTools = createTaskTools(options.tasks);
   registry.install(
@@ -100,24 +87,20 @@ export async function createAppRegistry(options: AppRegistryOptions): Promise<Ap
     }),
   );
   registry.install(createMcpQueueMergeExtension());
-
   const jobTools = options.jobs === undefined ? [] : createJobTools(options.jobs);
   if (jobTools.length > 0) {
     registry.install(defineExtension({ name: "pi-ui-job-tools", tools: jobTools }));
   }
-
   const delegateTools =
     options.delegates === undefined ? [] : createAcpDelegateTools(options.delegates);
   if (delegateTools.length > 0) {
     registry.install(defineExtension({ name: "pi-ui-delegate-tools", tools: delegateTools }));
   }
-
   const dashboardTools =
     options.dashboard === undefined ? [] : createDashboardTools(options.dashboard);
   if (dashboardTools.length > 0) {
     registry.install(defineExtension({ name: "pi-ui-dashboard-tools", tools: dashboardTools }));
   }
-
   const memoryTools =
     options.memory === undefined
       ? []
@@ -127,25 +110,19 @@ export async function createAppRegistry(options: AppRegistryOptions): Promise<Ap
   if (memoryTools.length > 0) {
     registry.install(defineExtension({ name: "pi-ui-memory-tools", tools: memoryTools }));
   }
-
   const diagramTools = options.diagrams === undefined ? [] : createDiagramTools(options.diagrams);
   if (diagramTools.length > 0) {
     registry.install(defineExtension({ name: "pi-ui-diagram-tools", tools: diagramTools }));
   }
-
   const operatorTools = options.operator === undefined ? [] : createOperatorTools(options.operator);
   if (operatorTools.length > 0) {
     registry.install(defineExtension({ name: "pi-ui-operator-tools", tools: operatorTools }));
   }
-
   const mcp = await startMcpRuntime(
     options.dataDir === undefined ? {} : { dataDir: options.dataDir },
   );
-  // A reload can add servers after boot, so keep the MCP extension installed
-  // even when the catalog starts empty and tool_search ready to expose it.
   mcp.install(registry);
   registry.install(createToolSearchExtension());
-
   const reloadTool = createReloadTool({
     mcp: async () => {
       const result = await mcp.reload("mcp");
@@ -205,7 +182,6 @@ export async function createAppRegistry(options: AppRegistryOptions): Promise<Ap
         }),
   });
   registry.install(defineExtension({ name: "pi-ui-reload-tools", tools: [reloadTool] }));
-
   const biliTools = await createBiliTools(options.bili);
   if (biliTools.length > 0) {
     registry.install(
@@ -215,7 +191,6 @@ export async function createAppRegistry(options: AppRegistryOptions): Promise<Ap
       }),
     );
   }
-
   return {
     registry,
     mcp,

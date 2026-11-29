@@ -1,8 +1,3 @@
-/**
- * The dashboard source registry. A source turns live data into JSON; widgets
- * render that JSON through their mapping, exactly like a poll or pushed value.
- * Builtin pi-ui data is registered here so it has no separate rendering path.
- */
 import {
   type BuiltinJob,
   type BuiltinSession,
@@ -21,7 +16,6 @@ import type {
   TaskReopenStats,
   UsageSummary,
 } from "./types.js";
-
 export const BUILTIN_SOURCES = [
   "tokens",
   "context",
@@ -34,7 +28,6 @@ export const BUILTIN_SOURCES = [
   "task_durations",
 ] as const;
 export type BuiltinName = (typeof BUILTIN_SOURCES)[number];
-
 export interface SourceContext {
   usage: UsageSummary | null;
   context: ContextUsage | null;
@@ -44,25 +37,17 @@ export interface SourceContext {
   session: BuiltinSession;
   taskReopens?: TaskReopenStats;
   taskDurations?: TaskDurationStats;
-  /** Client-only display hook; the server deliberately leaves timestamps raw. */
   formatTime?: (timestamp: string) => string;
 }
-
-/** Compatibility name for the live data a builtin source reads. */
 export type BuiltinInputs = SourceContext;
-
 export interface SourceSpec {
   name: string;
-  /** What the source offers and the shape of its payload, for discovery. */
   describe: string;
   kind?: "builtin" | "poll" | "static";
-  /** A small, real payload with the source's shape. */
   sample: unknown;
   read(ctx: SourceContext): Promise<unknown>;
 }
-
 const sources = new Map<string, SourceSpec>();
-
 export function registerSource(spec: SourceSpec): void {
   if (spec.name.trim() === "") throw new DashboardError("A source needs a name.");
   if (sources.has(spec.name)) {
@@ -70,15 +55,12 @@ export function registerSource(spec: SourceSpec): void {
   }
   sources.set(spec.name, spec);
 }
-
 export function listSources(): SourceSpec[] {
   return [...sources.values()];
 }
-
 export function hasSource(name: string): boolean {
   return sources.has(name);
 }
-
 export async function readSource(name: string, ctx: SourceContext): Promise<unknown> {
   const spec = sources.get(name);
   if (spec === undefined) {
@@ -88,7 +70,6 @@ export async function readSource(name: string, ctx: SourceContext): Promise<unkn
   }
   return spec.read(ctx);
 }
-
 function emptyContext(): SourceContext {
   return {
     usage: null,
@@ -99,46 +80,36 @@ function emptyContext(): SourceContext {
     session: { conversationId: "", model: null, run: "idle" },
   };
 }
-
 const LIVE_SUBSCRIPTION = new Set(["opening", "active", "reconnecting"]);
-
 function subscriptionState(status: string): StatusState {
   if (LIVE_SUBSCRIPTION.has(status)) return status === "active" ? "ok" : "warn";
   return status === "stopped" ? "warn" : "error";
 }
-
 function exact(count: number): string {
   return Math.max(0, Math.round(count)).toLocaleString("en-US");
 }
-
 function percent(value: number): string {
   const scaled = value * 100;
   return `${scaled >= 10 || scaled === 0 ? Math.round(scaled) : scaled.toFixed(1)}%`;
 }
-
 const unavailable = (reason: string) => `unavailable · ${reason}`;
-
-/** Share of prompt tokens served from the provider cache. Null before any model call. */
 export function cacheHitRate(usage: UsageSummary): number | null {
   const prompt = usage.input + usage.cacheRead + usage.cacheWrite;
   if (prompt <= 0) return null;
   return usage.cacheRead / prompt;
 }
-
 function costText(usage: UsageSummary | null): string {
   const called = usage !== null && usage.input + usage.output + usage.cacheRead > 0;
   if (usage === null || !called) return unavailable("no model call yet");
   if (usage.cost > 0) return `$${usage.cost.toFixed(usage.cost < 1 ? 4 : 2)}`;
   return unavailable("provider reports no price");
 }
-
 function jobState(job: BuiltinJob): StatusState {
   if (job.status === "running") return "ok";
   if (job.status === "exited") return job.exitCode === 0 ? "ok" : "error";
   if (job.status === "failed") return "error";
   return "warn";
 }
-
 function tokensData({ usage }: SourceContext): unknown {
   const none = unavailable("no snapshot yet");
   const hit = usage === null ? null : cacheHitRate(usage);
@@ -172,7 +143,6 @@ function tokensData({ usage }: SourceContext): unknown {
     ],
   };
 }
-
 function contextData({ context }: SourceContext): unknown {
   let text: string;
   if (context === null) text = unavailable("no snapshot yet");
@@ -187,7 +157,6 @@ function contextData({ context }: SourceContext): unknown {
     text,
   };
 }
-
 function cacheData({ usage }: SourceContext): unknown {
   const hit = usage === null ? null : cacheHitRate(usage);
   return {
@@ -198,7 +167,6 @@ function cacheData({ usage }: SourceContext): unknown {
     text: hit === null ? unavailable("no model call yet") : percent(hit),
   };
 }
-
 function mcpData({ mcp, mcpEvents }: SourceContext): unknown {
   const subscriptions = mcpEvents.subscriptions.map((item) => ({
     item,
@@ -255,7 +223,6 @@ function mcpData({ mcp, mcpEvents }: SourceContext): unknown {
     }),
   };
 }
-
 function mcpEventsData({ mcpEvents, formatTime }: SourceContext): unknown {
   const { events, subscriptions } = mcpEvents;
   const recent = events.slice(-MCP_EVENT_WIDGET_LIMIT).reverse();
@@ -327,7 +294,6 @@ function mcpEventsData({ mcpEvents, formatTime }: SourceContext): unknown {
     }),
   };
 }
-
 function jobsData({ jobs }: SourceContext): unknown {
   const items = [...jobs].reverse();
   return {
@@ -342,7 +308,6 @@ function jobsData({ jobs }: SourceContext): unknown {
     })),
   };
 }
-
 function taskReopensData({ taskReopens }: SourceContext): unknown {
   const summary = taskReopens ?? {
     totalReopenedTasks: 0,
@@ -379,7 +344,6 @@ function taskReopensData({ taskReopens }: SourceContext): unknown {
     projects,
   };
 }
-
 function taskDurationsData({ taskDurations }: SourceContext): unknown {
   const summary = taskDurations ?? {
     count: 0,
@@ -426,7 +390,6 @@ function taskDurationsData({ taskDurations }: SourceContext): unknown {
           ],
   };
 }
-
 const TASK_DURATIONS_SAMPLE = taskDurationsData({
   ...emptyContext(),
   taskDurations: {
@@ -438,7 +401,6 @@ const TASK_DURATIONS_SAMPLE = taskDurationsData({
     projects: [{ project: "pi-ui", count: 3, avgMinutes: 90, p90Minutes: 180 }],
   },
 });
-
 function sessionData({ session }: SourceContext): unknown {
   return {
     ...session,
@@ -449,7 +411,6 @@ function sessionData({ session }: SourceContext): unknown {
     ],
   };
 }
-
 function registerBuiltin(
   name: BuiltinName,
   describe: string,
@@ -466,7 +427,6 @@ function registerBuiltin(
     },
   });
 }
-
 registerBuiltin(
   "tokens",
   "Token usage for the current conversation: input, output, cache read/write, total, cost and a rows[] list ready for a list widget.",

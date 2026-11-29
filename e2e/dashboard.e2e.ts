@@ -3,14 +3,21 @@ import { test } from "@e2e-dev/web";
 import { expect, type JsonValue } from "e2e";
 import { DEFAULT_DASHBOARD } from "../src/shared/dashboard-default.js";
 import { BUILTIN_SOURCES } from "../src/shared/dashboard-sources.js";
-
 const defaultIds = DEFAULT_DASHBOARD.widgets.map((widget) => widget.id);
 type DashboardRead = {
   polling: boolean;
-  widgets: { id: string }[];
-  values: Record<string, { updatedAt?: string; error?: string; view?: unknown }>;
+  widgets: {
+    id: string;
+  }[];
+  values: Record<
+    string,
+    {
+      updatedAt?: string;
+      error?: string;
+      view?: unknown;
+    }
+  >;
 };
-
 async function readDashboard(browser: {
   evaluate<T>(fn: () => Promise<T> | T): Promise<T>;
 }): Promise<DashboardRead> {
@@ -19,7 +26,6 @@ async function readDashboard(browser: {
     return (await res.json()) as DashboardRead;
   });
 }
-
 test("sources are discoverable and reset restores the committed default board", async ({
   app,
   browser,
@@ -31,7 +37,11 @@ test("sources are discoverable and reset restores the committed default board", 
     if (!response.ok) throw new Error(`sources failed: ${response.status}`);
     return (await response.json()) as unknown as JsonValue;
   })) as unknown as {
-    sources: { name: string; description: string; sample?: unknown }[];
+    sources: {
+      name: string;
+      description: string;
+      sample?: unknown;
+    }[];
   };
   assert.deepEqual(
     sources.sources.map((source) => source.name).sort(),
@@ -41,8 +51,6 @@ test("sources are discoverable and reset restores the committed default board", 
     assert.notEqual(source.description.trim(), "", `${source.name} has a description`);
     assert.notEqual(source.sample, undefined, `${source.name} has a sample`);
   }
-
-  // Delete a builtin and add an unrelated widget, then reset.
   await browser.evaluate(async () => {
     const removed = await fetch("/api/dashboard/widgets/context", { method: "DELETE" });
     if (!removed.ok) throw new Error(`delete failed: ${removed.status}`);
@@ -57,7 +65,14 @@ test("sources are discoverable and reset restores the committed default board", 
     const response = await fetch("/api/dashboard");
     return (await response.json()) as unknown as JsonValue;
   })) as unknown as {
-    layout: { sections: { title?: string; widgets: { id: string }[] }[] };
+    layout: {
+      sections: {
+        title?: string;
+        widgets: {
+          id: string;
+        }[];
+      }[];
+    };
   };
   assert.deepEqual(
     state.layout.sections.map((section) => section.title),

@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// A real Streamable HTTP MCP server that models the two production incidents:
-// a server that forgets our session (drop-once), a server whose tool catalog
-// grows (grow), a server that is down during boot (down), plus the two
-// failures that must never trigger a re-initialize (method-not-found, 401).
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync } from "node:fs";
 import { createServer } from "node:http";
@@ -13,20 +9,16 @@ import {
   WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
-
 const mode = process.env.SESSION_DROP_MODE ?? "drop-once";
 const statePath = process.env.SESSION_DROP_STATE;
 const controlPath = process.env.SESSION_DROP_CONTROL;
 const port = Number(process.env.SESSION_DROP_PORT ?? 0);
-
 function log(line) {
   if (statePath !== undefined && statePath.length > 0) appendFileSync(statePath, `${line}\n`);
 }
-
 function down() {
   return mode === "down" && (controlPath === undefined || !existsSync(controlPath));
 }
-
 const sessions = new Map();
 let grown = false;
 let firstSessionId;
@@ -35,7 +27,6 @@ let dropped = false;
 let droppedStream = false;
 let cutStream = false;
 let cutResponse = false;
-
 function tools() {
   const listed = [
     {
@@ -62,16 +53,13 @@ function tools() {
   }
   return listed;
 }
-
 function createMcpServer(holder) {
   const server = new Server(
     { name: "session-drop-mcp", version: "1.0.0" },
     { capabilities: { tools: { listChanged: true }, experimental: { events: {} } } },
   );
   holder.server = server;
-
   server.setRequestHandler("tools/list", async () => ({ tools: tools() }));
-
   server.setRequestHandler(
     "events/list",
     { params: z.object({ cursor: z.string().optional() }).passthrough() },
@@ -85,7 +73,6 @@ function createMcpServer(holder) {
       ],
     }),
   );
-
   server.setRequestHandler(
     "events/stream",
     {
@@ -117,8 +104,6 @@ function createMcpServer(holder) {
         setTimeout(() => {
           void notify("notifications/events/active", { cursor: resumed });
         }, 10);
-        // Stay silent: the extension's 65 s heartbeat timeout starts the
-        // reconnect, which must carry this same cursor back to the server.
         await closed;
         return {};
       }
@@ -132,9 +117,6 @@ function createMcpServer(holder) {
           void notify("notifications/events/heartbeat", { cursor: "drop:1" });
         }, 40);
         setTimeout(() => {
-          // The production hub leaves the envelope cursor null and puts the
-          // position in the payload. The stream is cut before the next
-          // heartbeat, so only that payload cursor can carry the resume point.
           void notify("notifications/events/event", {
             eventId: "drop:2",
             name: "drop-stream",
@@ -143,11 +125,6 @@ function createMcpServer(holder) {
             data: { kind: "drop.record", id: "drop-2", cursor: "drop:2" },
           });
         }, 50);
-        // The hub itself never closes a live stream; a proxy or network reset
-        // ends just this request while the session and the subscription live
-        // on. The HTTP layer destroys the response with no final reply, so the
-        // client sees a disconnected request stream. The extension reconnects
-        // from the cursor it last delivered.
         await closed;
         return {};
       }
@@ -170,14 +147,13 @@ function createMcpServer(holder) {
       }, 100);
       const heartbeat = setInterval(() => {
         void notify("notifications/events/heartbeat", { cursor: resumed });
-      }, 5_000);
+      }, 5000);
       heartbeat.unref?.();
       await closed;
       clearInterval(heartbeat);
       return {};
     },
   );
-
   server.setRequestHandler("tools/call", async (request) => {
     if (mode === "method-not-found") {
       throw new ProtocolError(METHOD_NOT_FOUND, "Method not found");
@@ -192,17 +168,13 @@ function createMcpServer(holder) {
     }
     return { content: [{ type: "text", text: `unknown tool: ${String(name)}` }], isError: true };
   });
-
   return server;
 }
-
 async function createSession(id) {
   const holder = {};
   const server = createMcpServer(holder);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: () => id,
-    // The cut-stream fixture needs a real per-request SSE response so ending
-    // the handler ends the subscription stream itself, not a JSON reply.
     enableJsonResponse: mode !== "event-cut",
     onsessionclosed: () => {
       sessions.delete(id);
@@ -214,7 +186,6 @@ async function createSession(id) {
   sessions.set(id, session);
   return session;
 }
-
 function headersOf(request) {
   const headers = new Headers();
   for (const [key, value] of Object.entries(request.headers)) {
@@ -227,7 +198,6 @@ function headersOf(request) {
   }
   return headers;
 }
-
 function webRequest(request, body) {
   return new Request(`http://127.0.0.1:${port}${request.url ?? "/mcp"}`, {
     method: request.method,
@@ -237,13 +207,11 @@ function webRequest(request, body) {
       : { body, duplex: "half" }),
   });
 }
-
 async function readBody(request) {
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
   return Buffer.concat(chunks).toString("utf8");
 }
-
 async function pipe(response, res) {
   const headers = {};
   response.headers.forEach((value, key) => {
@@ -266,7 +234,6 @@ async function pipe(response, res) {
     res.destroy();
   }
 }
-
 async function sendGrown(session) {
   if (!session.sseReady) {
     session.pendingGrow = true;
@@ -275,11 +242,8 @@ async function sendGrown(session) {
   try {
     await session.server.notification({ method: "notifications/tools/list_changed" });
     log("grow");
-  } catch {
-    // A later session sees the grown catalog anyway.
-  }
+  } catch {}
 }
-
 const http = createServer(async (request, res) => {
   try {
     if (down()) {
@@ -294,7 +258,6 @@ const http = createServer(async (request, res) => {
       res.end("not found");
       return;
     }
-
     if (request.method === "GET" || request.method === "DELETE") {
       const sid = request.headers["mcp-session-id"];
       const session = typeof sid === "string" ? sessions.get(sid) : undefined;
@@ -316,13 +279,11 @@ const http = createServer(async (request, res) => {
       await pipe(response, res);
       return;
     }
-
     if (request.method !== "POST") {
       res.writeHead(405, { "content-type": "text/plain" });
       res.end("method not allowed");
       return;
     }
-
     const body = await readBody(request);
     let parsed;
     try {
@@ -334,7 +295,6 @@ const http = createServer(async (request, res) => {
     }
     const method = typeof parsed?.method === "string" ? parsed.method : undefined;
     log(`attempt:${method ?? "?"}`);
-
     if (method === "initialize") {
       log("initialize");
       const id = randomUUID();
@@ -349,7 +309,6 @@ const http = createServer(async (request, res) => {
       await pipe(response, res);
       return;
     }
-
     const sid = request.headers["mcp-session-id"];
     const session = typeof sid === "string" ? sessions.get(sid) : undefined;
     if (session === undefined) {
@@ -357,7 +316,6 @@ const http = createServer(async (request, res) => {
       res.end("session not found");
       return;
     }
-
     if (mode === "unauthorized" && method === "tools/call") {
       log("unauthorized");
       res.writeHead(401, {
@@ -367,7 +325,6 @@ const http = createServer(async (request, res) => {
       res.end("unauthorized");
       return;
     }
-
     if (
       mode === "invalid-request" &&
       method === "tools/call" &&
@@ -392,7 +349,6 @@ const http = createServer(async (request, res) => {
       );
       return;
     }
-
     if (
       mode === "drop-once" &&
       method === "tools/call" &&
@@ -408,7 +364,6 @@ const http = createServer(async (request, res) => {
       res.end("session not found");
       return;
     }
-
     const response = await session.transport.handleRequest(webRequest(request, body), {
       parsedBody: parsed,
     });
@@ -418,7 +373,6 @@ const http = createServer(async (request, res) => {
       setTimeout(() => res.destroy(), 250);
     }
     await pipe(response, res);
-
     if (method === "tools/call") {
       log("call");
       if (mode === "grow" && !grown) {
@@ -436,11 +390,9 @@ const http = createServer(async (request, res) => {
     }
   }
 });
-
 http.listen(port, "127.0.0.1", () => {
   log("listening");
 });
-
 for (const signal of ["SIGTERM", "SIGINT"]) {
   process.on(signal, () => {
     http.close();
