@@ -1097,7 +1097,9 @@ async function nextRunState(
 class FakeCancelConversation {
   private calls = 0;
   private readonly waiters = new Map<number, (value: unknown) => void>();
-  async submit() {
+  readonly writes: SubmissionDraft[] = [];
+  async submit(submission?: SubmissionDraft) {
+    if (submission !== undefined) this.writes.push(submission);
     const id = ++this.calls;
     const wait = new Promise((resolve) => this.waiters.set(id, resolve));
     return {
@@ -1160,6 +1162,13 @@ test("a busy plan keeps job notices as chips and merges consecutive ones", async
   const groups = mergeQueuedNotices(queue);
   assert.equal(groups.length, 1);
   assert.equal(groups[0]?.count, 2);
+  const jobEntries = conversation.writes
+    .map((write) => ("entry" in write ? write.entry : undefined))
+    .filter((entry) => entry?.kind === JOB_NOTICE_ENTRY_KIND);
+  assert.deepEqual(
+    jobEntries.map((entry) => (entry?.data as { queueKey?: string } | undefined)?.queueKey),
+    queue.map((item) => item.key),
+  );
   conversation.settle(2, { type: "input", status: "done", entry: 2 });
   conversation.settle(3, { type: "input", status: "done", entry: 3 });
   await new Promise((resolve) => setTimeout(resolve, 20));

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ChatService } from "../src/server/chat-service.js";
-import { TASK_DECISION_ENTRY_KIND } from "../src/server/session.js";
+import { JOB_NOTICE_ENTRY_KIND, TASK_DECISION_ENTRY_KIND } from "../src/server/session.js";
 import type { DurableRunFacts } from "../src/shared/run-health.js";
-import type { StreamMessageDone } from "../src/shared/types.js";
+import type { StreamMessageDone, StreamNotice } from "../src/shared/types.js";
 type InternalChat = {
   runState: string;
   queued: Map<string, unknown>;
@@ -128,6 +128,119 @@ test("an approval chip is pushed when its entry is placed, before the run ends",
         }
       | undefined;
     assert.equal(notice?.proposalId, "p1");
+  } finally {
+    await chat.close();
+  }
+});
+test("a delivered job result is submitted to the model exactly once", async () => {
+  const { chat } = makeChat({ run: true, inbox: 0, submitting: 0 });
+  const calls: Array<{
+    text: string;
+    entry?: {
+      kind?: string;
+    };
+  }> = [];
+  const internalSubmit = chat as unknown as {
+    submit(
+      text: string,
+      mode: string,
+      options: {
+        entry?: {
+          kind?: string;
+        };
+      },
+    ): Promise<unknown>;
+  };
+  internalSubmit.submit = async (text, _mode, options) => {
+    calls.push({ text, ...(options.entry === undefined ? {} : { entry: options.entry }) });
+    return {};
+  };
+  try {
+    const text = "[background job j12 finished] j12 exited 0 after 12s: build";
+    await chat.submitJobNotice(text);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.text, text);
+    assert.equal(calls[0]?.entry?.kind, JOB_NOTICE_ENTRY_KIND);
+  } finally {
+    await chat.close();
+  }
+});
+test("a queued job notice is pushed with the pending chip's id when placed", async () => {
+  const { chat, internal, frames } = makeChat({ run: true, inbox: 0, submitting: 0 });
+  try {
+    const entry = {
+      id: 43,
+      conversationId: 1,
+      kind: JOB_NOTICE_ENTRY_KIND,
+      data: {
+        text: "[background job j12 finished] j12 exited 0 after 12s: build",
+        createdAt: "2026-11-11T00:00:00.000Z",
+        queueKey: "job-q3",
+      },
+      model: [
+        {
+          role: "user",
+          content: "[background job j12 finished] j12 exited 0 after 12s: build",
+          timestamp: "2026-11-11T00:00:00.000Z",
+        },
+      ],
+    };
+    await (
+      internal as unknown as {
+        handleEvent(event: unknown): Promise<void>;
+      }
+    ).handleEvent({
+      type: "message_end",
+      entry,
+    });
+    const pushed = frames.filter(
+      (frame) =>
+        frame.event === "message.done" && (frame.data as StreamMessageDone).message !== null,
+    );
+    assert.equal(pushed.length, 1);
+    const message = (pushed[0]?.data as StreamMessageDone).message;
+    assert.equal(message?.id, "m-job-q3");
+    assert.equal(message?.notice?.kind, "job");
+  } finally {
+    await chat.close();
+  }
+});
+test("a recorded job notice pushes both its chat chip and its activity row", async () => {
+  const { chat, internal, frames } = makeChat({ run: false, inbox: 0, submitting: 0 });
+  try {
+    const entry = {
+      id: 44,
+      conversationId: 1,
+      kind: JOB_NOTICE_ENTRY_KIND,
+      data: {
+        text: "[background job j12 finished] j12 exited 0 after 12s: build",
+        createdAt: "2026-11-11T00:00:00.000Z",
+      },
+    };
+    await (
+      internal as unknown as {
+        handleEvent(event: unknown): Promise<void>;
+      }
+    ).handleEvent({
+      type: "entry_appended",
+      entry,
+    });
+    const pushed = frames.filter((frame) => frame.event === "notice");
+    assert.equal(pushed.length, 1);
+    assert.equal(frames.some((frame) => frame.event === "message.done"), false);
+    const message = (pushed[0]?.data as StreamNotice).message;
+    assert.equal(message?.id, "m-44");
+    assert.equal(message?.notice?.kind, "job");
+    const activity = frames.find((frame) => frame.event === "activity")?.data as
+      | {
+          activity: {
+            kind: string;
+            id: string;
+          };
+        }
+      | undefined;
+    assert.equal(activity?.activity.kind, "job");
+    assert.equal(activity?.activity.id, "j-44");
   } finally {
     await chat.close();
   }
