@@ -148,6 +148,37 @@ test("a decision drops the queued copy it shares a key with", () => {
     false,
   );
 });
+test("a stored job notice and a legacy job user entry both render a chip", () => {
+  const createdAt = "2026-11-21T13:27:01.126Z";
+  const text = "[background job j12 finished] j12 exited 0 after 12s: build";
+  const entries = [
+    {
+      id: 20,
+      kind: "ui.job-notice",
+      data: { text, createdAt },
+      model: [{ role: "user", content: text, timestamp: Date.parse(createdAt) }],
+    },
+    {
+      id: 21,
+      kind: UserEntry.kind,
+      model: [{ role: "user", content: text, timestamp: Date.parse(createdAt) }],
+    },
+  ] as unknown as EntryRecord[];
+  const transcript = buildTranscript(entries);
+  assert.equal(transcript.messages.length, 2);
+  assert.equal(transcript.activity.length, 2);
+  for (const [index, message] of transcript.messages.entries()) {
+    assert.equal(message.role, "system");
+    assert.equal(message.notice?.kind, "job");
+    assert.equal(message.order, (20 + index) * 10_000);
+    assert.equal(transcript.activity[index]?.id, `j-${20 + index}`);
+    assert.equal(transcript.activity[index]?.order, message.order);
+  }
+  assert.equal(
+    transcript.messages.some((message) => message.role === "user"),
+    false,
+  );
+});
 test("an interrupt marks the reply it cut off as partial", () => {
   const transcript = buildTranscript(conversation());
   const partial = transcript.messages.find((message) => message.id === "m-17");

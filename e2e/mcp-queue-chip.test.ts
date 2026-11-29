@@ -24,6 +24,7 @@ import {
   groupQueuedMessages,
   mergeQueuedNotices,
   pendingQueuedMessage,
+  queuedMessageId,
   queuedMessageIds,
   queuedNoticeGlyph,
 } from "../src/shared/queue.js";
@@ -69,17 +70,15 @@ function statusText(): string {
     dropped_statuses: 0,
   })}`;
 }
-function queuedChat(): {
+function queuedChat(running = true): {
   chat: ChatService;
   submissions: unknown[];
-  conversation: {
-    entries: EntryRecord[];
-  };
 } {
   const submissions: unknown[] = [];
+  const entries: EntryRecord[] = [];
   const conversation = {
     id: 1,
-    entries: [] as EntryRecord[],
+    entries: async () => ({ items: entries }),
     submit: async (submission: unknown) => {
       submissions.push(submission);
       const id = submissions.length;
@@ -89,7 +88,14 @@ function queuedChat(): {
         wait: () => new Promise(() => undefined),
       };
     },
-    context: async () => ({ entries: conversation.entries }),
+    context: async () => ({ entries }),
+    watch: async () => ({
+      value: {
+        entries: [],
+        docs: { "pi.live": { run: null }, "pi.inbox": { items: [] } },
+      },
+      stop: async () => undefined,
+    }),
   };
   const chat = new ChatService(
     {} as never,
@@ -108,12 +114,14 @@ function queuedChat(): {
     () => undefined,
     () => [],
   );
-  (
-    chat as unknown as {
-      runState: string;
-    }
-  ).runState = "running";
-  return { chat, submissions, conversation };
+  if (running) {
+    (
+      chat as unknown as {
+        runState: string;
+      }
+    ).runState = "running";
+  }
+  return { chat, submissions };
 }
 function render(message: ChatMessage, onCancelQueued?: (id: string) => void): string {
   return renderToStaticMarkup(
@@ -581,6 +589,19 @@ test("an unparseable MCP notice queues as one raw chip", async () => {
   assert.match(markup, /data-testid="queued-notice-chip"/);
   assert.match(markup, /MCP notice/);
   assert.doesNotMatch(markup, /events/);
+});
+test("an idle background-job notice that durable queues keeps its queue key", async () => {
+  const { chat, submissions } = queuedChat(false);
+  await chat.submitJobNotice(JOB_TEXT);
+  const item = firstQueued(chat);
+  const submission = submissions[0] as {
+    entry?: { data?: { queueKey?: string } };
+  };
+  const queueKey = submission.entry?.data?.queueKey;
+  assert.equal(typeof queueKey, "string");
+  assert.equal(item.key, queueKey);
+  assert.equal(queuedMessageId(item), `m-${queueKey}`);
+  await chat.close();
 });
 test("a background-job notice uses the same chip", async () => {
   const { chat } = queuedChat();
