@@ -10,6 +10,7 @@ import {
 import {
   buildTranscript,
   INTERRUPTED_RUN_RESTART_NOTE,
+  JOB_NOTICE_ENTRY_KIND,
   TranscriptBuilder,
 } from "../src/server/session.js";
 const diagramId = "abcdefghij";
@@ -137,6 +138,39 @@ test("a later MCP notice updates the one row its group already shows", () => {
   assert.equal(notices.length, 1);
   assert.equal(notices[0]?.text, mcpStatus("connected, list refreshed"));
   assert.equal(notices[0]?.timestamp, "2026-01-01T00:00:03.000Z");
+});
+const jobText =
+  "[background job j3 finished] j3 exited 0 after 12s: build\n" +
+  "Command: npm run build\n" +
+  "It printed nothing.\nRead more with job_output id=j3.";
+test("a job notice keeps its activity row and adds exactly one chat chip", () => {
+  const entry = {
+    id: 20,
+    kind: JOB_NOTICE_ENTRY_KIND,
+    data: { text: jobText, createdAt: "2026-01-01T00:00:05.000Z" },
+    model: [{ role: "user", content: jobText, timestamp: 7 }],
+  } as unknown as EntryRecord;
+  const transcript = buildTranscript([entry]);
+  assert.equal(transcript.messages.length, 1);
+  assert.equal(transcript.messages[0]?.id, "m-20");
+  assert.equal(transcript.messages[0]?.role, "system");
+  assert.equal(transcript.messages[0]?.notice?.kind, "job");
+  assert.equal(transcript.activity.length, 1);
+  const activity = transcript.activity[0];
+  if (activity?.kind !== "job") return assert.fail("expected one job activity row");
+  assert.equal(activity.id, "j-20");
+  assert.equal(activity.notice.summary, "job build finished ✓ 12s");
+});
+test("a legacy job user entry becomes the same one chip and activity row", () => {
+  const entry = {
+    id: 21,
+    kind: UserEntry.kind,
+    model: [{ role: "user", content: jobText, timestamp: 8 }],
+  } as unknown as EntryRecord;
+  const transcript = buildTranscript([entry]);
+  assert.equal(transcript.messages.filter((message) => message.notice?.kind === "job").length, 1);
+  assert.equal(transcript.messages[0]?.id, "m-21");
+  assert.equal(transcript.activity.filter((item) => item.kind === "job").length, 1);
 });
 test("a decision drops the queued copy it shares a key with", () => {
   const transcript = buildTranscript(conversation());
