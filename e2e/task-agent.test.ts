@@ -864,13 +864,24 @@ test("the plan prompt fixes the body shape, Gherkin and architecture rules", () 
     project: "pi-ui",
     body: "Plan it.",
   });
-  const headings = ["## Goal", "## Requirements", "## Scenarios", "## Architecture"];
+  const headings = [
+    "## Problem",
+    "## Rationale",
+    "## Solution",
+    "## Goal",
+    "## Requirements",
+    "## Scenarios",
+    "## Architecture",
+  ];
   for (const heading of headings) assert.match(prompt, new RegExp(heading));
   const order = headings.map((heading) => prompt.indexOf(heading));
   assert.deepEqual(
     order,
     [...order].sort((a, b) => a - b),
   );
+  for (const section of ["Problem", "Rationale", "Solution"]) {
+    assert.match(prompt, new RegExp(`\\*\\*${section}\\*\\*[^\\n]*one line`));
+  }
   assert.match(prompt, /one sentence/);
   assert.match(prompt, /\*\.feature/);
   assert.match(prompt, /gherkin/);
@@ -883,7 +894,7 @@ test("the plan prompt fixes the body shape, Gherkin and architecture rules", () 
     prompt.indexOf("Current task:"),
   );
   assert.ok(shape.length > 0, "the body-shape block is missing");
-  assert.ok(shape.length <= 2_000, `the body-shape block costs ${shape.length} characters`);
+  assert.ok(shape.length <= 2_600, `the body-shape block costs ${shape.length} characters`);
 });
 
 test("the plan prompt asks for a name only while the draft is a proposal placeholder", () => {

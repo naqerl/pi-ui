@@ -971,8 +971,15 @@ ${look}- You have additional tools, edit_task, propose_task, task_list, task_vie
 - Never re-ask an answered question. If a set was dismissed, decide it yourself.
 - Do not change the task's status. The operator owns that.
 - Do not list or narrate your tool calls in the task body.
-${nameDraft}- Write the body as a specification in four \`##\` sections, in this order: \`## Goal\`, \`## Requirements\`,
-  \`## Scenarios\`, \`## Architecture\`.
+${nameDraft}- Write the body as a specification in seven \`##\` sections, in this order: \`## Problem\`,
+  \`## Rationale\`, \`## Solution\`, \`## Goal\`, \`## Requirements\`, \`## Scenarios\`,
+  \`## Architecture\`.
+- **Problem** — one line, up to three at most: what is wrong today and who feels it, in the
+  operator's words; no file paths, step lists, code or diffs.
+- **Rationale** — one line, up to three at most: why this approach beats the obvious alternative
+  and what it costs; no file paths, step lists, code or diffs.
+- **Solution** — one line, up to three at most: the change in plain terms, the shape of it, not its
+  implementation; no file paths, step lists, code or diffs.
 - **Goal** — one sentence: the outcome the operator has when the work lands; no preamble, background,
   file names or steps. If it needs two sentences, it is two tasks.
 - **Requirements** — a numbered list of invariants, not steps: guarantees the operator can check, each
@@ -988,7 +995,8 @@ ${nameDraft}- Write the body as a specification in four \`##\` sections, in this
   a picture saves a paragraph. No rewritten code, no whole files, no diff.
 - Do not invent requirements, scenarios, architecture or acceptance criteria the operator never implied;
   anything undecided goes to ask_questions. Keep the body under ~8,000 characters (the cap is 20,000);
-  never paste logs, whole files or a diff. A one-line chore still gets all four headings.
+  never paste logs, whole files or a diff. A one-line chore still gets all seven headings, with the
+  intent quartet one line each.
 
 Current task:
 - id: ${task.id}
