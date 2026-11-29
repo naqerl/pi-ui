@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { EntryRecord } from "@earendil-works/pi-durable";
 import { ChatService } from "../src/server/chat-service.js";
-import { JOB_NOTICE_ENTRY_KIND, TASK_DECISION_ENTRY_KIND } from "../src/server/session.js";
+import {
+  buildTranscript,
+  JOB_NOTICE_ENTRY_KIND,
+  TASK_DECISION_ENTRY_KIND,
+} from "../src/server/session.js";
 import type { DurableRunFacts } from "../src/shared/run-health.js";
 import type { StreamActivity, StreamMessageDone, StreamNotice } from "../src/shared/types.js";
 
@@ -186,6 +191,46 @@ test("a placed job notice pushes one chip and never a user bubble", async () => 
       frames.some((frame) => frame.event === "notice"),
       false,
     );
+  } finally {
+    await chat.close();
+  }
+});
+
+test("a queued job notice keeps one chip from announcement through reload", async () => {
+  const { chat, internal, frames } = makeChat({ run: true, inbox: 0, submitting: 0 });
+  try {
+    const text = "[background job j12 finished] j12 exited 0 after 12s: build";
+    const entry = {
+      id: 104_467,
+      conversationId: 1,
+      kind: JOB_NOTICE_ENTRY_KIND,
+      data: { text, createdAt: "2026-11-21T13:27:01.126Z", queueKey: "job-queue-1" },
+      model: [{ role: "user", content: text, timestamp: 1_795_274_821_126 }],
+    } as unknown as EntryRecord;
+    const handle = internal as unknown as { handleEvent(event: unknown): Promise<void> };
+    await handle.handleEvent({ type: "entry_appended", entry });
+    await handle.handleEvent({ type: "message_end", entry });
+
+    const announced = frames.find((frame) => frame.event === "notice");
+    assert.ok(announced);
+    const announcedMessage = (announced.data as StreamNotice).message;
+    const placed = frames.filter(
+      (frame) =>
+        frame.event === "message.done" && (frame.data as StreamMessageDone).message !== null,
+    );
+    assert.equal(placed.length, 1);
+    const placedMessage = (placed[0]?.data as StreamMessageDone).message;
+    assert.equal(announcedMessage.id, placedMessage?.id);
+    assert.equal(placedMessage?.id, "m-job-queue-1");
+    assert.equal(announcedMessage.notice?.kind, "job");
+    assert.equal(placedMessage?.role, "system");
+
+    // A reload rebuilds the same single chip from the stored entry, beside one activity row.
+    const reloaded = buildTranscript([entry]);
+    assert.deepEqual(reloaded.messages, [placedMessage]);
+    assert.equal(reloaded.activity.length, 1);
+    assert.equal(reloaded.activity[0]?.id, "j-104467");
+    assert.equal(reloaded.activity[0]?.order, placedMessage?.order);
   } finally {
     await chat.close();
   }
