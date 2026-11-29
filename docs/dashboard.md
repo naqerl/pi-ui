@@ -4,8 +4,12 @@ The page left of the chat (`?page=stats`) is a dashboard the agent can edit. It
 starts from the committed default board, and the agent adds, moves and removes
 widgets with five tools. See [dashboard-widgets.md](dashboard-widgets.md) for
 the source registry, discovery endpoint, tombstones and reset. The chat
-header shows no MCP status; these two widgets replace it. Widgets only show data: the page never
-renders HTML or JS from a widget and there are no action buttons.
+header shows no MCP status; these two widgets replace it. Widgets only show
+data: the page never renders HTML or JS from a widget. Opening a bot from the
+bots list is the one row action; it opens that bot's chat, not a second widget
+renderer. The bot chat reuses the shared transcript and composer; because
+`/api/bots/:id/chat` has no stop or steer route, it hides those controls rather
+than showing buttons that cannot work.
 
 ## Files
 
@@ -50,6 +54,9 @@ at the page.
   - `mcp_events`: `total`, `live` (servers with a live subscription), `latest`, `events[]` (the last 3, newest first: `key`, `id`, `server`, `name`, `timestamp`, `time`, `summary`, `label`, `value`, and `replayed: true` only when it is a replay), `subscriptions[]` (`key`, `id`, `stableId`, `server`, `name`, `title`, `status`, `label`, `state`, `detail`; the label is the title, or `stableId` when the title is absent)
   - `jobs`: `total`, `running`, `jobs[]` (`id`, `name`, `status`, `exitCode`, `label`, `state`, `detail`, …)
   - `session`: `conversationId`, `model`, `run`, `rows[]`
+  - `task_reopens`: reopen totals and `rows[]` grouped by project
+  - `task_durations`: closed-task `count`, `avgMinutes`, `p50Minutes`, `p90Minutes`, `longestMinutes`, `projects[]`
+  - `bots`: `total`, `working`, and `bots[]` (`id`, `name`, `lastMessage`, `working`, plus the list-ready `label` and `value`)
 - `{"type": "poll", "script": "…", "intervalSec": 60, "timeoutSec": 10}`: the
   script is the body of an async function that gets `fetch`, `env`, `prev` (the
   last result) and `log(...)`, and returns JSON.
@@ -86,14 +93,14 @@ value. A value starting with `=` is a literal: `"label": "=servers"`. A path
 that matches nothing is an error, with a sample of the data, so a typo shows up
 in `dashboard_upsert`.
 
-| Kind        | Fields (* required)                                                                                                                                                                                                           |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `stat`      | `value`*, `label`, `delta` (number or `+3`, draws a trend arrow), `unit`, `progress` (0 to 100 meter)                                                                                                                         |
-| `list`      | `items`* (array), `key`, `label`, `value` (relative to each item), `empty`                                                                                                                                                    |
-| `table`     | `columns`* (`{"Header": "path"}`), `rows` (array; column paths are then relative to each row), `empty`                                                                                                                        |
-| `sparkline` | `value` (a number; its history is drawn) or `series` (a number array, an object of named number arrays, or `[{key, label?, points: (number \| null)[]}]`), `labels` (optional x tick labels), `label`; optional `chart` below |
-| `markdown`  | `text`* (raw HTML shows as text)                                                                                                                                                                                              |
-| `status`    | `items` with `label`, `state`, `detail`, `key`; or one `state`* and `label`. `ok`/`running`/`up` are green, `warn`/`off`/`starting` amber, anything else red.                                                                 |
+| Kind        | Fields (* required)                                                                                                                                                                                                                                 |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stat`      | `value`*, `label`, `delta` (number or `+3`, draws a trend arrow), `unit`, `progress` (0 to 100 meter)                                                                                                                                               |
+| `list`      | `items`* (array), `key`, `label`, `value` (relative to each item), `empty`                                                                                                                                                                          |
+| `table`     | `columns`* (`{"Header": "path"}`), `rows` (array; column paths are then relative to each row), `empty`                                                                                                                                              |
+| `sparkline` | `value` (a number; its history is drawn) or `series` (a number array, an object of named number arrays where `null` is a gap, or `[{key, label?, points: (number \| null)[]}]`), `labels` (optional x tick labels), `label`; optional `chart` below |
+| `markdown`  | `text`* (raw HTML shows as text)                                                                                                                                                                                                                    |
+| `status`    | `items` with `label`, `state`, `detail`, `key`; or one `state`* and `label`. `ok`/`running`/`up` are green, `warn`/`off`/`starting` amber, anything else red.                                                                                       |
 
 A sparkline also takes an optional data-only `chart` block. The original
 five-key shape (`type`, `color`, `height`, `yDomain`, `showTooltip`) still works
@@ -178,7 +185,10 @@ The sparkline mapping reads any of these:
 }
 ```
 
-`null` draws a gap. Use mapping `{ "series": "series", "labels": "labels" }`
+`null` draws a gap, in both the declared points array and the object of named
+arrays. A series given as an object of named arrays accepts `null` for a gap,
+so a projection can be padded with `null` up to today instead of shortened.
+Use mapping `{ "series": "series", "labels": "labels" }`
 to pass the named shapes through; the legacy `{ "series": "values" }` number
 array keeps working.
 

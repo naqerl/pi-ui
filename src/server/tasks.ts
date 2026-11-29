@@ -286,7 +286,7 @@ export interface TaskStoreOptions {
   readonly workingBlocker?: (taskId: string) => string | null;
 }
 
-type PendingTaskKind = "proposal" | "done" | "approved" | "declined";
+type PendingTaskKind = "proposal" | "done" | "working" | "approved" | "declined";
 
 interface PendingTaskChange {
   readonly task: Task;
@@ -299,6 +299,8 @@ function pushTitle(kind: PendingTaskKind): string {
       return "New proposal";
     case "done":
       return "Task done";
+    case "working":
+      return "Task started";
     case "approved":
       return "Proposal approved";
     case "declined":
@@ -307,8 +309,8 @@ function pushTitle(kind: PendingTaskKind): string {
 }
 
 /** A decision is shown in the chat but never rings the operator's phone. */
-function pushes(kind: PendingTaskKind): kind is "proposal" | "done" {
-  return kind === "proposal" || kind === "done";
+function pushes(kind: PendingTaskKind): kind is "proposal" | "done" | "working" {
+  return kind === "proposal" || kind === "done" || kind === "working";
 }
 
 const defaultTaskNotifier: TaskNotifier = async (notification) => {
@@ -399,10 +401,13 @@ export class TaskStore {
       status: TaskStatus;
       rationale?: string;
       createdBy: NonNullable<Task["createdBy"]>;
+      titleFromId?: (id: string) => string;
     },
   ): Promise<{ ledger: TaskLedger; task: Task }> {
     const text = title.trim();
-    if (text.length === 0) return Promise.reject(new TaskError("Task title is required", 400));
+    if (options.titleFromId === undefined && text.length === 0) {
+      return Promise.reject(new TaskError("Task title is required", 400));
+    }
     let content: string | undefined;
     try {
       content = body === undefined || body === null ? undefined : normalizeBody(body);
@@ -433,9 +438,10 @@ export class TaskStore {
       const now = new Date().toISOString();
       const proposed = options.status === "proposed";
       const name = chooseProject(project, tasks, proposed ? undefined : parent?.project);
+      const id = newId(new Set(tasks.map((item) => item.id)));
       const task: Task = {
-        id: newId(new Set(tasks.map((item) => item.id))),
-        title: text,
+        id,
+        title: options.titleFromId === undefined ? text : options.titleFromId(id),
         status: options.status,
         parentId: proposed ? null : parentId,
         blockedBy: [],
@@ -481,7 +487,12 @@ export class TaskStore {
     body?: string | null,
     mode?:
       | TaskStatus
-      | { status?: TaskStatus; backlog?: boolean; createdBy?: NonNullable<Task["createdBy"]> }
+      | {
+          status?: TaskStatus;
+          backlog?: boolean;
+          createdBy?: NonNullable<Task["createdBy"]>;
+          titleFromId?: (id: string) => string;
+        }
       | boolean,
   ): Promise<{ ledger: TaskLedger; task: Task }> {
     let status: TaskStatus;
@@ -492,9 +503,11 @@ export class TaskStore {
     }
     const createdBy =
       typeof mode === "object" && mode !== null ? (mode.createdBy ?? "operator") : "operator";
+    const titleFromId = typeof mode === "object" && mode !== null ? mode.titleFromId : undefined;
     return this.insertTaskResult(title, parentId, attachments, project, body, {
       status,
       createdBy,
+      ...(titleFromId === undefined ? {} : { titleFromId }),
     });
   }
 
@@ -817,9 +830,9 @@ export class TaskStore {
   }
 
   /**
-   * One push when a proposal appears or a task moves to done. Approving or
-   * declining a proposal records the chat notice only. A repeat write, or
-   * deleting anything that was not a proposal, stays quiet.
+   * One push when a proposal appears, a task starts working or a task moves to
+   * done. Approving or declining a proposal records the chat notice only. A
+   * repeat write, or deleting anything that was not a proposal, stays quiet.
    */
   private async announce(previous: readonly Task[], next: readonly Task[]): Promise<void> {
     const before = new Map(previous.map((task) => [task.id, task]));
@@ -834,6 +847,8 @@ export class TaskStore {
         changes.push({ task, kind: "proposal" });
       } else if (task.status === "done" && old !== undefined && old.status !== "done") {
         changes.push({ task, kind: "done" });
+      } else if (task.status === "working" && old !== undefined && old.status !== "working") {
+        changes.push({ task, kind: "working" });
       } else if (
         old !== undefined &&
         old.status !== task.status &&

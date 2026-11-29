@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { createModels } from "@earendil-works/pi-ai";
-import type { EntryRecord, SubmissionDraft } from "@earendil-works/pi-durable";
+import {
+  CompactionEntry,
+  type EntryRecord,
+  type SubmissionDraft,
+  UserEntry,
+} from "@earendil-works/pi-durable";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { createJobTools } from "../src/server/job-tools.js";
 import { MediaStore } from "../src/server/media.js";
@@ -817,7 +822,13 @@ test("the plan harness opens with the main chat retry policy", () => {
     baseDelayMs: 125,
     maxAgentDelayMs: 750,
   });
-  assert.deepEqual(settings.compaction, { enabled: false });
+  // The plan lane compacts with pi-durable: billion-context is not in its request path.
+  assert.deepEqual(settings.compaction, {
+    enabled: true,
+    reserveTokens: 16_384,
+    keepRecentTokens: 20_000,
+    backgroundTokens: 0,
+  });
 });
 
 test("the plan-mode prompt forbids edits and names the edit_task tool", () => {
@@ -875,6 +886,32 @@ test("the plan prompt fixes the body shape, Gherkin and architecture rules", () 
   assert.ok(shape.length <= 2_000, `the body-shape block costs ${shape.length} characters`);
 });
 
+test("the plan prompt asks for a name only while the draft is a proposal placeholder", () => {
+  const proposed = taskAgentInstructions("base prompt", {
+    id: "m2eg",
+    title: "Proposed m2eg",
+    project: "pi-ui",
+    body: "A long prompt.",
+  });
+  assert.match(proposed, /Name this draft/);
+  assert.match(proposed, /at most 120 characters/);
+  assert.match(proposed, /body is that prompt/);
+  assert.match(proposed, /title stays `Proposed <id>`/);
+  assert.doesNotMatch(proposed, /title and body are that prompt/);
+  assert.ok(
+    proposed.indexOf("Name this draft") < proposed.indexOf("- Write the body as a specification"),
+    "the naming bullet comes before the body-shape block",
+  );
+
+  const titled = taskAgentInstructions("base prompt", {
+    id: "m2eg",
+    title: "Design the inbox",
+    project: "pi-ui",
+    body: "A long prompt.",
+  });
+  assert.doesNotMatch(titled, /Name this draft/);
+});
+
 test("edit_task updates this task's title, body and project", async () => {
   published = [];
   const ledger = await store.create("Draft the plan", null);
@@ -915,6 +952,47 @@ test("edit_task updates this task's title, body and project", async () => {
   assert.equal(published.length, 1);
   assert.equal(store.ledger().tasks.find((item) => item.id === other.id)?.title, "Leave me alone");
   assert.equal(store.ledger().tasks.find((item) => item.id === other.id)?.project, "other");
+});
+
+test("edit_task collapses a title to one line and refuses more than 120 characters", async () => {
+  published = [];
+  const task = (await store.create("Keep the old title", null)).tasks.find(
+    (item) => item.title === "Keep the old title",
+  );
+  assert.ok(task);
+  const tool = createTaskEditTool({
+    taskId: task.id,
+    store,
+    publish: (next) => {
+      published.push(next);
+    },
+  });
+
+  const oneLine = await tool.execute(
+    { title: "  Chip   unattributed\nMCP\tstatus   notices  " } as never,
+    {} as never,
+    {} as never,
+  );
+  assert.equal(oneLine.isError === true, false);
+  assert.equal(
+    store.ledger().tasks.find((item) => item.id === task.id)?.title,
+    "Chip unattributed MCP status notices",
+  );
+  assert.equal(published.length, 1);
+
+  const before = store.ledger().tasks.find((item) => item.id === task.id)?.title;
+  const essay = await tool.execute(
+    { title: `${"A".repeat(400)}\nand a second line` } as never,
+    {} as never,
+    {} as never,
+  );
+  assert.equal(essay.isError, true);
+  const essayText = essay.output?.find((part) => part.type === "text");
+  assert.ok(essayText && essayText.type === "text");
+  assert.match(essayText.text, /one line/i);
+  assert.match(essayText.text, /120/);
+  assert.equal(store.ledger().tasks.find((item) => item.id === task.id)?.title, before);
+  assert.equal(published.length, 1, "a refused title is not published");
 });
 
 test("edit_task cannot target another task and rejects an empty patch", async () => {
@@ -964,8 +1042,11 @@ test("the planning agent's propose_task creates a planning draft and starts its 
     .execute({ prompt, project: "pi-ui" } as never, {} as never, {} as never);
   assert.equal(result.isError === true, false);
 
-  const draft = store.ledger().tasks.find((task) => task.title === prompt);
+  const draft = store
+    .ledger()
+    .tasks.find((task) => task.title === `Proposed ${task.id}` && task.body === prompt);
   assert.ok(draft);
+  assert.equal(draft.title, `Proposed ${draft.id}`);
   assert.equal(draft.status, "planning");
   assert.equal(draft.body, prompt);
   assert.equal(draft.project, "pi-ui");
@@ -1005,6 +1086,9 @@ test("the planning agent's propose_task rejects a blank prompt without creating 
 
   const blank = await propose.execute({ prompt: "   " } as never, {} as never, {} as never);
   assert.equal(blank.isError, true);
+  const blankText = blank.output?.find((part) => part.type === "text");
+  assert.ok(blankText && blankText.type === "text");
+  assert.match(blankText.text, /prompt must not be empty/);
   assert.equal(store.ledger().tasks.length, tasksBefore);
   assert.equal(opened, 0, "a refused prompt never starts a plan run");
   await manager.close();
@@ -1239,6 +1323,97 @@ class FakeCancelConversation {
     return this.calls;
   }
 }
+
+/**
+ * A plan run still held by its provider: the placed row is in the log, and the
+ * model-facing context never settles. A snapshot must read the log, as the chat core does.
+ */
+class HeldPlanConversation {
+  readonly reads = { context: 0, entries: [] as unknown[] };
+
+  constructor(
+    private readonly log: EntryRecord[] = [
+      {
+        id: 7,
+        conversationId: 1,
+        kind: UserEntry.kind,
+        model: [{ role: "user", content: "hello", timestamp: 1 }],
+      } as unknown as EntryRecord,
+    ],
+  ) {}
+
+  async submit() {
+    return {
+      id: 1,
+      status: async () => ({ id: 1, type: "input", status: "placed", entry: 7 }),
+      wait: () => new Promise(() => undefined),
+    };
+  }
+
+  async context(): Promise<never> {
+    this.reads.context += 1;
+    throw new Error("a live snapshot must read the log, not the model-facing context");
+  }
+
+  async entries(query: {
+    minEntryId?: number;
+    maxEntryId?: number;
+    order?: "ascending" | "descending";
+  }) {
+    this.reads.entries.push(query);
+    const min = query.minEntryId ?? 0;
+    const max = query.maxEntryId ?? Number.MAX_SAFE_INTEGER;
+    return {
+      items: this.log.filter((entry) => {
+        const id = Number(entry.id);
+        return id >= min && id <= max;
+      }),
+    };
+  }
+}
+
+test("a held plan run renders its placed row without reading the model context", async () => {
+  const conversation = new HeldPlanConversation();
+  const session = new DurableTaskAgentSession("taskheld", {} as never, conversation as never);
+
+  const snapshot = await session.submit("hello");
+
+  assert.equal(conversation.reads.context, 0, "no model-facing read on the create path");
+  assert.deepEqual(
+    snapshot.messages.map((message) => [message.role, message.text]),
+    [["user", "hello"]],
+  );
+  assert.deepEqual(conversation.reads.entries, [
+    { minEntryId: 7, maxEntryId: 7, order: "ascending" },
+    { order: "ascending" },
+  ]);
+});
+
+test("a held plan snapshot keeps the compacted prefix out of its transcript", async () => {
+  const conversation = new HeldPlanConversation([
+    {
+      id: 3,
+      conversationId: 1,
+      kind: UserEntry.kind,
+      model: [{ role: "user", content: "old question", timestamp: 1 }],
+    },
+    { id: 5, conversationId: 1, kind: CompactionEntry.kind, head: 4 },
+    {
+      id: 7,
+      conversationId: 1,
+      kind: UserEntry.kind,
+      model: [{ role: "user", content: "hello", timestamp: 2 }],
+    },
+  ] as unknown as EntryRecord[]);
+  const session = new DurableTaskAgentSession("taskheld", {} as never, conversation as never);
+
+  const snapshot = await session.submit("hello");
+
+  assert.deepEqual(
+    snapshot.messages.map((message) => [message.role, message.text]),
+    [["user", "hello"]],
+  );
+});
 
 test("cancelling a queued follow-up does not end the live plan run", async () => {
   const conversation = new FakeCancelConversation();

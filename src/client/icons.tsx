@@ -153,6 +153,15 @@ export function ArrowDownIcon(props: IconProps) {
   );
 }
 
+export function ReplyIcon(props: IconProps) {
+  return (
+    <Icon name="reply" {...props}>
+      <path d="M9 7 4 12l5 5" />
+      <path d="M4 12h9a7 7 0 0 1 7 7v1" />
+    </Icon>
+  );
+}
+
 export function RefreshIcon(props: IconProps) {
   return (
     <Icon name="refresh" {...props}>
@@ -231,6 +240,36 @@ export function DotIcon(props: IconProps) {
   return (
     <Icon name="dot" {...props}>
       <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
+    </Icon>
+  );
+}
+
+export function MaximizeIcon(props: IconProps) {
+  return (
+    <Icon name="maximize" {...props}>
+      <path d="M9 4H4v5" />
+      <path d="m4 4 5 5" />
+      <path d="M15 4h5v5" />
+      <path d="m20 4-5 5" />
+      <path d="M9 20H4v-5" />
+      <path d="m4 20 5-5" />
+      <path d="M15 20h5v-5" />
+      <path d="m20 20-5-5" />
+    </Icon>
+  );
+}
+
+export function MinimizeIcon(props: IconProps) {
+  return (
+    <Icon name="minimize" {...props}>
+      <path d="M4 9h5V4" />
+      <path d="m9 9-5-5" />
+      <path d="M20 9h-5V4" />
+      <path d="m15 9 5-5" />
+      <path d="M4 15h5v5" />
+      <path d="m9 15-5 5" />
+      <path d="M20 15h-5v5" />
+      <path d="m15 15 5 5" />
     </Icon>
   );
 }

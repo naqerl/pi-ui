@@ -36,6 +36,28 @@ Ctrl+O before the page sees it, so Ctrl+O is the less reliable backward alias.
 With fewer than two ring entries, and when the ring would only wrap back to the
 open task, all four keys stay with the browser.
 
+## Full screen
+
+`/fullscreen` in the task composer hides the task list and the planning chat so the
+open task's body owns the page width. It only exists on a wide viewport (1024 px
+and up) with a detail open; elsewhere the palette still lists it, dimmed with
+`desktop only` or `no task open`, and Enter runs nothing. An unavailable command
+leaves the typed text in the composer, and the browser's own full-screen API is
+never called. The mode is a layout state: no URL, no history entry, no stored
+preference.
+
+The side list and the chat column stay mounted and are hidden with `hidden` and
+`inert`, so the planning session, its scroll position and the task dock keep
+their state; the list's scroll position is restored when it returns. On a
+narrow viewport the split is a stack and the command is unavailable.
+
+Three things leave the mode: Escape, the cross in the details bar, and the same
+command again. Escape is layered — the composer palette, an open menu or dialog,
+and an inline title or body edit each consume it first — so one press never
+closes two things. Leaving full screen keeps the detail open; the next Escape
+closes it. The corner cross becomes the exit control while the mode is on, and
+switching tasks with Ctrl+Tab keeps the body at full width.
+
 ## Draft planning
 
 The create composer's status row has a `Plan task` toggle, on by default and remembered for
@@ -47,11 +69,16 @@ until a human approves it. Its list card says `Planning` while the plan agent is
 agent's `task_list` hides drafts unless it asks with `includePlanning: true`.
 
 `propose_task` takes one `prompt` and always stages the same draft: the prompt is saved as the
-draft's title and body, its plan run starts, and the operator approves the draft once the body is
-ready. An optional `project` and existing image `attachments` carry over. There is no rationale,
-body or flag to pass. A follow-up proposed by a plan agent becomes its own planning draft with its
-own plan agent. If the plan run fails to start, the draft is still saved and the tool reports that
-the run did not start.
+draft's body and its plan run starts, but the draft is inserted once with the placeholder title
+`Proposed <id>`. Its plan agent names it by calling `edit_task` with one line of at most 120
+characters; until then the placeholder stays visible, and the operator can name it with the
+detail header's inline title editor. The operator approves the draft once the body is ready. A
+draft the operator creates with the composer's `Plan task` toggle is different: it keeps the text
+the operator typed as its title, and its plan agent is not asked to rename it. An optional
+`project` and existing image `attachments` carry over. There is no rationale, body or flag to
+pass. A follow-up proposed by a plan agent becomes its own planning draft with its own plan
+agent. If the plan run fails to start, the draft is still saved as `Proposed <id>` and the tool
+reports that the run did not start and the operator should name it.
 
 ## Depends on
 
@@ -87,6 +114,17 @@ approved"; when the planned task has no project it lists every project and names
 each line. Scoped `task_view` refuses ids outside that project, and scoped `task_depends` accepts
 only an ordering that involves the planned task in either direction.
 
+## Release
+
+`task_release` moves a working task back to `open` and records `releasedAt` and `releaseReason`,
+which the task details show; only a working task can be released. A release means the work is
+parked — queued, scheduled or waiting on another task. The idle nudge treats a released task as
+parked: it is left out of open work and of the status check until `task_working` marks the task
+working again, which clears both release fields. A task that depends on a released task is still
+blocked by it, so the "nothing is unblocked" sentence may name the released id as a blocker. A
+reopened task is not released: reopen is a human saying the work is live again, so it is offered
+as open work and is never named by the status check.
+
 ## Planning chat
 
 The list composer is gone. A plus-sign button in the dock creates an untitled
@@ -110,6 +148,35 @@ session, separate from the main chat:
 
 The task body is ordinary markdown. Fenced `mermaid` (or `pele`) blocks use the
 same diagram renderer as the main chat.
+
+### Plan context, compaction and loops
+
+A plan conversation is bounded by pi-durable, not by billion-context. Its
+harness opens with `compaction.enabled` and thresholds derived from the plan
+model's context window (`planCompactionPolicy`): the summary replaces only the
+transcript prefix before `keepRecentTokens`, the newest turns stay verbatim, and
+the durable log keeps its own head, so a failed compaction leaves the
+conversation it had. No plan request carries a billion-context identity — not
+the task's own, not the main chat's, and not `current.json` — so the inline
+engine never sees the request and never injects a compress instruction into a
+plan turn. The plan transcript therefore shrinks the way the main chat's does:
+the same builder drops the compacted prefix and keeps the recent turns, and the
+operator can keep planning in the same task.
+
+A plan run also stops repeating the same tool call instead of paying for it
+forever. The plan harness installs `RepetitionGuard` as its own tool hooks — a
+`beforeTool`/`afterTool` pair on the built-in tool task — so every model-issued
+and nested call is counted, keyed by the tool name and its arguments with object
+keys sorted (so the same call with a different key order is the same call). The
+third identical call in a row gets a warning appended to its result, not built
+over it, so a result that streams its text keeps that text. The fifth is blocked
+before it runs, naming the tool, the count and the tools that are actually
+available. The run then ends with a pi-ui run error — and an assistant row in
+the transcript — that says "Send a message to continue". A call that ran for
+five seconds or more (a wait or a poll) resets the count. When the provider's
+own loop guard fires instead, its "Settings › …" text is never shown as it
+stands: the run error and the transcript row both carry the same pi-ui
+sentence, so the way out is a message, not a settings menu.
 
 ## Body shape
 

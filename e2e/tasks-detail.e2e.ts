@@ -352,6 +352,38 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     await expect(screen.getByTestId("task-detail-empty")).toBeVisible();
   });
 
+  test("the actions menu removes proposed and done tasks", async ({ app, browser, screen }) => {
+    await openSnapshot(app, browser, snapshot, 1280, 800);
+
+    await screen.getByRole("button", { name: "Open proposal Clean the cache" }).tap();
+    await expect(screen.getByTestId("task-detail")).toHaveAttribute(
+      "aria-label",
+      "Clean the cache",
+    );
+    await screen.getByTestId("task-detail-menu").tap();
+    const remove = screen.getByTestId("task-detail-remove");
+    await expect(remove).toBeEnabled();
+    await expect(remove).toHaveAttribute("aria-label", "Remove Clean the cache task");
+    await browser.keyboard.press("Escape");
+    await expect(screen.getByTestId("task-detail-menu-content")).toHaveCount(0);
+
+    const doneDay = screen.getByTestId("task-day-2026-01-01");
+    await expect(doneDay).toHaveCount(1);
+    if ((await doneDay.getAttribute("data-open")) !== "true") {
+      await doneDay.getByRole("button").tap();
+    }
+    await expect(doneDay).toHaveAttribute("data-open", "true");
+
+    await screen.getByRole("button", { name: "Open Review the details" }).tap();
+    await expect(screen.getByTestId("task-detail")).toHaveAttribute(
+      "aria-label",
+      "Review the details",
+    );
+    await screen.getByTestId("task-detail-menu").tap();
+    await expect(remove).toBeEnabled();
+    await expect(remove).toHaveAttribute("aria-label", "Remove Review the details task");
+  });
+
   test("on a wide screen the detail header spans the detail and plan columns", async ({
     app,
     browser,
@@ -455,12 +487,129 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     expect(await horizontalOverflow(browser)).toEqual([]);
   });
 
+  test("full screen hands the width to the open task and gives it back", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await openSnapshot(app, browser, snapshot, 1280, 800);
+    const sent: string[] = [];
+    // The mocked ledger has no server task, so the dock's POST is answered here: the
+    // assertion is that the hidden chat column still sends for the open task.
+    await browser.route("**/api/tasks/t1/chat", async (route) => {
+      if (route.request.method !== "POST") {
+        await route.continue();
+        return;
+      }
+      const body = JSON.parse(route.request.postData ?? "{}") as { text?: string };
+      const text = body.text ?? "";
+      sent.push(text);
+      const message = { id: "sent-1", role: "user", text, timestamp: at(30), order: 1 };
+      await route.fulfill({
+        json: { message, mode: "queue", queued: false, placed: true, queue: [] },
+      });
+    });
+    await screen.getByRole("button", { name: "Open Ship the modal" }).tap();
+    await expect(screen.getByTestId("task-detail")).toHaveAttribute("aria-label", "Ship the modal");
+
+    const readLayout = () =>
+      browser.evaluate(() => {
+        const grid = document.querySelector<HTMLElement>('[data-tasks-split="open"]');
+        const page = document.querySelector<HTMLElement>('[data-testid="tasks-page"]');
+        const side = document.querySelector<HTMLElement>('[data-col="side"]');
+        const chat = document.querySelector<HTMLElement>('[data-testid="tasks-chat-col"]');
+        const detail = document.querySelector<HTMLElement>('[data-testid="tasks-mid-col"]');
+        const header = document.querySelector<HTMLElement>('[data-testid="task-header"]');
+        if (
+          grid === null ||
+          page === null ||
+          side === null ||
+          chat === null ||
+          detail === null ||
+          header === null
+        ) {
+          return null;
+        }
+        const detailBox = detail.getBoundingClientRect();
+        const headerBox = header.getBoundingClientRect();
+        return {
+          fullscreen: grid.getAttribute("data-fullscreen"),
+          columns: getComputedStyle(grid).gridTemplateColumns.split(" ").length,
+          sideDisplay: getComputedStyle(side).display,
+          chatDisplay: getComputedStyle(chat).display,
+          chatMounted: chat.querySelector('[data-testid="task-agent-transcript"]') !== null,
+          chatInert: chat.hasAttribute("inert"),
+          detailWidth: Math.round(detailBox.width),
+          headerWidth: Math.round(headerBox.width),
+          contentWidth: Math.round(page.getBoundingClientRect().width) - 32,
+          headerStartsAtDetail: Math.round(headerBox.left - detailBox.left),
+        };
+      });
+
+    const input = screen.getByTestId("task-agent-input");
+    await input.fill("/full");
+    await expect(screen.getByTestId("composer-command-fullscreen")).toBeVisible();
+    await input.press("Enter");
+
+    await expect(input).toHaveValue("");
+    await expect(screen.getByTestId("task-detail-fullscreen-exit")).toBeVisible();
+    await expect(screen.getByTestId("task-detail-back")).toHaveCount(0);
+    const full = await readLayout();
+    expect(full).toMatchObject({
+      fullscreen: "true",
+      columns: 1,
+      sideDisplay: "none",
+      chatDisplay: "none",
+      chatInert: true,
+      headerStartsAtDetail: 0,
+    });
+    expect(full?.chatMounted).toBe(true);
+    expect(full?.detailWidth).toBe(full?.contentWidth);
+    expect(full?.headerWidth).toBe(full?.contentWidth);
+    expect(await horizontalOverflow(browser)).toEqual([]);
+    // Enter ran the command; it did not send the text to the task agent.
+    expect(sent).toEqual([]);
+
+    // Escape leaves full screen and keeps the detail open; nothing was sent.
+    await input.press("Escape");
+    await expect(screen.getByTestId("task-detail-back")).toBeVisible();
+    await expect(screen.getByTestId("task-detail")).toHaveAttribute("aria-label", "Ship the modal");
+    const restored = await readLayout();
+    expect(restored).toMatchObject({ fullscreen: null, columns: 3, sideDisplay: "flex" });
+    expect(restored?.chatDisplay).not.toBe("none");
+
+    // The dock still has focus, so the next Escape closes the detail from there.
+    await input.press("Escape");
+    await expect(screen.getByTestId("task-detail")).toHaveCount(0);
+    expect(sent).toEqual([]);
+    await screen.getByRole("button", { name: "Open Ship the modal" }).tap();
+    await expect(screen.getByTestId("task-detail")).toBeVisible();
+
+    // The corner cross is the other way out, and the dock keeps its task session.
+    await input.fill("/full");
+    await expect(screen.getByTestId("composer-command-fullscreen")).toBeVisible();
+    await input.press("Enter");
+    await expect(screen.getByTestId("task-detail-fullscreen-exit")).toBeVisible();
+    await screen.getByTestId("task-detail-fullscreen-exit").tap();
+    await expect(screen.getByTestId("task-detail-back")).toBeVisible();
+    await expect(screen.getByTestId("task-detail-fullscreen-exit")).toHaveCount(0);
+    await expect(screen.getByTestId("task-detail")).toHaveAttribute("aria-label", "Ship the modal");
+
+    await input.fill("Plan the cache");
+    await input.press("Enter");
+    await expect(screen.getByTestId("task-agent-chat")).toContainText("Plan the cache");
+    expect(sent).toEqual(["Plan the cache"]);
+  });
+
   test("on a phone the Plan tab keeps the dock bar over the scrolling body", async ({
     app,
     browser,
     screen,
   }) => {
     await openSnapshot(app, browser, snapshot, 390, 844);
+    // The one-row dock is geometry, not a motion test, but the mid-flight sample
+    // below needs the existing 220 ms collapse instead of reduced motion.
+    await browser.emulateMedia({ reducedMotion: "no-preference" });
     await screen.getByRole("button", { name: "Open Ship the modal" }).tap();
     await expect(screen.getByTestId("task-detail")).toHaveAttribute("data-layout", "mobile");
 
@@ -470,6 +619,7 @@ describe("task detail against a mocked state route", { serial: true }, () => {
         const dock = document.querySelector<HTMLElement>('[data-testid="composer-dock"]');
         const input = document.querySelector<HTMLElement>('[data-testid="task-agent-input"]');
         const body = document.querySelector<HTMLElement>('[data-testid="composer-body"]');
+        const line = document.querySelector<HTMLElement>(".ink-line");
         const detail = document.querySelector<HTMLElement>('[data-testid="task-detail"]');
         const header = document.querySelector<HTMLElement>('[data-testid="task-header"]');
         const plan = document.querySelector<HTMLElement>(
@@ -481,6 +631,7 @@ describe("task detail against a mocked state route", { serial: true }, () => {
           dock === null ||
           input === null ||
           body === null ||
+          line === null ||
           detail === null ||
           header === null ||
           plan === null ||
@@ -507,6 +658,7 @@ describe("task detail against a mocked state route", { serial: true }, () => {
           inputInert: input.closest("[inert]") !== null,
           bodyCollapsed: body.getAttribute("data-collapsed"),
           bodyHeight: body.getBoundingClientRect().height,
+          lineHeight: line.getBoundingClientRect().height,
           planBottom: planBox.bottom,
           planHeight: planBox.height,
           planTop: planBox.top,
@@ -546,6 +698,13 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     ).toBeLessThanOrEqual(1);
     expect(planOpen?.bodyCollapsed).toBe("true");
     expect(planOpen?.bodyHeight ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(1);
+    expect(planOpen?.lineHeight ?? 0).toBeGreaterThan(0);
+    expect(Math.abs((planOpen?.dockHeight ?? 0) - (planOpen?.lineHeight ?? 0))).toBeLessThanOrEqual(
+      1,
+    );
+    // The create-surface dock is 90 px; the Plan tab must be one line tall, not
+    // that full box with an empty row under the bar.
+    expect(planOpen?.dockHeight ?? Number.POSITIVE_INFINITY).toBeLessThan(90);
     expect(planOpen?.inputVisible).toBe(false);
     expect(planOpen?.inputInert).toBe(true);
     expect(planOpen?.planTop ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(
@@ -591,6 +750,33 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     );
     expect(await horizontalOverflow(browser)).toEqual([]);
 
+    // Record every frame across the tap so the expansion cannot be missed by a
+    // round trip: the body must grow through the existing 220 ms curve.
+    await browser.evaluate(() => {
+      const body = document.querySelector<HTMLElement>('[data-testid="composer-body"]');
+      const dock = document.querySelector<HTMLElement>('[data-testid="composer-dock"]');
+      if (body === null || dock === null) return null;
+      const samples: Array<{ bodyHeight: number; dockHeight: number }> = [];
+      let running = true;
+      const sample = () => {
+        if (!running) return;
+        samples.push({
+          bodyHeight: body.getBoundingClientRect().height,
+          dockHeight: dock.getBoundingClientRect().height,
+        });
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+      (
+        window as Window & {
+          __dockFlight?: {
+            samples: Array<{ bodyHeight: number; dockHeight: number }>;
+            stop: () => void;
+          };
+        }
+      ).__dockFlight = { samples, stop: () => (running = false) };
+      return null;
+    });
     await screen.getByTestId("task-tab-chat").tap();
     await expect
       .poll(
@@ -607,11 +793,35 @@ describe("task detail against a mocked state route", { serial: true }, () => {
       )
       .toBe(null);
     const chatOpen = await readPlan();
+    const flight = await browser.evaluate(() => {
+      const recorder = (
+        window as Window & {
+          __dockFlight?: {
+            samples: Array<{ bodyHeight: number; dockHeight: number }>;
+            stop: () => void;
+          };
+        }
+      ).__dockFlight;
+      recorder?.stop();
+      return recorder?.samples ?? [];
+    });
+    const fullBodyHeight = chatOpen?.bodyHeight ?? 0;
+    expect(fullBodyHeight).toBeGreaterThan(0);
+    const firstMoved = flight.find((sample) => sample.bodyHeight > 1);
+    expect(firstMoved?.bodyHeight ?? Number.POSITIVE_INFINITY).toBeLessThan(fullBodyHeight);
+    expect(firstMoved?.dockHeight ?? Number.POSITIVE_INFINITY).toBeLessThan(
+      chatOpen?.dockHeight ?? 0,
+    );
     expect(chatOpen?.overlay).toBe(null);
     expect(chatOpen?.bodyCollapsed).toBe("false");
     expect(chatOpen?.shellHeight ?? 0).toBeGreaterThan(0);
     expect(chatOpen?.inputVisible).toBe(true);
     expect(chatOpen?.bodyHeight ?? 0).toBeGreaterThan(0);
+    expect(
+      Math.abs(
+        (chatOpen?.dockHeight ?? 0) - ((chatOpen?.lineHeight ?? 0) + (chatOpen?.bodyHeight ?? 0)),
+      ),
+    ).toBeLessThanOrEqual(1);
     expect(Math.abs((chatOpen?.planBottom ?? 0) - (chatOpen?.dockTop ?? 0))).toBeLessThanOrEqual(1);
     await expect(screen.getByTestId("page-dots")).toBeVisible();
     await app.screenshot("task-chat-dock-visible");
@@ -636,6 +846,12 @@ describe("task detail against a mocked state route", { serial: true }, () => {
     expect(planAgain?.planHeight ?? 0).toBeGreaterThan(0);
     expect(
       Math.abs((planAgain?.planBottom ?? 0) - (planAgain?.viewportHeight ?? 0)),
+    ).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs((planAgain?.dockHeight ?? 0) - (planAgain?.lineHeight ?? 0)),
+    ).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs((planAgain?.planPaddingBottom ?? 0) - (planAgain?.dockHeight ?? 0)),
     ).toBeLessThanOrEqual(1);
     expect(await horizontalOverflow(browser)).toEqual([]);
   });

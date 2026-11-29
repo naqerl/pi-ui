@@ -6,6 +6,7 @@ import {
   AssistantEntry,
   type Conversation,
   type ConversationId,
+  type Cursor,
   defineEntry,
   type EntryRecord,
   type Harness,
@@ -21,6 +22,7 @@ import {
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { diagramPartFromDetails, parseDiagramDetails } from "../shared/diagrams.js";
+import { loopGuardText } from "../shared/loop-guard.js";
 import { parseMemoryToolDetails } from "../shared/memory.js";
 import {
   isMcpEventEcho,
@@ -74,6 +76,62 @@ import type { TaskBridge } from "./task-tools.js";
 import { pendingVersionNotice, writeLastSeenVersion } from "./version-notice.js";
 
 export const SESSION_CONTEXT: Context = BACKGROUND_CONTEXT;
+
+/** The page size the chat core uses when it replays the durable log. */
+const TRANSCRIPT_PAGE = 256;
+
+/**
+ * The rows `conversation.context()` would return, oldest first, read from the durable log.
+ * `context()` is the model-facing view and settles with the live turn, so a snapshot built
+ * from it cannot paint a row that was placed while a provider stream is still open. The
+ * chat core reads the log itself for exactly that reason; the plan pane uses the same path.
+ */
+export async function readTranscriptEntries(
+  conversation: Conversation,
+): Promise<readonly EntryRecord[]> {
+  // A conversation without a log reader still has the model-facing view.
+  if (typeof conversation.entries !== "function") {
+    return (await conversation.context(SESSION_CONTEXT)).entries;
+  }
+  const entries: EntryRecord[] = [];
+  let cursor: Cursor | undefined;
+  for (;;) {
+    const page = await conversation.entries(
+      { order: "ascending" },
+      TRANSCRIPT_PAGE,
+      cursor,
+      SESSION_CONTEXT,
+    );
+    entries.push(...page.items);
+    if (page.next === undefined) break;
+    cursor = page.next;
+  }
+  // The newest compaction head is where the model-facing transcript starts. Keep the same
+  // rows: the plan transcript must not resurrect a prefix the model no longer sees, and the
+  // attachment diff must re-seed images a moved head took out of that view.
+  let head: EntryRecord["id"] | undefined;
+  for (const entry of entries) {
+    if (entry.head !== undefined) head = entry.head;
+  }
+  return head === undefined ? entries : entries.filter((entry) => entry.id >= head);
+}
+
+/** One row by id, without replaying the rest of the log. */
+export async function readTranscriptEntry(
+  conversation: Conversation,
+  id: EntryRecord["id"],
+): Promise<EntryRecord | undefined> {
+  if (typeof conversation.entries !== "function") {
+    return (await conversation.context(SESSION_CONTEXT)).entries.find((entry) => entry.id === id);
+  }
+  const page = await conversation.entries(
+    { minEntryId: id, maxEntryId: id, order: "ascending" },
+    1,
+    undefined,
+    SESSION_CONTEXT,
+  );
+  return page.items[0];
+}
 
 /**
  * Durable compaction is off until the chat has a head, or the log is still small.
@@ -1358,13 +1416,13 @@ export class TranscriptBuilder {
         }
       }
       const visible = text.length > 0 || errorText.length > 0;
-      const echo =
-        visible && isMcpEventEcho(text.length > 0 ? text : errorText, this.latestMcpNoticeText);
+      const shown = text.length > 0 ? text : loopGuardText(errorText);
+      const echo = visible && isMcpEventEcho(shown, this.latestMcpNoticeText);
       if (visible && !echo) {
         this.emit({
           id: `m-${entry.id}`,
           role: "assistant",
-          text: text.length > 0 ? text : errorText,
+          text: shown,
           timestamp: timestampOf(message),
           order: entry.id * 10_000 + 5_000,
           isError: errorText.length > 0,
@@ -1673,6 +1731,9 @@ export function assistantMessageFromEntry(entry: EntryRecord): ChatMessage | nul
       ? message.errorMessage
       : "";
   if (text.length === 0 && errorText.length === 0) return null;
+  // A provider's loop guard names a settings control pi-ui does not have; the row says
+  // what pi-ui did and how to continue instead.
+  const shown = text.length > 0 ? text : loopGuardText(errorText);
   const blocks = contentBlocks(message.content);
   const hasThinking = blocks.some(
     (block) =>
@@ -1687,7 +1748,7 @@ export function assistantMessageFromEntry(entry: EntryRecord): ChatMessage | nul
   return {
     id: `m-${entry.id}`,
     role: "assistant",
-    text: text.length > 0 ? text : errorText,
+    text: shown,
     timestamp: timestampOf(message),
     order: entry.id * 10_000 + 5_000,
     isError: errorText.length > 0,

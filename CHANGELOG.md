@@ -1,4 +1,56 @@
-## 1.12.2
+## 1.15.0
+
+### Added
+
+- Every dashboard widget opens full screen from a maximize control in its card header. The overlay covers the viewport under one thin header with a single minimize control, the body scrolls, a sparkline fills the height it is given, and the overlay closes on minimize, Escape or the browser's back button. Card geometry (`chart.height`, spans and saved grid slots) is untouched. (fullscreen)
+- Bots are first class: a durable bot store keeps each bot's name, system prompt, tool allowance and its own billion-context conversation, its chat runs on the same core as the plan chat, the dashboard lists every bot and opens its chat from the card, and the Job hunter bot ships as a declared definition that proposes tasks instead of creating them. (bfya, nkm4)
+
+### Fixed
+
+- An object-form sparkline series keeps its null slots, so a projection is drawn on the days it names instead of sliding onto the days that carry a value. (pt3f)
+- A placed plan row renders as soon as the transcript has it, instead of waiting for the turn to finish, which is what took the browser suite from 517 s back to 231 s. (b43n)
+- The idle nudge reads the working set from the ledger, so a task that was released is never named as still working, and a task that is working is never claimed to be forgotten. (ogga)
+- On a phone, the task-detail Plan dock stays one row and its composer collapses with the stats page's slide. (vqhs)
+
+## 1.14.1
+
+### Fixed
+
+- A self-healed MCP session no longer wakes the model: status prose that names no tracked subscription is display-only whatever `customType` carried it, so the runtime's `mcp-recovery` notice folds into the same chip row as every other blip instead of entering the outbox as a turn. Only a stream that has spent its whole retry ladder, a restore gap or a truncation warning still speaks. (q3vn)
+- The outage window is derived from the supervision ladder (5/10/20/40/60 s = 135 s plus two supervisor ticks) instead of a fixed 60 s, so a stream that reopens on its first retry stays silent; a `stalled` frame still escalates at once, and one escalation is followed by exactly one recovery notice. `PI_UI_MCP_OUTAGE_NOTIFY_MS` still overrides the window absolutely. (q3vn)
+
+### Changed
+
+- `propose_task` no longer stores the whole prompt as the task title: an agent-proposed draft is inserted once as `Proposed <id>`, its plan agent is asked to name it with one line of at most 120 characters, and the prompt stays the body. An operator-created Plan draft keeps the title they typed, and an unnamed agent draft stays visibly unnamed until the inline title editor or its plan agent names it. (n3s6)
+
+## 1.14.0
+
+### Added
+
+- A plan run stops repeating one tool call: the third identical call warns, the fifth is refused before it runs naming the tool, the count and the tools the plan model can actually call, and the run then ends with a pi-ui reason that says to send a message. A call that ran five seconds or more was a wait or a poll, so it resets the count. (plan-loop)
+- A provider loop guard no longer reaches the operator as its own sentence: the run error and the transcript row both say what pi-ui stopped and how to continue, instead of pointing at a "Settings › Models › Replies" control that pi-ui does not have. (plan-loop)
+
+### Changed
+
+- A plan conversation is bounded by pi-durable's compaction instead of billion-context: the thresholds follow the plan model's context window, the summary replaces only the old prefix, the newest turns stay verbatim, and a failed compaction leaves the log on its old head. No plan request carries a billion-context conversation id — not the task's own, not the chat's, and not `current.json` — so no plan turn is ever asked to call compress. (plan-context)
+
+## 1.13.1
+
+### Fixed
+
+- An adapter status line that names no subscription (for example `ntfy-mcp: MCP request stream ended without a final response`) is now a chip keyed by its server instead of a chat turn, so a reconnect no longer wakes the model; gap, restore and truncation notices still reach the conversation. (m2eg)
+
+## 1.13.0
+
+### Added
+
+- A declared MCP event stream that is cut or lost reopens at the cursor of the last event the client actually received, so the gap is one notice instead of a silent hole, and the events already delivered are not replayed. (fars)
+- Declared event streams are supervised: a stream that keeps failing is retried after 5s, 10s, 20s, 40s and 60s under one shared budget, then shown as one `stalled` row with one notice naming the server, the stream and the failure; a reload restarts the episode and speaks one recovery notice, and a terminal stream is never retried again. (fars)
+- `/fullscreen` opens the task body at the page width on desktop, and the command is offered in the composer palette beside the other actions. (f6pk)
+- The composer has a slash-command palette over the task's own commands, and Remove is offered in every task state instead of only on a draft. (uwna)
+- A task that starts working sends one "Task started" push, coalesced with the existing burst rules so a start-and-done burst still rings once. (ariz)
+- Tasks show and enforce their "Depends on" relation: every task tool prints `depends-on=`, `task_depends` replaces an existing task's dependency list with cycle paths in its 409, and `task_working` refuses a pending dependency before writing. (ez3w)
+- Task cards label a plan draft as Planning or Waits approval, so a draft that is still being written is not mistaken for one that is ready. (kjrq)
 
 ### Changed
 
@@ -7,11 +59,14 @@
 - A model request that was in flight when the host died is no longer resent on open: the attempt is charged to `settings.retry`, and with no retry left the run ends with `pi.live.runFailure` reason `interrupted` instead of being resumed.
 - A task that hits `settings.restartLimit` now ends instead of parking, surfacing as a tool error result, a compaction failure, a run failure reason `restart_limit`, or a `task_interrupted` report.
 
+### Fixed
+
+- A cold start shows one loading card instead of a skeleton that redraws the transcript as it hydrates. (6scm)
+- A finished background job renders as one chip and one activity row, not a pair of each. (77b6e9c2)
+- On a phone the dock bar stays on the Plan tab and the plan body scrolls behind it, instead of the body pushing the page. (7d71c00b)
+- One push banner per event: each device keeps a single subscription and the newest wins, so a coalesced burst no longer rings twice. (8c144d2e)
+
 ## 1.12.1
-
-### Added
-
-- Tasks now show and enforce their "Depends on" relation: every task tool prints `depends-on=`, `task_depends` replaces an existing task's dependency list with cycle paths in its 409, `task_working` refuses a pending dependency before writing, and the plan agent reads its project's other tasks and records the ordering it finds. (ez3w)
 
 ### Fixed
 
