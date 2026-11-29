@@ -125,6 +125,7 @@ import type { StreamHub } from "./stream-hub.js";
 import type { TaskActivityTracker } from "./task-activity.js";
 import { diffToolSlots, isTerminalSlot, type ToolSlotEndResult } from "./tool-frames.js";
 import { type WindowRequest, windowTranscript } from "./transcript-window.js";
+
 type IdleTaskSource = () => readonly IdleTask[] | readonly string[];
 interface ActiveTool {
   name: string;
@@ -2811,6 +2812,7 @@ export class ChatService {
           event.entry.kind === QUEUE_ENTRY_KIND ||
           event.entry.kind === MCP_NOTICE_ENTRY_KIND ||
           event.entry.kind === DELEGATE_NOTICE_ENTRY_KIND ||
+          event.entry.kind === JOB_NOTICE_ENTRY_KIND ||
           event.entry.kind === MEMORY_DELTA_ENTRY_KIND ||
           event.entry.kind === TASK_DECISION_ENTRY_KIND ||
           event.entry.kind === IDLE_NUDGE_ENTRY_KIND
@@ -2934,12 +2936,17 @@ export class ChatService {
       }
       case "entry_appended":
         if (event.entry.kind === JOB_NOTICE_ENTRY_KIND) {
-          const activity = buildTranscript([event.entry]).activity[0];
+          const built = buildTranscript([event.entry], this.mediaRef, this.diagramRevision);
+          const activity = built.activity[0];
           if (activity !== undefined) {
             this.hub.broadcast({
               event: "activity",
               data: { activity } satisfies StreamActivity,
             });
+          }
+          const message = built.messages[0];
+          if (message !== undefined) {
+            this.hub.broadcast({ event: "notice", data: { message } satisfies StreamNotice });
           }
           return;
         }

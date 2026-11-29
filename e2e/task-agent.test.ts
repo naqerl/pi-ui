@@ -46,6 +46,7 @@ import { mergeQueuedNotices } from "../src/shared/queue.js";
 import { runErrorFromUnanswered, runErrorMatchesDismissal } from "../src/shared/run-error.js";
 import { DEFAULT_NEW_TASK_TITLE } from "../src/shared/tasks.js";
 import type { ChatMessage, RunState, StreamRunState, TaskLedger } from "../src/shared/types.js";
+
 let directory = "";
 let store: TaskStore;
 let published: TaskLedger[] = [];
@@ -1097,7 +1098,9 @@ async function nextRunState(
 class FakeCancelConversation {
   private calls = 0;
   private readonly waiters = new Map<number, (value: unknown) => void>();
-  async submit() {
+  readonly submissions: unknown[] = [];
+  async submit(payload: unknown) {
+    this.submissions.push(payload);
     const id = ++this.calls;
     const wait = new Promise((resolve) => this.waiters.set(id, resolve));
     return {
@@ -1160,6 +1163,13 @@ test("a busy plan keeps job notices as chips and merges consecutive ones", async
   const groups = mergeQueuedNotices(queue);
   assert.equal(groups.length, 1);
   assert.equal(groups[0]?.count, 2);
+  const notices = conversation.submissions.slice(1) as Array<{
+    entry?: { data?: { queueKey?: string } };
+  }>;
+  assert.deepEqual(
+    notices.map((payload) => payload.entry?.data?.queueKey),
+    queue.map((item) => item.key),
+  );
   conversation.settle(2, { type: "input", status: "done", entry: 2 });
   conversation.settle(3, { type: "input", status: "done", entry: 3 });
   await new Promise((resolve) => setTimeout(resolve, 20));
