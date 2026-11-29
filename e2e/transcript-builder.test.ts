@@ -10,9 +10,21 @@ import {
 import {
   buildTranscript,
   INTERRUPTED_RUN_RESTART_NOTE,
+  JOB_NOTICE_ENTRY_KIND,
   TranscriptBuilder,
 } from "../src/server/session.js";
 const diagramId = "abcdefghij";
+function jobText(id = "j12", marker = "built in 3.21s"): string {
+  return [
+    `[background job ${id} finished] ${id} exited 0 after 12s: build`,
+    "Command: npm run build",
+    "Last output:",
+    "```",
+    marker,
+    "```",
+    `Read more with job_output id=${id}.`,
+  ].join("\n");
+}
 function mcpStatus(status: string): string {
   return [
     "MCP subscription status follows.",
@@ -130,6 +142,79 @@ test("appending one entry at a time equals the whole-list build", () => {
     assert.deepEqual(incremental[end - 1], buildTranscript(entries.slice(0, end)));
   }
   assert.deepEqual(incremental.at(-1), whole);
+});
+test("a finished job is one chat chip and one activity row", () => {
+  const entry = {
+    id: 31,
+    conversationId: 1,
+    kind: JOB_NOTICE_ENTRY_KIND,
+    data: { text: jobText(), createdAt: "2026-01-01T00:00:05.000Z" },
+  } as unknown as EntryRecord;
+  const transcript = buildTranscript([entry]);
+  assert.equal(transcript.messages.length, 1);
+  assert.equal(transcript.messages[0]?.id, "m-31");
+  assert.equal(transcript.messages[0]?.role, "system");
+  assert.equal(transcript.messages[0]?.text, jobText());
+  assert.equal(transcript.messages[0]?.notice?.kind, "job");
+  assert.equal(transcript.activity.length, 1);
+  assert.equal(transcript.activity[0]?.id, "j-31");
+  assert.equal(transcript.activity[0]?.kind, "job");
+});
+test("a queued job chip keeps its queue id while the activity row keeps the entry id", () => {
+  const entry = {
+    id: 32,
+    conversationId: 1,
+    kind: JOB_NOTICE_ENTRY_KIND,
+    data: {
+      text: jobText("j13"),
+      createdAt: "2026-01-01T00:00:06.000Z",
+      queueKey: "job-queue-1",
+    },
+  } as unknown as EntryRecord;
+  const transcript = buildTranscript([entry]);
+  assert.equal(transcript.messages[0]?.id, "m-job-queue-1");
+  assert.equal(transcript.messages[0]?.notice?.kind, "job");
+  assert.equal(transcript.activity[0]?.id, "j-32");
+});
+test("a legacy stored job notice also renders one chip instead of a user bubble", () => {
+  const text = jobText("j14");
+  const entry = {
+    id: 33,
+    conversationId: 1,
+    kind: UserEntry.kind,
+    model: [{ role: "user", content: text, timestamp: 7 }],
+  } as unknown as EntryRecord;
+  const transcript = buildTranscript([entry]);
+  assert.equal(transcript.messages.length, 1);
+  assert.equal(transcript.messages[0]?.id, "m-33");
+  assert.equal(transcript.messages[0]?.role, "system");
+  assert.equal(transcript.messages[0]?.notice?.kind, "job");
+  assert.equal(transcript.activity.length, 1);
+  assert.equal(transcript.activity[0]?.id, "j-33");
+});
+test("replaying job entries incrementally matches a reload without extra chips", () => {
+  const entries = [
+    {
+      id: 34,
+      conversationId: 1,
+      kind: JOB_NOTICE_ENTRY_KIND,
+      data: { text: jobText("j15"), createdAt: "2026-01-01T00:00:08.000Z" },
+    } as unknown as EntryRecord,
+    {
+      id: 35,
+      conversationId: 1,
+      kind: JOB_NOTICE_ENTRY_KIND,
+      data: { text: jobText("j16"), createdAt: "2026-01-01T00:00:09.000Z" },
+    } as unknown as EntryRecord,
+  ];
+  const builder = new TranscriptBuilder();
+  for (const entry of entries) builder.append(entry);
+  assert.deepEqual(builder.build(), buildTranscript(entries));
+  assert.equal(
+    builder.build().messages.filter((message) => message.notice?.kind === "job").length,
+    2,
+  );
+  assert.equal(builder.build().activity.filter((item) => item.kind === "job").length, 2);
 });
 test("a later MCP notice updates the one row its group already shows", () => {
   const transcript = buildTranscript(conversation());

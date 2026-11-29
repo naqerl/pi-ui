@@ -6,6 +6,7 @@ import { after, before, test } from "node:test";
 import { createModels } from "@earendil-works/pi-ai";
 import type { EntryRecord, SubmissionDraft } from "@earendil-works/pi-durable";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
+import { buildChatTimeline } from "../src/client/chat-timeline.js";
 import { createJobTools } from "../src/server/job-tools.js";
 import { MediaStore } from "../src/server/media.js";
 import { SnapshotCache, SnapshotController } from "../src/server/memory/snapshot.js";
@@ -1097,8 +1098,11 @@ async function nextRunState(
 class FakeCancelConversation {
   private calls = 0;
   private readonly waiters = new Map<number, (value: unknown) => void>();
-  async submit() {
+  readonly entries: EntryRecord[] = [];
+  readonly submissions: Array<{ id: number; submission: unknown }> = [];
+  async submit(submission?: unknown) {
     const id = ++this.calls;
+    this.submissions.push({ id, submission });
     const wait = new Promise((resolve) => this.waiters.set(id, resolve));
     return {
       id,
@@ -1111,7 +1115,7 @@ class FakeCancelConversation {
     };
   }
   async context() {
-    return { entries: [], docs: {} };
+    return { entries: this.entries, docs: {} };
   }
   settle(id: number, value: unknown) {
     this.waiters.get(id)?.(value);
@@ -1163,6 +1167,60 @@ test("a busy plan keeps job notices as chips and merges consecutive ones", async
   conversation.settle(2, { type: "input", status: "done", entry: 2 });
   conversation.settle(3, { type: "input", status: "done", entry: 3 });
   await new Promise((resolve) => setTimeout(resolve, 20));
+});
+test("a placed busy plan job notice replaces its pending chip", async () => {
+  const conversation = new FakeCancelConversation();
+  const session = new DurableTaskAgentSession(
+    "taskjobplacement",
+    { abortSubmission: async () => "aborted" } as never,
+    conversation as never,
+  );
+  const jobChipIds = (snapshot: Awaited<ReturnType<DurableTaskAgentSession["snapshot"]>>) =>
+    buildChatTimeline({
+      messages: snapshot.messages,
+      activity: snapshot.activity,
+      liveTools: [],
+      draftText: snapshot.draft.text,
+      draftThinking: snapshot.draft.thinking,
+      draftThinkingAt: null,
+      steers: snapshot.steers ?? [],
+      queue: snapshot.queue ?? [],
+      optimistic: [],
+    }).flatMap((item) =>
+      item.kind === "message" &&
+      (item.message.notice?.kind === "job" ||
+        item.message.notice?.kind === JOB_NOTICE_ENTRY_KIND)
+        ? [item.message.id]
+        : [],
+    );
+  await session.send("start the run");
+  await session.submitJobNotice(
+    "[background job j12 finished] j12 exited 0 after 12s: job one finished",
+  );
+  const pending = await session.snapshot();
+  const queued = pending.queue ?? [];
+  assert.equal(queued.length, 1);
+  const key = queued[0]?.key;
+  assert.ok(key);
+  assert.deepEqual(jobChipIds(pending), [`m-${key}`]);
+  const submitted = conversation.submissions[1]?.submission as {
+    entry: { kind: string; data: Record<string, unknown> };
+  };
+  assert.equal(submitted.entry.data.queueKey, key);
+  conversation.entries.push({
+    id: 2,
+    conversationId: 1,
+    kind: submitted.entry.kind,
+    data: submitted.entry.data,
+  } as unknown as EntryRecord);
+  const placing = await session.snapshot();
+  assert.equal(placing.queue?.length, 1);
+  assert.deepEqual(jobChipIds(placing), [`m-${key}`]);
+  conversation.settle(2, { type: "input", status: "done", entry: 2 });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const reloaded = await session.snapshot();
+  assert.equal(reloaded.queue?.length ?? 0, 0);
+  assert.deepEqual(jobChipIds(reloaded), [`m-${key}`]);
 });
 test("moving a queued follow-up to a steer does not resend one already placed", async () => {
   const conversation = new FakeCancelConversation();

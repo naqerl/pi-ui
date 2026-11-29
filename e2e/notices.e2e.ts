@@ -31,9 +31,9 @@ const rawBubbles = (browser: Page) =>
           /\[background job|MCP event data follows/.test(node.textContent ?? ""),
       ).length,
   );
-const jobNotice = (browser: Page) =>
+const jobNoticeCount = (browser: Page) =>
   browser.evaluate(
-    () => document.querySelector('[data-testid="chat-notice"][data-notice-kind="job"]') !== null,
+    () => document.querySelectorAll('[data-testid="chat-notice"][data-notice-kind="job"]').length,
   );
 type ChatState = {
   run?: string;
@@ -53,7 +53,7 @@ describe("notice policy against one shared app", { serial: true }, () => {
   beforeEach(async ({ browser }) => {
     await browser.unrouteAll();
   });
-  test("a finished job shows only on the activity page with its details", async ({
+  test("a finished job is one chip in chat and one row on the activity page", async ({
     app,
     browser,
     screen,
@@ -63,18 +63,10 @@ describe("notice policy against one shared app", { serial: true }, () => {
     const marker = `notice-output-${Date.now()}`;
     await screen.getByRole("textbox", "Message").fill(`JOBSTART sleep 1; echo ${marker}; exit 4`);
     await screen.getByRole("button", "Send").tap();
-    await app.open("/activity");
-    await expect
-      .poll(
-        async () =>
-          (await jobRows(browser)).some(
-            (summary) => summary.includes(marker) && summary.includes("failed ✗ exit 4"),
-          ),
-        { timeout: 25000 },
-      )
-      .toBe(true);
+    await expect.poll(() => jobNoticeCount(browser), { timeout: 25000 }).toBe(1);
+    expect(await rawBubbles(browser)).toBe(0);
     await app.open("/");
-    await expect.poll(() => jobNotice(browser), { timeout: 10000 }).toBe(false);
+    await expect.poll(() => jobNoticeCount(browser), { timeout: 10000 }).toBe(1);
     expect(await rawBubbles(browser)).toBe(0);
     await app.open("/activity");
     await expect
