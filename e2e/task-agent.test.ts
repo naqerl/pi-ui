@@ -6,6 +6,7 @@ import { after, before, test } from "node:test";
 import { createModels } from "@earendil-works/pi-ai";
 import type { EntryRecord, SubmissionDraft } from "@earendil-works/pi-durable";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
+import { buildChatTimeline } from "../src/client/chat-timeline.js";
 import { createJobTools } from "../src/server/job-tools.js";
 import { MediaStore } from "../src/server/media.js";
 import { SnapshotCache, SnapshotController } from "../src/server/memory/snapshot.js";
@@ -1210,8 +1211,10 @@ async function nextRunState(
 class FakeCancelConversation {
   private calls = 0;
   private readonly waiters = new Map<number, (value: unknown) => void>();
+  readonly drafts: unknown[] = [];
 
-  async submit() {
+  async submit(draft?: unknown) {
+    this.drafts.push(draft);
     const id = ++this.calls;
     const wait = new Promise((resolve) => this.waiters.set(id, resolve));
     return {
@@ -1290,6 +1293,66 @@ test("a busy plan keeps job notices as chips and merges consecutive ones", async
   conversation.settle(2, { type: "input", status: "done", entry: 2 });
   conversation.settle(3, { type: "input", status: "done", entry: 3 });
   await new Promise((resolve) => setTimeout(resolve, 20));
+});
+
+test("a busy plan's placed job chip keeps the pending key, so only one chip shows", async () => {
+  const conversation = new FakeCancelConversation();
+  const session = new DurableTaskAgentSession(
+    "taskjobkey",
+    { abortSubmission: async () => "aborted" } as never,
+    conversation as never,
+  );
+
+  await session.send("start the run");
+  const notice = [
+    "[background job j1 finished] j1 exited 0 after 1s: build",
+    "It printed nothing.",
+    "Read more with job_output id=j1.",
+  ].join("\n");
+  await session.submitJobNotice(notice);
+  const item = (await session.snapshot()).queue?.[0];
+  assert.ok(item);
+  const key = item.key;
+  assert.ok(key);
+
+  const draft = conversation.drafts[1] as
+    | { entry?: { data?: { text?: string; queueKey?: string } } }
+    | undefined;
+  assert.equal(draft?.entry?.data?.queueKey, key, "the submitted entry carries the queue key");
+  const text = draft?.entry?.data?.text ?? "";
+  const placed = buildTranscript([
+    {
+      id: 2,
+      conversationId: 1,
+      kind: JOB_NOTICE_ENTRY_KIND,
+      data: draft?.entry?.data,
+      model: [{ role: "user", content: text, timestamp: "2026-01-01T00:00:00.000Z" }],
+    } as unknown as EntryRecord,
+  ]).messages[0];
+  assert.ok(placed);
+  assert.equal(placed.id, `m-${key}`);
+  assert.equal(placed.notice?.kind, "job");
+
+  const rows = buildChatTimeline({
+    messages: [placed],
+    activity: [],
+    liveTools: [],
+    draftText: "",
+    draftThinking: "",
+    draftThinkingAt: null,
+    steers: [],
+    queue: [item],
+    optimistic: [],
+  });
+  assert.deepEqual(
+    rows.map((row) => (row.kind === "message" ? row.message.id : row.activity.id)),
+    [`m-${key}`],
+    "the pending chip retires as its placed copy arrives instead of showing twice",
+  );
+
+  conversation.settle(2, { type: "input", status: "done", entry: 2 });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal((await session.snapshot()).queue?.length, 0);
 });
 
 test("moving a queued follow-up to a steer does not resend one already placed", async () => {

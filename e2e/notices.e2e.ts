@@ -37,9 +37,9 @@ const rawBubbles = (browser: Page) =>
       ).length,
   );
 
-const jobNotice = (browser: Page) =>
+const jobChips = (browser: Page) =>
   browser.evaluate(
-    () => document.querySelector('[data-testid="chat-notice"][data-notice-kind="job"]') !== null,
+    () => document.querySelectorAll('[data-testid="chat-notice"][data-notice-kind="job"]').length,
   );
 
 type ChatState = {
@@ -60,7 +60,7 @@ describe("notice policy against one shared app", { serial: true }, () => {
     await browser.unrouteAll();
   });
 
-  test("a finished job shows only on the activity page with its details", async ({
+  test("a finished job shows one chat chip and one activity row with its details", async ({
     app,
     browser,
     screen,
@@ -82,17 +82,30 @@ describe("notice policy against one shared app", { serial: true }, () => {
       )
       .toBe(true);
 
-    // The result never becomes a chat notice or a user message.
+    await expect
+      .poll(
+        async () => (await jobRows(browser)).filter((summary) => summary.includes(marker)).length,
+        { timeout: 10_000 },
+      )
+      .toBe(1);
+
+    // The result enters the chat once, as a notice chip, and stays out of user bubbles.
     await app.open("/");
-    await expect.poll(() => jobNotice(browser), { timeout: 10_000 }).toBe(false);
+    await expect.poll(() => jobChips(browser), { timeout: 10_000 }).toBe(1);
+    expect(await rawBubbles(browser)).toBe(0);
+
+    // A reload rebuilds the same chip from durable, never a second copy.
+    await browser.reload();
+    await expect.poll(() => jobChips(browser), { timeout: 15_000 }).toBe(1);
     expect(await rawBubbles(browser)).toBe(0);
 
     await app.open("/activity");
     await expect
-      .poll(async () => (await jobRows(browser)).some((summary) => summary.includes(marker)), {
-        timeout: 10_000,
-      })
-      .toBe(true);
+      .poll(
+        async () => (await jobRows(browser)).filter((summary) => summary.includes(marker)).length,
+        { timeout: 10_000 },
+      )
+      .toBe(1);
     const failedJobClasses = await browser.evaluate((text) => {
       const row = [...document.querySelectorAll<HTMLElement>('[data-testid="activity-job"]')].find(
         (node) => node.textContent?.includes(text),
