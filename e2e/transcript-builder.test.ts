@@ -10,6 +10,7 @@ import {
 import {
   buildTranscript,
   INTERRUPTED_RUN_RESTART_NOTE,
+  JOB_NOTICE_ENTRY_KIND,
   TranscriptBuilder,
 } from "../src/server/session.js";
 const diagramId = "abcdefghij";
@@ -231,5 +232,61 @@ test("a reset hides everything the transcript showed before it", () => {
   assert.equal(
     transcript.messages.some((message) => message.kind === "session-reset"),
     true,
+  );
+});
+
+function jobText(id: string): string {
+  return [
+    `[background job ${id} finished] ${id} exited 0 after 12s: build`,
+    "Command: npm run build",
+    "Last output:",
+    "```",
+    "built in 3.21s",
+    "```",
+    `Read more with job_output id=${id}.`,
+  ].join("\n");
+}
+
+test("a finished job is one chat chip plus its activity row, and a reload keeps one chip", () => {
+  const text = jobText("j21");
+  const entries = [
+    {
+      id: 21,
+      kind: JOB_NOTICE_ENTRY_KIND,
+      data: { text, queueKey: "queue-job-21", createdAt: "2026-01-01T00:00:00.000Z" },
+      model: [{ role: "user", content: text, timestamp: "2026-01-01T00:00:00.000Z" }],
+    },
+  ] as unknown as EntryRecord[];
+
+  for (const transcript of [buildTranscript(entries), buildTranscript(entries)]) {
+    const chips = transcript.messages.filter((message) => message.notice?.kind === "job");
+    assert.equal(chips.length, 1, "the notice enters the chat once, also after a reload");
+    assert.equal(chips[0]?.id, "m-queue-job-21");
+    assert.equal(chips[0]?.role, "system");
+    assert.equal(chips[0]?.text, text);
+    const jobs = transcript.activity.filter((item) => item.kind === "job");
+    assert.equal(jobs.length, 1, "the activity page keeps its job row");
+    assert.equal(jobs[0]?.id, "j-21");
+  }
+});
+
+test("a legacy user-role job result becomes the same chip instead of a bubble", () => {
+  const text = jobText("j22");
+  const transcript = buildTranscript([
+    {
+      id: 22,
+      kind: UserEntry.kind,
+      model: [{ role: "user", content: text, timestamp: "2026-01-01T00:00:00.000Z" }],
+    },
+  ] as unknown as EntryRecord[]);
+
+  assert.equal(transcript.messages.length, 1);
+  assert.equal(transcript.messages[0]?.id, "m-22");
+  assert.equal(transcript.messages[0]?.role, "system");
+  assert.equal(transcript.messages[0]?.notice?.kind, "job");
+  const jobs = transcript.activity.filter((item) => item.kind === "job");
+  assert.deepEqual(
+    jobs.map((item) => item.id),
+    ["j-22"],
   );
 });

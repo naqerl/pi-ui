@@ -848,11 +848,20 @@ export class TranscriptBuilder {
       if (!isRecord(entry.data) || typeof entry.data.text !== "string") return;
       const notice = parseNotice(entry.data.text);
       if (notice === null || notice.kind !== "job") return;
+      const timestamp = entryTimestamp(entry.data);
+      this.emit({
+        id: entryMessageId(entry),
+        role: "system",
+        text: entry.data.text,
+        timestamp,
+        order: entry.id * 10000,
+        notice,
+      });
       this.emitActivity({
         kind: "job",
         id: `j-${entry.id}`,
         notice,
-        timestamp: entryTimestamp(entry.data),
+        timestamp,
         order: entry.id * 10000,
       });
       return;
@@ -1120,11 +1129,20 @@ export class TranscriptBuilder {
         const notice = parseNotice(text);
         if (notice?.kind === "mcp") this.latestMcpNoticeText = text;
         if (notice?.kind === "job") {
+          const timestamp = timestampOf(message);
+          this.emit({
+            id: `m-${entry.id}`,
+            role: "system",
+            text,
+            timestamp,
+            order: entry.id * 10000,
+            notice,
+          });
           this.emitActivity({
             kind: "job",
             id: `j-${entry.id}`,
             notice,
-            timestamp: timestampOf(message),
+            timestamp,
             order: entry.id * 10000,
           });
           return;
@@ -1557,13 +1575,13 @@ export async function appendOperatorNotice(
 export async function appendJobNotice(
   conversation: Conversation,
   text: string,
-): Promise<ActivityItem | undefined> {
+): Promise<BuiltTranscript> {
   const createdAt = new Date().toISOString();
   const entry = await conversation.commit(
     (tx) => tx.appendEntry(JobNoticeEntry, conversation.id, { data: { text, createdAt } }),
     SESSION_CONTEXT,
   );
-  return buildTranscript([entry]).activity[0];
+  return buildTranscript([entry]);
 }
 export async function appendAssistantError(
   conversation: Conversation,

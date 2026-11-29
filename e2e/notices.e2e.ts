@@ -31,9 +31,9 @@ const rawBubbles = (browser: Page) =>
           /\[background job|MCP event data follows/.test(node.textContent ?? ""),
       ).length,
   );
-const jobNotice = (browser: Page) =>
+const jobChips = (browser: Page) =>
   browser.evaluate(
-    () => document.querySelector('[data-testid="chat-notice"][data-notice-kind="job"]') !== null,
+    () => document.querySelectorAll('[data-testid="chat-notice"][data-notice-kind="job"]').length,
   );
 type ChatState = {
   run?: string;
@@ -53,7 +53,7 @@ describe("notice policy against one shared app", { serial: true }, () => {
   beforeEach(async ({ browser }) => {
     await browser.unrouteAll();
   });
-  test("a finished job shows only on the activity page with its details", async ({
+  test("a finished job shows one chat chip and one activity row with its details", async ({
     app,
     browser,
     screen,
@@ -73,15 +73,25 @@ describe("notice policy against one shared app", { serial: true }, () => {
         { timeout: 25000 },
       )
       .toBe(true);
+    await expect
+      .poll(
+        async () => (await jobRows(browser)).filter((summary) => summary.includes(marker)).length,
+        { timeout: 10000 },
+      )
+      .toBe(1);
     await app.open("/");
-    await expect.poll(() => jobNotice(browser), { timeout: 10000 }).toBe(false);
+    await expect.poll(() => jobChips(browser), { timeout: 10000 }).toBe(1);
+    expect(await rawBubbles(browser)).toBe(0);
+    await browser.reload();
+    await expect.poll(() => jobChips(browser), { timeout: 15000 }).toBe(1);
     expect(await rawBubbles(browser)).toBe(0);
     await app.open("/activity");
     await expect
-      .poll(async () => (await jobRows(browser)).some((summary) => summary.includes(marker)), {
-        timeout: 10000,
-      })
-      .toBe(true);
+      .poll(
+        async () => (await jobRows(browser)).filter((summary) => summary.includes(marker)).length,
+        { timeout: 10000 },
+      )
+      .toBe(1);
     const failedJobClasses = await browser.evaluate((text) => {
       const row = [...document.querySelectorAll<HTMLElement>('[data-testid="activity-job"]')].find(
         (node) => node.textContent?.includes(text),
