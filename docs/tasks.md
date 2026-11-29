@@ -180,9 +180,15 @@ sentence, so the way out is a message, not a settings menu.
 
 ## Body shape
 
-A planned body is a specification in four sections, in this order: `## Goal` (one sentence — the
-outcome), `## Requirements` (numbered invariants, each naming the check that covers it),
-`## Scenarios` (Gherkin — copied from the project's `features/*.feature` vocabulary when it has one,
-written out when it does not) and `## Architecture` (one bullet per module: path and what changes).
-The plan prompt states the rule and `e2e/task-agent.test.ts` pins it; `edit_task` accepts any body,
-because a plan saves skeletons on the way to the shape.
+A planned body opens with an intent quartet, then the specification, in this order: `## Problem`
+(one to three lines at most — what is wrong today and who feels it, in the operator's words),
+`## Rationale` (one to three lines at most — why this approach beats the obvious alternative and what
+it costs), `## Solution` (one to three lines at most — the change in plain terms, the shape of it rather
+than its implementation) and `## Goal` (one sentence — the outcome). The quartet is mandatory for every
+planned body, including a one-line chore, and it describes intent, not mechanics: no file paths, step
+lists, code or diffs. The detail belongs in `## Requirements` (numbered invariants, each naming the
+check that covers it), `## Scenarios` (Gherkin — copied from the project's `features/*.feature`
+vocabulary when it has one, written out when it does not) and `## Architecture` (one bullet per module:
+path and what changes). The plan prompt states the rule and `e2e/task-agent.test.ts` pins it;
+`edit_task` accepts any body, because a plan saves skeletons on the way to the shape, and bodies
+written before this change keep working with no migration.

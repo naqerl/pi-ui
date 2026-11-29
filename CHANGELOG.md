@@ -5,6 +5,10 @@
 - Every dashboard widget opens full screen from a maximize control in its card header. The overlay covers the viewport under one thin header with a single minimize control, the body scrolls, a sparkline fills the height it is given, and the overlay closes on minimize, Escape or the browser's back button. Card geometry (`chart.height`, spans and saved grid slots) is untouched. (fullscreen)
 - Bots are first class: a durable bot store keeps each bot's name, system prompt, tool allowance and its own billion-context conversation, its chat runs on the same core as the plan chat, the dashboard lists every bot and opens its chat from the card, and the Job hunter bot ships as a declared definition that proposes tasks instead of creating them. (bfya, nkm4)
 
+### Changed
+
+- A planned body is now a seven-section specification: the intent quartet `## Problem`, `## Rationale`, `## Solution` and `## Goal` opens it, and `## Requirements`, `## Scenarios` and `## Architecture` carry the detail. The quartet is mandatory, including for a one-line chore, and Problem, Rationale and Solution stay one line each. (c6zc)
+
 ### Fixed
 
 - An object-form sparkline series keeps its null slots, so a projection is drawn on the days it names instead of sliding onto the days that carry a value. (pt3f)
