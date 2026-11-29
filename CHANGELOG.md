@@ -7,6 +7,10 @@
 - A model request that was in flight when the host died is no longer resent on open: the attempt is charged to `settings.retry`, and with no retry left the run ends with `pi.live.runFailure` reason `interrupted` instead of being resumed.
 - A task that hits `settings.restartLimit` now ends instead of parking, surfacing as a tool error result, a compaction failure, a run failure reason `restart_limit`, or a `task_interrupted` report.
 
+### Fixed
+
+- A finished background job shows exactly one notice chip where its result entered the chat, while its row stays on the activity page and a reload does not duplicate the chip. The model is still told once.
+
 ## 1.12.1
 
 ### Added

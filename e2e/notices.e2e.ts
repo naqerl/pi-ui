@@ -53,7 +53,7 @@ describe("notice policy against one shared app", { serial: true }, () => {
   beforeEach(async ({ browser }) => {
     await browser.unrouteAll();
   });
-  test("a finished job shows only on the activity page with its details", async ({
+  test("a finished job shows one chat chip and its activity row with details", async ({
     app,
     browser,
     screen,
@@ -74,8 +74,20 @@ describe("notice policy against one shared app", { serial: true }, () => {
       )
       .toBe(true);
     await app.open("/");
-    await expect.poll(() => jobNotice(browser), { timeout: 10000 }).toBe(false);
+    await expect.poll(() => jobNotice(browser), { timeout: 10000 }).toBe(true);
+    const chipCount = await browser.evaluate(
+      () => document.querySelectorAll('[data-testid="chat-notice"][data-notice-kind="job"]').length,
+    );
+    expect(chipCount).toBe(1);
     expect(await rawBubbles(browser)).toBe(0);
+    await browser.reload();
+    await expect.poll(() => jobNotice(browser), { timeout: 10000 }).toBe(true);
+    expect(
+      await browser.evaluate(
+        () =>
+          document.querySelectorAll('[data-testid="chat-notice"][data-notice-kind="job"]').length,
+      ),
+    ).toBe(1);
     await app.open("/activity");
     await expect
       .poll(async () => (await jobRows(browser)).some((summary) => summary.includes(marker)), {

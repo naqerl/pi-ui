@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ChatService } from "../src/server/chat-service.js";
-import { TASK_DECISION_ENTRY_KIND } from "../src/server/session.js";
+import { JOB_NOTICE_ENTRY_KIND, TASK_DECISION_ENTRY_KIND } from "../src/server/session.js";
 import type { DurableRunFacts } from "../src/shared/run-health.js";
-import type { StreamMessageDone } from "../src/shared/types.js";
+import type { StreamActivity, StreamMessageDone, StreamNotice } from "../src/shared/types.js";
 type InternalChat = {
   runState: string;
   queued: Map<string, unknown>;
   durableRunFacts(): Promise<DurableRunFacts>;
-  handleEvent(event: { type: "run_end" }): Promise<void>;
+  handleEvent(event: unknown): Promise<void>;
   drainQueuedInputs(facts?: DurableRunFacts): Promise<void>;
 };
 function makeChat(facts: DurableRunFacts) {
@@ -128,6 +128,54 @@ test("an approval chip is pushed when its entry is placed, before the run ends",
         }
       | undefined;
     assert.equal(notice?.proposalId, "p1");
+  } finally {
+    await chat.close();
+  }
+});
+const jobText =
+  "[background job j3 finished] j3 exited 0 after 12s: build\n" +
+  "Command: npm run build\n" +
+  "It printed nothing.\nRead more with job_output id=j3.";
+function jobEntry(id: number) {
+  return {
+    id,
+    conversationId: 1,
+    kind: JOB_NOTICE_ENTRY_KIND,
+    data: { text: jobText, createdAt: "2026-11-11T00:00:00.000Z" },
+    model: [{ role: "user", content: jobText, timestamp: "2026-11-11T00:00:00.000Z" }],
+  };
+}
+test("a placed job notice pushes one chip through message_end", async () => {
+  const { chat, internal, frames } = makeChat({ run: true, inbox: 0, submitting: 0 });
+  try {
+    await internal.handleEvent({ type: "message_end", entry: jobEntry(51) });
+    const chips = frames
+      .filter((frame) => frame.event === "message.done")
+      .map((frame) => (frame.data as StreamMessageDone).message)
+      .filter((message) => message?.notice?.kind === "job");
+    assert.equal(chips.length, 1);
+    assert.equal(chips[0]?.id, "m-51");
+    assert.equal(chips[0]?.role, "system");
+  } finally {
+    await chat.close();
+  }
+});
+test("an appended job notice pushes one chip and keeps its activity row", async () => {
+  const { chat, internal, frames } = makeChat({ run: true, inbox: 0, submitting: 0 });
+  try {
+    await internal.handleEvent({ type: "entry_appended", entry: jobEntry(52) });
+    const chips = frames
+      .filter((frame) => frame.event === "notice")
+      .map((frame) => (frame.data as StreamNotice).message)
+      .filter((message) => message.notice?.kind === "job");
+    assert.equal(chips.length, 1);
+    assert.equal(chips[0]?.id, "m-52");
+    const activities = frames
+      .filter((frame) => frame.event === "activity")
+      .map((frame) => (frame.data as StreamActivity).activity)
+      .filter((activity) => activity.kind === "job");
+    assert.equal(activities.length, 1);
+    assert.equal(activities[0]?.id, "j-52");
   } finally {
     await chat.close();
   }
