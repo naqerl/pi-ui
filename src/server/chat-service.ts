@@ -2413,9 +2413,15 @@ export class ChatService {
     }
   }
   async recordNotice(text: string): Promise<void> {
-    const activity = await appendJobNotice(this.conversation, text);
-    if (activity === undefined) return;
-    this.hub.broadcast({ event: "activity", data: { activity } satisfies StreamActivity });
+    const transcript = await appendJobNotice(this.conversation, text);
+    const message = transcript.messages[0];
+    const activity = transcript.activity[0];
+    if (message !== undefined) {
+      this.hub.broadcast({ event: "notice", data: { message } satisfies StreamNotice });
+    }
+    if (activity !== undefined) {
+      this.hub.broadcast({ event: "activity", data: { activity } satisfies StreamActivity });
+    }
   }
   async recordMemoryWrite(record: MemoryWriteRecord): Promise<void> {
     const message = await appendMemoryWriteNotice(this.conversation, record);
@@ -2813,7 +2819,8 @@ export class ChatService {
           event.entry.kind === DELEGATE_NOTICE_ENTRY_KIND ||
           event.entry.kind === MEMORY_DELTA_ENTRY_KIND ||
           event.entry.kind === TASK_DECISION_ENTRY_KIND ||
-          event.entry.kind === IDLE_NUDGE_ENTRY_KIND
+          event.entry.kind === IDLE_NUDGE_ENTRY_KIND ||
+          event.entry.kind === JOB_NOTICE_ENTRY_KIND
         ) {
           const placedMessage = buildTranscript([event.entry], this.mediaRef, this.diagramRevision)
             .messages[0];
@@ -2934,13 +2941,16 @@ export class ChatService {
       }
       case "entry_appended":
         if (event.entry.kind === JOB_NOTICE_ENTRY_KIND) {
-          const activity = buildTranscript([event.entry]).activity[0];
-          if (activity !== undefined) {
-            this.hub.broadcast({
-              event: "activity",
-              data: { activity } satisfies StreamActivity,
-            });
-          }
+          const transcript = buildTranscript([event.entry]);
+          const message = transcript.messages[0];
+          const activity = transcript.activity[0];
+          const frames: Array<
+            | { event: "notice"; data: StreamNotice }
+            | { event: "activity"; data: StreamActivity }
+          > = [];
+          if (message !== undefined) frames.push({ event: "notice", data: { message } });
+          if (activity !== undefined) frames.push({ event: "activity", data: { activity } });
+          if (frames.length > 0) this.hub.broadcast(frames);
           return;
         }
         if (event.entry.kind === STEER_ENTRY_KIND) {

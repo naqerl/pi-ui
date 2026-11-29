@@ -23,6 +23,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { diagramPartFromDetails, parseDiagramDetails } from "../shared/diagrams.js";
 import { parseMemoryToolDetails } from "../shared/memory.js";
 import {
+  type ChatNotice,
   isMcpEventEcho,
   type MemoryDeltaDetails,
   type MemoryDeltaTopic,
@@ -94,6 +95,7 @@ const VersionUpdateEntry = defineEntry<{
 const JobNoticeEntry = defineEntry<{
   text: string;
   createdAt: string;
+  queueKey?: string;
 }>("ui.job-notice");
 export const JOB_NOTICE_ENTRY_KIND = JobNoticeEntry.kind;
 const DelegateNoticeEntry = defineEntry<{
@@ -848,13 +850,7 @@ export class TranscriptBuilder {
       if (!isRecord(entry.data) || typeof entry.data.text !== "string") return;
       const notice = parseNotice(entry.data.text);
       if (notice === null || notice.kind !== "job") return;
-      this.emitActivity({
-        kind: "job",
-        id: `j-${entry.id}`,
-        notice,
-        timestamp: entryTimestamp(entry.data),
-        order: entry.id * 10000,
-      });
+      this.emitJobNotice(entry, notice, entry.data.text, entryTimestamp(entry.data));
       return;
     }
     if (kind === McpNoticeEntry.kind) {
@@ -1120,13 +1116,7 @@ export class TranscriptBuilder {
         const notice = parseNotice(text);
         if (notice?.kind === "mcp") this.latestMcpNoticeText = text;
         if (notice?.kind === "job") {
-          this.emitActivity({
-            kind: "job",
-            id: `j-${entry.id}`,
-            notice,
-            timestamp: timestampOf(message),
-            order: entry.id * 10000,
-          });
+          this.emitJobNotice(entry, notice, text, timestampOf(message));
           return;
         }
         this.emit({
@@ -1373,6 +1363,29 @@ export class TranscriptBuilder {
     this.replaceMessage(this.resetMessage, updated);
     this.resetMessage = updated;
   }
+  private emitJobNotice(
+    entry: EntryRecord,
+    notice: Extract<ChatNotice, { kind: "job" }>,
+    text: string,
+    timestamp: string,
+  ): void {
+    const order = entry.id * 10000;
+    this.emit({
+      id: entryMessageId(entry),
+      role: "system",
+      text,
+      timestamp,
+      order,
+      notice,
+    });
+    this.emitActivity({
+      kind: "job",
+      id: `j-${entry.id}`,
+      notice,
+      timestamp,
+      order,
+    });
+  }
   private emit(message: ChatMessage): void {
     this.messages.splice(firstOrderAbove(this.messages, message.order), 0, message);
   }
@@ -1557,13 +1570,13 @@ export async function appendOperatorNotice(
 export async function appendJobNotice(
   conversation: Conversation,
   text: string,
-): Promise<ActivityItem | undefined> {
+): Promise<BuiltTranscript> {
   const createdAt = new Date().toISOString();
   const entry = await conversation.commit(
     (tx) => tx.appendEntry(JobNoticeEntry, conversation.id, { data: { text, createdAt } }),
     SESSION_CONTEXT,
   );
-  return buildTranscript([entry]).activity[0];
+  return buildTranscript([entry]);
 }
 export async function appendAssistantError(
   conversation: Conversation,
