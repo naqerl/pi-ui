@@ -1539,7 +1539,7 @@ export class McpRuntime {
   private signatures: Record<string, string>;
   private readonly timeouts: Record<string, number>;
   private reloading: Promise<McpReloadResult> | undefined;
-  private registry: Parameters<DurableExtensionShim["install"]>[0] | undefined;
+  private readonly registries = new Set<Parameters<DurableExtensionShim["install"]>[0]>();
   private readonly channels = new Map<string, McpServerChannel>();
   private readonly protocolConnections = new Set<ProtocolConnection>();
   /**
@@ -3574,9 +3574,19 @@ export class McpRuntime {
     }
   }
 
+  /** The registries a reload must refresh: every session that installed this runtime. */
+  private reinstallRegistries(): void {
+    for (const registry of this.registries) this.shim.install(registry);
+  }
+
   install(registry: Parameters<DurableExtensionShim["install"]>[0]): void {
-    this.registry = registry;
+    this.registries.add(registry);
     this.shim.install(registry);
+  }
+
+  /** Stop refreshing a session's registry once it has closed. */
+  uninstall(registry: Parameters<DurableExtensionShim["install"]>[0]): void {
+    this.registries.delete(registry);
   }
 
   /**
@@ -3762,10 +3772,10 @@ export class McpRuntime {
 
     this.currentNames = [...next.configuredNames];
     if (
-      this.registry !== undefined &&
+      this.registries.size > 0 &&
       (added.length > 0 || removed.length > 0 || changed.length > 0)
     ) {
-      this.shim.install(this.registry);
+      this.reinstallRegistries();
     }
     const subscriptions = await this.reconcileDeclarations();
     errors.push(...subscriptions.errors);

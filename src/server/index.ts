@@ -445,6 +445,7 @@ const taskAgents = new TaskAgentManager({
   models: catalog.runtime,
   model: catalog.model,
   media,
+  mcp: boot.mcp,
   store: taskStore,
   publish: (ledger) => {
     taskBridge.publish(ledger);

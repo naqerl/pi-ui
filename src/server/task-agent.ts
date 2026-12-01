@@ -26,6 +26,7 @@ import {
   hook,
   type LiveState,
   type ModelRef,
+  type Registry,
   type Submission,
   type ToolExecutionResult,
   type ToolHookCall,
@@ -458,6 +459,11 @@ export interface TaskAgentManagerOptions {
   readonly memory?: TaskAgentMemory;
   /** Background jobs shared with the chat, so a handed-off plan command reports back. */
   readonly jobs?: JobManager;
+  /** The shared MCP runtime, so the plan session can call the scribe review tools and mcp_events. */
+  readonly mcp?: {
+    install(registry: Registry<ToolRegistration>): void;
+    uninstall?(registry: Registry<ToolRegistration>): void;
+  };
   /** Tests inject a fake session instead of opening a durable harness. */
   readonly openSession?: (taskId: string, manager: TaskAgentManager) => Promise<TaskAgentSession>;
   /** Forward session frames onto the main /api/stream so the browser can reuse that EventSource. */
@@ -498,6 +504,19 @@ export function selectTaskAgentMemoryTools<T extends { name: string }>(tools: re
     (tool) =>
       TASK_AGENT_MEMORY_TOOL_SET.has(tool.name) && !TASK_AGENT_FORBIDDEN_TOOL_SET.has(tool.name),
   );
+}
+
+/**
+ * The plan session also gets the scribe server's review tools and the event tool.
+ * Every other MCP server stays out, so installing web or hub tools cannot leak in.
+ */
+export function selectPlanMcpTools<T extends { name: string }>(tools: readonly T[]): T[] {
+  return tools.filter((tool) => tool.name === "mcp_events" || tool.name.startsWith("scribe__"));
+}
+
+/** The whole plan tool list: the allow-listed plan tools plus the scribe review loop. */
+export function selectPlanTools<T extends { name: string }>(tools: readonly T[]): T[] {
+  return [...selectTaskAgentTools(tools), ...selectPlanMcpTools(tools)];
 }
 
 export interface PlanPromptFingerprintOptions {
@@ -755,6 +774,8 @@ export interface TaskAgentInstructionOptions {
   readonly attachmentCount?: number;
   /** False when the plan model cannot take image blocks. */
   readonly imagesInContext?: boolean;
+  /** False when the plan session was not offered the scribe review tools. */
+  readonly scribeEnabled?: boolean;
 }
 
 function taskAttachmentsPrompt(
@@ -943,6 +964,14 @@ Skills:
 - Memory is disabled for this server, so no memory block was injected and no memory tools are installed. Do not claim to have read or written memory.
 - Skills are listed in the prompt above with absolute paths such as /home/pi/.agents/skills/<name>/SKILL.md and the project's /path/to/repo/.agents/skills/<name>/SKILL.md. Read a skill's SKILL.md before following it. The main chat authors skills (skills-meta), so a skill can be newer than that list: when the work looks skill-shaped, ls or grep the skills directories instead of assuming the list is complete.
 - Project guidance lives in the repository's AGENTS.md.`;
+  const scribePolicy =
+    options.scribeEnabled === true
+      ? `- **Plan review on the Scribe.** Submit the finished plan with the scribe review_submit tool (scribe__review_submit) and record the returned topic_id in this task's body with edit_task, so a later session can continue the same topic.
+- Subscribe to review.annotation with mcp_events as {server: "scribe", name: "review.annotation", arguments: {topic_id}}. That writes the declaration to subscriptions.json, so the stream survives a restart.
+- When a review.annotation event arrives, fetch its pdf_url, convert its pages to PNG with pdftoppm or mutool when the sandbox has one, say what you read before revising the body with edit_task, then submit the revision with the scribe review_replace tool (scribe__review_replace) and the same topic_id.
+- Never claim to have read ink you could not open. With no PDF rasteriser, ask the operator what the annotation says instead of guessing, and never report an approval the operator did not give.
+`
+      : "";
   return `${base}
 
 You are a planning agent for a single task in pi-ui (id: ${task.id}).
@@ -971,7 +1000,7 @@ ${look}- You have additional tools, edit_task, propose_task, task_list, task_vie
 - Never re-ask an answered question. If a set was dismissed, decide it yourself.
 - Do not change the task's status. The operator owns that.
 - Do not list or narrate your tool calls in the task body.
-${nameDraft}- Write the body as a specification in seven \`##\` sections, in this order: \`## Problem\`,
+${scribePolicy}${nameDraft}- Write the body as a specification in seven \`##\` sections, in this order: \`## Problem\`,
   \`## Rationale\`, \`## Solution\`, \`## Goal\`, \`## Requirements\`, \`## Scenarios\`,
   \`## Architecture\`.
 - **Problem** — one line, up to three at most: what is wrong today and who feels it, in the
@@ -1351,6 +1380,7 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     private readonly onRunError?: (input: RunErrorPushInput) => void | Promise<void>,
     private readonly markerStore?: RunMarkerStore,
     private readonly imagesSupported = true,
+    private readonly onClose?: () => void,
   ) {}
 
   private readonly mediaRef = (data: string, mimeType: string) =>
@@ -2274,6 +2304,7 @@ export class DurableTaskAgentSession implements TaskAgentSession {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.onClose?.();
     this.stopRequested = true;
     this.shuttingDown = true;
     void this.watch?.stop();
@@ -2293,6 +2324,7 @@ export class DurableTaskAgentSession implements TaskAgentSession {
   async shutdown(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.onClose?.();
     this.stopRequested = true;
     this.shuttingDown = true;
     void this.watch?.stop();
@@ -2837,15 +2869,6 @@ export class TaskAgentManager {
     if (memoryTools.length > 0) {
       registry.install(defineExtension({ name: "task-agent-memory-tools", tools: memoryTools }));
     }
-    const tools = selectTaskAgentTools(
-      registry
-        .snapshot()
-        .tools()
-        .map(({ tool }) => tool),
-    );
-    // The guard can only name tools the plan model is actually offered; the registry
-    // also holds job and memory tools that `selectTaskAgentTools` filters out.
-    repetitionGuard.setAvailable(tools.map((tool) => tool.name));
     const model: ModelRef | undefined =
       this.options.model === undefined
         ? undefined
@@ -2862,69 +2885,96 @@ export class TaskAgentManager {
       },
       SESSION_CONTEXT,
     );
-    const imagesInContext = this.planAcceptsImages();
-    const instructions = taskAgentInstructions(await this.resolveMemoryBase(true), task, {
-      memoryEnabled: this.planMemory() !== undefined,
-      attachmentCount: task.attachments?.length ?? 0,
-      imagesInContext,
-    });
-    const savedId = await readConversationId(currentPath);
-    let conversation: Conversation | undefined;
-    if (savedId !== undefined) {
-      conversation = (await harness.conversation(savedId, SESSION_CONTEXT)) ?? undefined;
-    }
-    if (conversation === undefined) {
-      conversation = await harness.createConversation(
-        {
-          ownership: { kind: "ownerless" },
-          agent: {
+    try {
+      this.options.mcp?.install(registry);
+      const available = registry
+        .snapshot()
+        .tools()
+        .map(({ tool }) => tool);
+      const tools = selectPlanTools(available);
+      const scribeEnabled = tools.some((tool) => tool.name.startsWith("scribe__"));
+      if (scribeEnabled) this.planScribe.add(taskId);
+      else this.planScribe.delete(taskId);
+      // The guard can only name tools the plan model is actually offered; the registry
+      // also holds job and memory tools that `selectTaskAgentTools` filters out.
+      repetitionGuard.setAvailable(tools.map((tool) => tool.name));
+      const imagesInContext = this.planAcceptsImages();
+      const instructions = taskAgentInstructions(await this.resolveMemoryBase(true), task, {
+        memoryEnabled: this.planMemory() !== undefined,
+        attachmentCount: task.attachments?.length ?? 0,
+        imagesInContext,
+        scribeEnabled,
+      });
+      const savedId = await readConversationId(currentPath);
+      let conversation: Conversation | undefined;
+      if (savedId !== undefined) {
+        conversation = (await harness.conversation(savedId, SESSION_CONTEXT)) ?? undefined;
+      }
+      if (conversation === undefined) {
+        conversation = await harness.createConversation(
+          {
+            ownership: { kind: "ownerless" },
+            agent: {
+              cwd: this.options.cwd,
+              instructions,
+              ...(model === undefined ? {} : { model }),
+              tools,
+              modelTools: tools,
+            },
+          },
+          SESSION_CONTEXT,
+        );
+        await writeConversationId(currentPath, conversation.id);
+      } else {
+        await conversation.configure(
+          {
             cwd: this.options.cwd,
             instructions,
             ...(model === undefined ? {} : { model }),
             tools,
+            modelTools: tools,
           },
-        },
-        SESSION_CONTEXT,
-      );
-      await writeConversationId(currentPath, conversation.id);
-    } else {
-      await conversation.configure(
-        {
-          cwd: this.options.cwd,
-          instructions,
-          ...(model === undefined ? {} : { model }),
-          tools,
-        },
-        SESSION_CONTEXT,
-      );
-    }
-    if (this.options.media !== undefined) {
-      try {
-        await syncTaskAttachments(conversation, task, this.options.media, imagesInContext);
-      } catch (error) {
-        console.error(`[task-agent] could not seed attachments for ${taskId}`, error);
+          SESSION_CONTEXT,
+        );
       }
+      if (this.options.media !== undefined) {
+        try {
+          await syncTaskAttachments(conversation, task, this.options.media, imagesInContext);
+        } catch (error) {
+          console.error(`[task-agent] could not seed attachments for ${taskId}`, error);
+        }
+      }
+      const session = new DurableTaskAgentSession(
+        taskId,
+        harness,
+        conversation,
+        questions,
+        this.options.onRunState,
+        this.options.relay === undefined
+          ? undefined
+          : (frame) => this.options.relay?.(taskId, frame),
+        this.options.media,
+        (finishedTaskId) => {
+          void this.planTurnNotifier.notifyTurn(finishedTaskId);
+        },
+        async (input) => {
+          await this.runErrorNotifier.deliver(input);
+        },
+        markerStore,
+        imagesInContext,
+        () => {
+          this.planScribe.delete(taskId);
+          this.options.mcp?.uninstall?.(registry);
+        },
+      );
+      session.attachRepetitionGuard(repetitionGuard);
+      await session.start();
+      return session;
+    } catch (error) {
+      this.planScribe.delete(taskId);
+      this.options.mcp?.uninstall?.(registry);
+      throw error;
     }
-    const session = new DurableTaskAgentSession(
-      taskId,
-      harness,
-      conversation,
-      questions,
-      this.options.onRunState,
-      this.options.relay === undefined ? undefined : (frame) => this.options.relay?.(taskId, frame),
-      this.options.media,
-      (finishedTaskId) => {
-        void this.planTurnNotifier.notifyTurn(finishedTaskId);
-      },
-      async (input) => {
-        await this.runErrorNotifier.deliver(input);
-      },
-      markerStore,
-      imagesInContext,
-    );
-    session.attachRepetitionGuard(repetitionGuard);
-    await session.start();
-    return session;
   }
 
   /** The plan agent's propose_task, with this manager as the submitter of the new draft's run. */
@@ -2939,6 +2989,8 @@ export class TaskAgentManager {
     });
   }
 
+  /** Tasks whose plan session was offered the scribe tools, for instruction refreshes. */
+  private readonly planScribe = new Set<string>();
   /** The plan keeps its own snapshot cache for instructions while tools share the chat's cache. */
   private readonly planSnapshot = new SnapshotCache();
 
@@ -3008,6 +3060,7 @@ export class TaskAgentManager {
           memoryEnabled: this.planMemory() !== undefined,
           attachmentCount: task.attachments?.length ?? 0,
           imagesInContext: this.planAcceptsImages(),
+          scribeEnabled: this.planScribe.has(taskId),
         }),
       );
     } catch (error) {
