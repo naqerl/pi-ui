@@ -29,7 +29,9 @@ import type {
 import { installBillionContextInline } from "./billion-context.js";
 import { botInputFromBody, botPatchFromBody } from "./bot-body.js";
 import { BotChatManager } from "./bot-chat.js";
+import { botAllowedTools } from "./bot-defaults.js";
 import { BotError } from "./bot-error.js";
+import type { BotDefinition } from "./bots.js";
 import { BotStore } from "./bots.js";
 import {
   ChatService,
@@ -478,6 +480,7 @@ const botChats = new BotChatManager({
   bots,
   tasks: taskBridge,
   models: catalog.runtime,
+  mcp: boot.mcp.shim,
   ...(catalog.model === undefined ? {} : { model: catalog.model }),
   onChange: () => dashboard.broadcast(),
 });
@@ -1012,6 +1015,11 @@ function botFailure(c: Context, error: unknown) {
   return c.text("Could not update the bot", 500);
 }
 
+/** A bot as the API serves it: the stored names plus the browser server's live tools. */
+function botView(bot: BotDefinition) {
+  return { ...bot, tools: botAllowedTools(bot, boot.mcp.shim.tools) };
+}
+
 app.post("/api/tasks", async (c) => {
   let body: unknown;
   try {
@@ -1414,7 +1422,7 @@ app.post("/api/tasks/:id/chat/error/dismiss", async (c) => {
   }
 });
 
-app.get("/api/bots", (c) => c.json({ bots: bots.list() }));
+app.get("/api/bots", (c) => c.json({ bots: bots.list().map(botView) }));
 
 app.post("/api/bots", async (c) => {
   let body: unknown;
@@ -1424,7 +1432,7 @@ app.post("/api/bots", async (c) => {
     return c.text("Expected a JSON body", 400);
   }
   try {
-    return c.json(await bots.create(botInputFromBody(body)), 201);
+    return c.json(botView(await bots.create(botInputFromBody(body))), 201);
   } catch (error) {
     return botFailure(c, error);
   }
@@ -1432,7 +1440,7 @@ app.post("/api/bots", async (c) => {
 
 app.get("/api/bots/:id", (c) => {
   const bot = bots.get(c.req.param("id"));
-  return bot === undefined ? c.text("Unknown bot", 404) : c.json(bot);
+  return bot === undefined ? c.text("Unknown bot", 404) : c.json(botView(bot));
 });
 
 app.patch("/api/bots/:id", async (c) => {
@@ -1445,7 +1453,7 @@ app.patch("/api/bots/:id", async (c) => {
   try {
     const bot = await bots.update(c.req.param("id"), botPatchFromBody(body));
     await botChats.reconfigure(bot.id);
-    return c.json(bot);
+    return c.json(botView(bot));
   } catch (error) {
     return botFailure(c, error);
   }
@@ -1472,6 +1480,14 @@ app.post("/api/bots/:id/chat", async (c) => {
       : "";
   try {
     return c.json(await botChats.send(c.req.param("id"), text), 202);
+  } catch (error) {
+    return botFailure(c, error);
+  }
+});
+
+app.post("/api/bots/:id/chat/reset", async (c) => {
+  try {
+    return c.json(await botChats.reset(c.req.param("id")));
   } catch (error) {
     return botFailure(c, error);
   }

@@ -50,6 +50,7 @@ import {
   recordStableId,
   subscriptionEnabled,
 } from "./mcp-subscriptions.js";
+import { sanitizeServerName, serverToolPrefix } from "./mcp-tool-name.js";
 
 const require = createRequire(import.meta.url);
 const ADAPTER_ENTRY = pathToFileURL(require.resolve("@realmikekelly/pi-mcp-adapter")).href;
@@ -729,12 +730,6 @@ function credentialsResult(name: string): CallToolResult {
   };
 }
 
-function sanitizeServerName(server: string): string {
-  return Array.from(server, (char) =>
-    /^[A-Za-z0-9_-]$/.test(char) ? char : `_${char.codePointAt(0)?.toString(16) ?? "0"}_`,
-  ).join("");
-}
-
 function originalToolName(server: string, tool: DurableExtensionTool): string {
   const label = tool.label ?? "";
   if (label.startsWith("MCP: ")) return label.slice(5);
@@ -746,7 +741,7 @@ function qualifiedTool(server: string, tool: DurableExtensionTool): DurableExten
   const original = originalToolName(server, tool).replace(/\./g, "_");
   return {
     ...tool,
-    name: `${sanitizeServerName(server)}__${original}`,
+    name: `${serverToolPrefix(server)}${original}`,
     label: `MCP: ${original}`,
   };
 }

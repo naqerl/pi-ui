@@ -17,7 +17,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import type { ActivityItem, BotSummary, ChatMessage } from "../shared/types.js";
 import { withConversationIdentity } from "./billion-context.js";
-import { botChatPaths, botConversationIdentity } from "./bot-defaults.js";
+import { botChatPaths, botConversationIdentity, botWorkspace } from "./bot-defaults.js";
 import { BotError } from "./bot-error.js";
 import { createBotToolGuard } from "./bot-guard.js";
 import { botTools } from "./bot-tools.js";
@@ -43,6 +43,8 @@ export interface BotChatManagerOptions {
   readonly tasks: TaskBridge;
   readonly models: ModelRuntime;
   readonly model?: Model<Api>;
+  /** The MCP runtime's shim; its installed tools are snapshotted at each session open. */
+  readonly mcp?: { readonly tools: readonly ToolRegistration[] };
   /** Called when a bot's working state or newest message changes. */
   readonly onChange?: () => void;
 }
@@ -194,6 +196,13 @@ class BotChatSession {
   async close(): Promise<void> {
     await this.harness.close(SESSION_CONTEXT).catch(() => undefined);
   }
+
+  /** Clear this bot's durable conversation, keeping the harness and its tool registry. */
+  async reset(): Promise<BotChatSnapshot> {
+    await this.conversation.reset(undefined, SESSION_CONTEXT);
+    this.error = undefined;
+    return this.snapshot();
+  }
 }
 
 /**
@@ -275,6 +284,11 @@ export class BotChatManager {
 
   async send(botId: string, text: string): Promise<BotChatSnapshot> {
     return (await this.session(botId)).send(text);
+  }
+
+  /** Clear one bot's conversation; no other bot and not the main chat is touched. */
+  async reset(botId: string): Promise<BotChatSnapshot> {
+    return (await this.session(botId)).reset();
   }
 
   /** Drop a stale prompt/model/tool config; the next request reopens the same transcript. */
@@ -363,11 +377,20 @@ export class BotChatManager {
   private async open(bot: BotDefinition): Promise<BotChatSession> {
     const paths = botChatPaths(this.options.dataDir, bot.id);
     await mkdir(paths.dir, { recursive: true });
+    const workspace = botWorkspace(this.options.dataDir, bot.id);
+    await mkdir(workspace, { recursive: true });
     const storage = await openNodeSqliteStorage(paths.databasePath);
     const registry = createRegistry<ToolRegistration>();
-    const tools = botTools(this.options.tasks);
+    // One snapshot per open: a definition PATCH reconfigures the session, and a
+    // browser server configured later is picked up by the next open.
+    const mcpTools = this.options.mcp?.tools ?? [];
+    const tools = botTools({
+      tasks: this.options.tasks,
+      workspace,
+      mcpTools,
+    });
     registry.install(defineExtension({ name: "bot-tools", tools }));
-    registry.install(createBotToolGuard(bot));
+    registry.install(createBotToolGuard(bot, { workspace, mcpTools }));
     const resolved = this.modelOf(bot);
     const model: ModelRef | undefined =
       resolved === undefined ? undefined : { provider: resolved.provider, modelId: resolved.id };
@@ -376,7 +399,7 @@ export class BotChatManager {
       {
         models: this.options.models as unknown as Parameters<typeof HarnessImpl.open>[1]["models"],
         registry,
-        env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? this.options.cwd }),
+        env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? workspace }),
         settings: taskAgentHarnessSettings(process.env, resolved?.contextWindow),
         onReport: (report) => console.error(`[bots] harness report (${report.kind})`, report.error),
       },
@@ -393,7 +416,7 @@ export class BotChatManager {
           {
             ownership: { kind: "ownerless" },
             agent: {
-              cwd: this.options.cwd,
+              cwd: workspace,
               instructions: bot.systemPrompt,
               ...(model === undefined ? {} : { model }),
               tools,
@@ -405,7 +428,7 @@ export class BotChatManager {
       } else {
         await conversation.configure(
           {
-            cwd: this.options.cwd,
+            cwd: workspace,
             instructions: bot.systemPrompt,
             ...(model === undefined ? {} : { model }),
             tools,
