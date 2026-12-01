@@ -107,12 +107,14 @@ const VersionUpdateEntry = defineEntry<{
 
 /**
  * A background job result. The agent-visible result is placed as this entry through an input, so
- * its model message is unchanged; a cancelled or `notify: false` result has no `model` part and is
- * only recorded for the activity page.
+ * its model message is unchanged; a cancelled or `notify: false` result has no `model` part. The
+ * entry renders as one chat chip and one activity-page row in both cases.
  */
 const JobNoticeEntry = defineEntry<{
   text: string;
   createdAt: string;
+  /** Set when the notice was queued, so its pending chip and placed chip share an id. */
+  queueKey?: string;
 }>("ui.job-notice");
 
 /** The entry kind a job result is placed as; the chat never renders it as a user message. */
@@ -1016,6 +1018,14 @@ export class TranscriptBuilder {
       if (!isRecord(entry.data) || typeof entry.data.text !== "string") return;
       const notice = parseNotice(entry.data.text);
       if (notice === null || notice.kind !== "job") return;
+      this.emit({
+        id: entryMessageId(entry),
+        role: "system",
+        text: entry.data.text,
+        timestamp: entryTimestamp(entry.data),
+        order: entry.id * 10_000,
+        notice,
+      });
       this.emitActivity({
         kind: "job",
         id: `j-${entry.id}`,
@@ -1289,9 +1299,17 @@ export class TranscriptBuilder {
       if (text.length > 0 || attachments.length > 0) {
         const notice = parseNotice(text);
         if (notice?.kind === "mcp") this.latestMcpNoticeText = text;
-        // Older conversations stored a job result as a normal user entry. Keep it out of the chat
-        // too, and show it where every other result of that run is shown.
+        // Older conversations stored a job result as a normal user entry. It gets the same
+        // chip and activity row as the entry kind every new result uses.
         if (notice?.kind === "job") {
+          this.emit({
+            id: entryMessageId(entry),
+            role: "system",
+            text,
+            timestamp: timestampOf(message),
+            order: entry.id * 10_000,
+            notice,
+          });
           this.emitActivity({
             kind: "job",
             id: `j-${entry.id}`,
@@ -1770,17 +1788,17 @@ export async function appendOperatorNotice(
   return buildTranscript([entry]).messages[0];
 }
 
-/** Records a job result the agent is not told about and returns its activity item. */
+/** Records a job result the agent is not told about and returns the rows it shows. */
 export async function appendJobNotice(
   conversation: Conversation,
   text: string,
-): Promise<ActivityItem | undefined> {
+): Promise<BuiltTranscript> {
   const createdAt = new Date().toISOString();
   const entry = await conversation.commit(
     (tx) => tx.appendEntry(JobNoticeEntry, conversation.id, { data: { text, createdAt } }),
     SESSION_CONTEXT,
   );
-  return buildTranscript([entry]).activity[0];
+  return buildTranscript([entry]);
 }
 
 export async function appendAssistantError(

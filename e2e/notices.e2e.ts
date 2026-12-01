@@ -37,9 +37,9 @@ const rawBubbles = (browser: Page) =>
       ).length,
   );
 
-const jobNotice = (browser: Page) =>
+const jobNoticeCount = (browser: Page) =>
   browser.evaluate(
-    () => document.querySelector('[data-testid="chat-notice"][data-notice-kind="job"]') !== null,
+    () => document.querySelectorAll('[data-testid="chat-notice"][data-notice-kind="job"]').length,
   );
 
 type ChatState = {
@@ -60,7 +60,7 @@ describe("notice policy against one shared app", { serial: true }, () => {
     await browser.unrouteAll();
   });
 
-  test("a finished job shows only on the activity page with its details", async ({
+  test("a finished job shows one chat chip and keeps its activity details", async ({
     app,
     browser,
     screen,
@@ -75,24 +75,29 @@ describe("notice policy against one shared app", { serial: true }, () => {
     await expect
       .poll(
         async () =>
-          (await jobRows(browser)).some(
+          (await jobRows(browser)).filter(
             (summary) => summary.includes(marker) && summary.includes("failed ✗ exit 4"),
-          ),
+          ).length,
         { timeout: 25_000 },
       )
-      .toBe(true);
+      .toBe(1);
 
-    // The result never becomes a chat notice or a user message.
+    // The result is one chip in the chat, never a raw user bubble.
     await app.open("/");
-    await expect.poll(() => jobNotice(browser), { timeout: 10_000 }).toBe(false);
+    await expect.poll(() => jobNoticeCount(browser), { timeout: 10_000 }).toBe(1);
     expect(await rawBubbles(browser)).toBe(0);
+
+    // A reload rebuilds the same durable chip exactly once.
+    await browser.reload();
+    await expect.poll(() => jobNoticeCount(browser), { timeout: 10_000 }).toBe(1);
 
     await app.open("/activity");
     await expect
-      .poll(async () => (await jobRows(browser)).some((summary) => summary.includes(marker)), {
-        timeout: 10_000,
-      })
-      .toBe(true);
+      .poll(
+        async () => (await jobRows(browser)).filter((summary) => summary.includes(marker)).length,
+        { timeout: 10_000 },
+      )
+      .toBe(1);
     const failedJobClasses = await browser.evaluate((text) => {
       const row = [...document.querySelectorAll<HTMLElement>('[data-testid="activity-job"]')].find(
         (node) => node.textContent?.includes(text),
