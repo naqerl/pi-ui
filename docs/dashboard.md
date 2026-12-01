@@ -9,7 +9,8 @@ data: the page never renders HTML or JS from a widget. Opening a bot from the
 bots list is the one row action; it opens that bot's chat, not a second widget
 renderer. The bot chat reuses the shared transcript and composer; because
 `/api/bots/:id/chat` has no stop or steer route, it hides those controls rather
-than showing buttons that cannot work.
+than showing buttons that cannot work. See [bots.md](bots.md) for what a bot is,
+its workspace and the browser server's tools.
 
 ## Files
 

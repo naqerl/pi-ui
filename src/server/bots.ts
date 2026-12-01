@@ -2,7 +2,15 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { BotInput, BotPatch } from "./bot-body.js";
-import { type BotSeed, DEFAULT_BOTS, isBotToolName } from "./bot-defaults.js";
+import {
+  type BotSeed,
+  DEFAULT_BOTS,
+  isBotToolName,
+  JOB_HUNTER_PROMPT,
+  JOB_HUNTER_TOOLS,
+  LEGACY_JOB_HUNTER_PROMPT,
+  LEGACY_JOB_HUNTER_TOOLS,
+} from "./bot-defaults.js";
 import { BotError, DuplicateBotIdError, UnknownBotError } from "./bot-error.js";
 
 export interface BotDefinition {
@@ -29,6 +37,8 @@ export interface BotStoreOptions {
 const BOT_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const NAME_MAX = 80;
 const PROMPT_MAX = 100_000;
+/** The document version a legacy triage definition is upgraded to. */
+export const STORE_VERSION = 2;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -36,6 +46,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function clone(bot: BotDefinition): BotDefinition {
   return { ...bot, tools: [...bot.tools] };
+}
+
+function sameTools(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((name, index) => name === right[index]);
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -258,6 +272,43 @@ export class BotStore {
       bots.push(bot);
     }
     this.bots = bots;
+    const migrated = this.migrateLegacyJobHunter(bots);
+    this.bots = migrated.bots;
+    if (migrated.changed) await this.persist(this.bots);
+  }
+
+  /**
+   * An install that still carries the triage definition is upgraded in place;
+   * one the operator edited is left byte-identical and reported once.
+   */
+  private migrateLegacyJobHunter(bots: readonly BotDefinition[]): {
+    bots: BotDefinition[];
+    changed: boolean;
+  } {
+    const index = bots.findIndex((bot) => bot.id === "job-hunter");
+    if (index < 0) return { bots: [...bots], changed: false };
+    const current = bots[index] as BotDefinition;
+    const legacy =
+      current.systemPrompt === LEGACY_JOB_HUNTER_PROMPT &&
+      sameTools(current.tools, LEGACY_JOB_HUNTER_TOOLS);
+    if (legacy) {
+      const next = [...bots];
+      next[index] = {
+        ...current,
+        systemPrompt: JOB_HUNTER_PROMPT,
+        tools: [...JOB_HUNTER_TOOLS],
+        createdAt: current.createdAt,
+        updatedAt: this.stamp(),
+      };
+      console.info("[pi] bots.json: replaced the legacy job-hunter definition");
+      return { bots: next, changed: true };
+    }
+    if (current.systemPrompt !== JOB_HUNTER_PROMPT || !sameTools(current.tools, JOB_HUNTER_TOOLS)) {
+      console.info(
+        "[pi] bots.json: job-hunter differs from the shipped definition; left unchanged",
+      );
+    }
+    return { bots: [...bots], changed: false };
   }
 
   list(): BotDefinition[] {
@@ -340,7 +391,7 @@ export class BotStore {
 
   private persist(bots: readonly BotDefinition[]): Promise<void> {
     const text = `${JSON.stringify(
-      { version: 1, bots: bots.map((bot) => ({ ...bot, tools: [...bot.tools] })) },
+      { version: STORE_VERSION, bots: bots.map((bot) => ({ ...bot, tools: [...bot.tools] })) },
       null,
       2,
     )}\n`;
