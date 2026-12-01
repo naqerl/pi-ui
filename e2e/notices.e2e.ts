@@ -31,10 +31,13 @@ const rawBubbles = (browser: Page) =>
           /\[background job|MCP event data follows/.test(node.textContent ?? ""),
       ).length,
   );
-const jobNotice = (browser: Page) =>
-  browser.evaluate(
-    () => document.querySelector('[data-testid="chat-notice"][data-notice-kind="job"]') !== null,
-  );
+const jobNotices = (browser: Page) =>
+  browser.evaluate(() => {
+    const selector = '[data-testid="chat-notice"][data-notice-kind="job"]';
+    return [...document.querySelectorAll<HTMLElement>(selector)].map(
+      (node) => node.querySelector('[data-testid="chat-notice-summary"]')?.textContent ?? "",
+    );
+  });
 type ChatState = {
   run?: string;
   messages?: Array<{
@@ -53,7 +56,7 @@ describe("notice policy against one shared app", { serial: true }, () => {
   beforeEach(async ({ browser }) => {
     await browser.unrouteAll();
   });
-  test("a finished job shows only on the activity page with its details", async ({
+  test("a finished job shows one chat chip and keeps its activity details", async ({
     app,
     browser,
     screen,
@@ -73,9 +76,20 @@ describe("notice policy against one shared app", { serial: true }, () => {
         { timeout: 25000 },
       )
       .toBe(true);
+    expect((await jobRows(browser)).filter((summary) => summary.includes(marker))).toHaveLength(1);
     await app.open("/");
-    await expect.poll(() => jobNotice(browser), { timeout: 10000 }).toBe(false);
+    const markerChips = async () =>
+      (await jobNotices(browser)).filter((summary) => summary.includes(marker)).length;
+    await expect.poll(markerChips, { timeout: 10000 }).toBe(1);
     expect(await rawBubbles(browser)).toBe(0);
+    await app.open("/");
+    await expect.poll(markerChips, { timeout: 10000 }).toBe(1);
+    const state = await chatState(browser);
+    expect(
+      (state.messages ?? []).filter(
+        (message) => message.notice?.kind === "job" && message.text?.includes(marker) === true,
+      ),
+    ).toHaveLength(1);
     await app.open("/activity");
     await expect
       .poll(async () => (await jobRows(browser)).some((summary) => summary.includes(marker)), {

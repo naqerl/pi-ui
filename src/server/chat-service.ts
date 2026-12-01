@@ -2413,9 +2413,16 @@ export class ChatService {
     }
   }
   async recordNotice(text: string): Promise<void> {
-    const activity = await appendJobNotice(this.conversation, text);
-    if (activity === undefined) return;
-    this.hub.broadcast({ event: "activity", data: { activity } satisfies StreamActivity });
+    const transcript = await appendJobNotice(this.conversation, text);
+    if (transcript === undefined) return;
+    const message = transcript.messages[0];
+    if (message !== undefined) {
+      this.hub.broadcast({ event: "notice", data: { message } satisfies StreamNotice });
+    }
+    const activity = transcript.activity[0];
+    if (activity !== undefined) {
+      this.hub.broadcast({ event: "activity", data: { activity } satisfies StreamActivity });
+    }
   }
   async recordMemoryWrite(record: MemoryWriteRecord): Promise<void> {
     const message = await appendMemoryWriteNotice(this.conversation, record);
@@ -2803,6 +2810,24 @@ export class ChatService {
             this.lastMcpNoticeText = event.entry.data.text;
           }
         }
+        if (event.entry.kind === JOB_NOTICE_ENTRY_KIND) {
+          const built = buildTranscript([event.entry], this.mediaRef, this.diagramRevision);
+          const jobMessage = built.messages[0];
+          if (jobMessage !== undefined) {
+            this.hub.broadcast({
+              event: "notice",
+              data: { message: jobMessage } satisfies StreamNotice,
+            });
+          }
+          const jobActivity = built.activity[0];
+          if (jobActivity !== undefined) {
+            this.hub.broadcast({
+              event: "activity",
+              data: { activity: jobActivity } satisfies StreamActivity,
+            });
+          }
+          return;
+        }
         this.currentText = "";
         this.currentThinking = "";
         const revision = this.bumpDraft();
@@ -2934,7 +2959,15 @@ export class ChatService {
       }
       case "entry_appended":
         if (event.entry.kind === JOB_NOTICE_ENTRY_KIND) {
-          const activity = buildTranscript([event.entry]).activity[0];
+          const built = buildTranscript([event.entry]);
+          const message = built.messages[0];
+          const activity = built.activity[0];
+          if (message !== undefined) {
+            this.hub.broadcast({
+              event: "notice",
+              data: { message } satisfies StreamNotice,
+            });
+          }
           if (activity !== undefined) {
             this.hub.broadcast({
               event: "activity",

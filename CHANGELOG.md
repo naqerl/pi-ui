@@ -1,5 +1,9 @@
 ## 1.12.2
 
+### Fixed
+
+- A finished background job shows one notice chip where its result entered the chat again, while its command, status, exit code, duration and output stay on the activity page. The agent still receives the result exactly once, and a reload shows the same single chip.
+
 ### Changed
 
 - The pi family moves from 1.5.0 to 1.6.0 together: `@earendil-works/pi-ai`, `@earendil-works/pi-codemode`, `@earendil-works/pi-coding-agent` and `@earendil-works/pi-durable` are pinned at 1.6.0, and `@earendil-works/chord` is now a direct dependency at 1.6.0 so the tree holds one copy of each.

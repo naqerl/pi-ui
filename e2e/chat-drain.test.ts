@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ChatService } from "../src/server/chat-service.js";
-import { TASK_DECISION_ENTRY_KIND } from "../src/server/session.js";
+import { JOB_NOTICE_ENTRY_KIND, TASK_DECISION_ENTRY_KIND } from "../src/server/session.js";
 import type { DurableRunFacts } from "../src/shared/run-health.js";
-import type { StreamMessageDone } from "../src/shared/types.js";
+import type { StreamActivity, StreamMessageDone, StreamNotice } from "../src/shared/types.js";
 type InternalChat = {
   runState: string;
   queued: Map<string, unknown>;
@@ -17,11 +17,36 @@ function makeChat(facts: DurableRunFacts) {
     event: string;
     data: unknown;
   }[] = [];
+  const entries: { id: number; kind: string; data: unknown }[] = [];
   const conversation = {
     id: 1,
     submit: async (submission: unknown) => {
       submitted.push(submission);
       return { id: submitted.length };
+    },
+    commit: async (
+      build: (tx: {
+        appendEntry: (
+          schema: { kind: string },
+          conversationId: number,
+          input: { data: unknown },
+        ) => unknown;
+      }) => unknown,
+    ) => {
+      const entry = {
+        id: entries.length + 1,
+        kind: "",
+        data: undefined as unknown,
+      };
+      build({
+        appendEntry: (schema, conversationId, input) => {
+          entry.kind = schema.kind;
+          entry.data = input.data;
+          return { ...entry, conversationId };
+        },
+      });
+      entries.push(entry);
+      return entry;
     },
   };
   const chat = new ChatService(
@@ -128,6 +153,105 @@ test("an approval chip is pushed when its entry is placed, before the run ends",
         }
       | undefined;
     assert.equal(notice?.proposalId, "p1");
+  } finally {
+    await chat.close();
+  }
+});
+const JOB_TEXT = [
+  "[background job j12 finished] j12 exited 0 after 2s: build",
+  "Command: npm run build",
+  "Last output:",
+  "```",
+  "ok",
+  "```",
+  "Read more with job_output id=j12.",
+].join("\n");
+function jobEntry(id: number, model: boolean) {
+  return {
+    id,
+    conversationId: 1,
+    kind: JOB_NOTICE_ENTRY_KIND,
+    data: { text: JOB_TEXT, createdAt: "2026-11-11T00:00:00.000Z" },
+    ...(model
+      ? {
+          model: [
+            {
+              role: "user",
+              content: JOB_TEXT,
+              timestamp: "2026-11-11T00:00:00.000Z",
+            },
+          ],
+        }
+      : {}),
+  };
+}
+function jobFrames(
+  frames: {
+    event: string;
+    data: unknown;
+  }[],
+) {
+  const chips = frames
+    .filter((frame) => frame.event === "notice")
+    .map((frame) => (frame.data as StreamNotice).message)
+    .filter((message) => message.notice?.kind === "job");
+  const activity = frames
+    .filter((frame) => frame.event === "activity")
+    .map((frame) => (frame.data as StreamActivity).activity)
+    .filter((item) => item.kind === "job");
+  const draftFrames = frames.filter(
+    (frame) => frame.event === "message.done" || frame.event === "draft.sync",
+  );
+  return { chips, activity, draftFrames };
+}
+test("a placed job notice broadcasts one chip and one activity row", async () => {
+  const { chat, internal, frames } = makeChat({ run: true, inbox: 0, submitting: 0 });
+  try {
+    await (
+      internal as unknown as {
+        handleEvent(event: unknown): Promise<void>;
+      }
+    ).handleEvent({ type: "message_end", entry: jobEntry(43, true) });
+    const { chips, activity, draftFrames } = jobFrames(frames);
+    assert.equal(chips.length, 1);
+    assert.equal(chips[0]?.id, "m-43");
+    assert.equal(chips[0]?.role, "system");
+    assert.equal(chips[0]?.text, JOB_TEXT);
+    assert.equal(activity.length, 1);
+    assert.equal(activity[0]?.id, "j-43");
+    assert.equal(draftFrames.length, 0, "a job chip never finishes or syncs the live draft");
+  } finally {
+    await chat.close();
+  }
+});
+test("a quiet job notice keeps a live draft with one chip and one activity row", async () => {
+  const { chat, frames } = makeChat({ run: true, inbox: 0, submitting: 0 });
+  try {
+    await chat.recordNotice(JOB_TEXT);
+    const { chips, activity, draftFrames } = jobFrames(frames);
+    assert.equal(chips.length, 1);
+    assert.equal(chips[0]?.id, "m-1");
+    assert.equal(activity.length, 1);
+    assert.equal(activity[0]?.id, "j-1");
+    assert.equal(draftFrames.length, 0, "a non-empty streaming draft survives the quiet notice");
+  } finally {
+    await chat.close();
+  }
+});
+test("an appended job entry keeps a live draft with one chip and one activity row", async () => {
+  const { chat, internal, frames } = makeChat({ run: true, inbox: 0, submitting: 0 });
+  try {
+    await (
+      internal as unknown as {
+        handleEvent(event: unknown): Promise<void>;
+      }
+    ).handleEvent({ type: "entry_appended", entry: jobEntry(44, false) });
+    const { chips, activity, draftFrames } = jobFrames(frames);
+    assert.equal(chips.length, 1);
+    assert.equal(chips[0]?.id, "m-44");
+    assert.equal(activity.length, 1);
+    assert.equal(activity[0]?.id, "j-44");
+    assert.equal(draftFrames.length, 0, "a job chip never finishes or syncs the live draft");
   } finally {
     await chat.close();
   }
