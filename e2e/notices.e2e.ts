@@ -37,11 +37,6 @@ const rawBubbles = (browser: Page) =>
       ).length,
   );
 
-const jobNotice = (browser: Page) =>
-  browser.evaluate(
-    () => document.querySelector('[data-testid="chat-notice"][data-notice-kind="job"]') !== null,
-  );
-
 type ChatState = {
   run?: string;
   messages?: Array<{
@@ -60,7 +55,7 @@ describe("notice policy against one shared app", { serial: true }, () => {
     await browser.unrouteAll();
   });
 
-  test("a finished job shows only on the activity page with its details", async ({
+  test("a finished job shows one chat chip and keeps its activity row", async ({
     app,
     browser,
     screen,
@@ -71,6 +66,18 @@ describe("notice policy against one shared app", { serial: true }, () => {
     await screen.getByRole("textbox", "Message").fill(`JOBSTART sleep 1; echo ${marker}; exit 4`);
     await screen.getByRole("button", "Send").tap();
 
+    // The result is one notice chip where the notice entered the conversation.
+    await expect
+      .poll(
+        async () =>
+          (await notices(browser)).filter(
+            (notice) => notice.kind === "job" && notice.summary.includes(marker),
+          ).length,
+        { timeout: 25_000 },
+      )
+      .toBe(1);
+    expect(await rawBubbles(browser)).toBe(0);
+
     await app.open("/activity");
     await expect
       .poll(
@@ -78,20 +85,8 @@ describe("notice policy against one shared app", { serial: true }, () => {
           (await jobRows(browser)).some(
             (summary) => summary.includes(marker) && summary.includes("failed ✗ exit 4"),
           ),
-        { timeout: 25_000 },
+        { timeout: 10_000 },
       )
-      .toBe(true);
-
-    // The result never becomes a chat notice or a user message.
-    await app.open("/");
-    await expect.poll(() => jobNotice(browser), { timeout: 10_000 }).toBe(false);
-    expect(await rawBubbles(browser)).toBe(0);
-
-    await app.open("/activity");
-    await expect
-      .poll(async () => (await jobRows(browser)).some((summary) => summary.includes(marker)), {
-        timeout: 10_000,
-      })
       .toBe(true);
     const failedJobClasses = await browser.evaluate((text) => {
       const row = [...document.querySelectorAll<HTMLElement>('[data-testid="activity-job"]')].find(
@@ -115,6 +110,34 @@ describe("notice policy against one shared app", { serial: true }, () => {
     expect(details).toMatch(/Exit code\s*4/);
     expect(details).toMatch(new RegExp(`Command\\s*sleep 1; echo ${marker}; exit 4`));
     expect(details).toMatch(new RegExp(`last output[\\s\\S]*${marker}`));
+
+    // A reload reads the same durable entry and still paints exactly one chip.
+    await app.open("/");
+    await expect
+      .poll(
+        async () =>
+          (await notices(browser)).filter(
+            (notice) => notice.kind === "job" && notice.summary.includes(marker),
+          ).length,
+        { timeout: 10_000 },
+      )
+      .toBe(1);
+    await browser.reload();
+    await expect
+      .poll(
+        async () =>
+          (await notices(browser)).filter(
+            (notice) => notice.kind === "job" && notice.summary.includes(marker),
+          ).length,
+        { timeout: 10_000 },
+      )
+      .toBe(1);
+    const state: ChatState = await chatState(browser);
+    expect(
+      (state.messages ?? []).filter(
+        (message) => message.notice?.kind === "job" && message.text?.includes(marker),
+      ),
+    ).toHaveLength(1);
   });
 
   test("a memory write shows one memory chip and starts no follow-up turn", async ({

@@ -10,10 +10,72 @@ import {
 import {
   buildTranscript,
   INTERRUPTED_RUN_RESTART_NOTE,
+  JOB_NOTICE_ENTRY_KIND,
   TranscriptBuilder,
 } from "../src/server/session.js";
 
 const diagramId = "abcdefghij";
+
+const JOB_TEXT = [
+  "[background job j12 finished] j12 exited 0 after 12s: build",
+  "Command: npm run build",
+  "Last output:",
+  "```",
+  "built in 3.21s",
+  "```",
+  "Read more with job_output id=j12.",
+].join("\n");
+
+test("a job result is one chat chip and one activity row, live or on reload", () => {
+  const entries = [
+    {
+      id: 31,
+      kind: JOB_NOTICE_ENTRY_KIND,
+      data: { text: JOB_TEXT, createdAt: "2026-10-30T12:00:00.000Z" },
+      model: [
+        {
+          role: "user",
+          content: JOB_TEXT,
+          timestamp: Date.parse("2026-10-30T12:00:00.000Z"),
+        },
+      ],
+    },
+    {
+      id: 32,
+      kind: JOB_NOTICE_ENTRY_KIND,
+      data: { text: JOB_TEXT, createdAt: "2026-10-30T12:00:01.000Z" },
+    },
+    {
+      id: 33,
+      kind: UserEntry.kind,
+      data: {},
+      model: [
+        {
+          role: "user",
+          content: JOB_TEXT,
+          timestamp: Date.parse("2026-10-30T12:00:02.000Z"),
+        },
+      ],
+    },
+  ] as unknown as EntryRecord[];
+
+  const whole = buildTranscript(entries);
+  const chips = whole.messages.filter((message) => message.notice?.kind === "job");
+  assert.equal(chips.length, 3);
+  assert.ok(chips.every((chip) => chip.role === "system"));
+  assert.deepEqual(
+    chips.map((chip) => chip.id),
+    ["m-31", "m-32", "m-33"],
+  );
+  assert.deepEqual(
+    whole.activity.map((item) => item.id),
+    ["j-31", "j-32", "j-33"],
+  );
+
+  const builder = new TranscriptBuilder();
+  for (const entry of entries) builder.append(entry);
+  assert.deepEqual(builder.build(), whole);
+});
 
 /** An MCP status notice the parser recognises: a head line plus its JSON payload. */
 function mcpStatus(status: string): string {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ChatService } from "../src/server/chat-service.js";
-import { TASK_DECISION_ENTRY_KIND } from "../src/server/session.js";
+import { JOB_NOTICE_ENTRY_KIND, TASK_DECISION_ENTRY_KIND } from "../src/server/session.js";
 import type { DurableRunFacts } from "../src/shared/run-health.js";
 import type { StreamMessageDone } from "../src/shared/types.js";
 
@@ -16,8 +16,24 @@ type InternalChat = {
 function makeChat(facts: DurableRunFacts) {
   const submitted: unknown[] = [];
   const frames: { event: string; data: unknown }[] = [];
+  let entryId = 0;
   const conversation = {
     id: 1,
+    commit: async (
+      run: (tx: {
+        appendEntry(
+          entry: { kind: string },
+          conversationId: number,
+          payload: { data: unknown },
+        ): unknown;
+      }) => unknown,
+    ) =>
+      run({
+        appendEntry(entry, conversationId, payload) {
+          entryId += 1;
+          return { id: entryId, conversationId, kind: entry.kind, data: payload.data };
+        },
+      }),
     submit: async (submission: unknown) => {
       submitted.push(submission);
       return { id: submitted.length };
@@ -113,6 +129,127 @@ test("an approval chip is pushed when its entry is placed, before the run ends",
     assert.equal(message?.notice?.kind, "decision");
     const notice = message?.notice as { proposalId?: string } | undefined;
     assert.equal(notice?.proposalId, "p1");
+  } finally {
+    await chat.close();
+  }
+});
+
+const JOB_TEXT = [
+  "[background job j12 finished] j12 exited 0 after 12s: build",
+  "Command: npm run build",
+  "Last output:",
+  "```",
+  "built in 3.21s",
+  "```",
+  "Read more with job_output id=j12.",
+].join("\n");
+
+function jobEntry(id: number, withModel: boolean) {
+  return {
+    id,
+    conversationId: 1,
+    kind: JOB_NOTICE_ENTRY_KIND,
+    data: { text: JOB_TEXT, createdAt: "2026-11-11T00:00:00.000Z" },
+    ...(withModel
+      ? {
+          model: [
+            {
+              role: "user",
+              content: JOB_TEXT,
+              timestamp: "2026-11-11T00:00:00.000Z",
+            },
+          ],
+        }
+      : {}),
+  };
+}
+
+test("a placed job notice broadcasts one chip and its activity row", async () => {
+  const { chat, internal, frames } = makeChat({ run: true, inbox: 0, submitting: 0 });
+  try {
+    await (internal as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent({
+      type: "message_end",
+      entry: jobEntry(61, true),
+    });
+    const notices = frames.filter((frame) => frame.event === "notice");
+    assert.equal(notices.length, 1);
+    const chipData = notices[0]?.data as {
+      message?: { id?: string; role?: string; notice?: { kind?: string } };
+    };
+    const chip = chipData.message;
+    assert.equal(chip?.id, "m-61");
+    assert.equal(chip?.role, "system");
+    assert.equal(chip?.notice?.kind, "job");
+    assert.equal(frames.some((frame) => frame.event === "message.done"), false);
+    const activity = frames.filter((frame) => frame.event === "activity");
+    assert.equal(activity.length, 1);
+    const item = activity[0]?.data as { activity?: { id?: string; kind?: string } };
+    assert.equal(item.activity?.kind, "job");
+    assert.equal(item.activity?.id, "j-61");
+  } finally {
+    await chat.close();
+  }
+});
+
+test("a placed job notice leaves a live draft untouched", async () => {
+  const { chat, internal, frames } = makeChat({ run: true, inbox: 0, submitting: 0 });
+  const draft = internal as unknown as { currentText: string; currentThinking: string };
+  draft.currentText = "half-written answer";
+  draft.currentThinking = "still thinking";
+  try {
+    await (internal as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent({
+      type: "message_end",
+      entry: jobEntry(63, true),
+    });
+    assert.equal(frames.filter((frame) => frame.event === "notice").length, 1);
+    assert.equal(frames.some((frame) => frame.event === "draft.sync"), false);
+    assert.equal(frames.some((frame) => frame.event === "message.done"), false);
+    assert.equal(draft.currentText, "half-written answer");
+    assert.equal(draft.currentThinking, "still thinking");
+    assert.equal(frames.filter((frame) => frame.event === "activity").length, 1);
+  } finally {
+    await chat.close();
+  }
+});
+
+test("a quiet job notice broadcasts one chip and its activity row", async () => {
+  const { chat, internal, frames } = makeChat({ run: false, inbox: 0, submitting: 0 });
+  try {
+    await (internal as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent({
+      type: "entry_appended",
+      entry: jobEntry(62, false),
+    });
+    const notices = frames.filter((frame) => frame.event === "notice");
+    assert.equal(notices.length, 1);
+    const chip = (notices[0]?.data as { message?: { id?: string; notice?: { kind?: string } } })
+      .message;
+    assert.equal(chip?.id, "m-62");
+    assert.equal(chip?.notice?.kind, "job");
+    const activity = frames.filter((frame) => frame.event === "activity");
+    assert.equal(activity.length, 1);
+    const item = activity[0]?.data as { activity?: { id?: string; kind?: string } };
+    assert.equal(item.activity?.kind, "job");
+    assert.equal(item.activity?.id, "j-62");
+  } finally {
+    await chat.close();
+  }
+});
+
+test("recordNotice broadcasts one chip and its activity row", async () => {
+  const { chat, frames } = makeChat({ run: false, inbox: 0, submitting: 0 });
+  try {
+    await chat.recordNotice(JOB_TEXT);
+    const notices = frames.filter((frame) => frame.event === "notice");
+    assert.equal(notices.length, 1);
+    const chip = (notices[0]?.data as { message?: { id?: string; notice?: { kind?: string } } })
+      .message;
+    assert.equal(chip?.id, "m-1");
+    assert.equal(chip?.notice?.kind, "job");
+    const activity = frames.filter((frame) => frame.event === "activity");
+    assert.equal(activity.length, 1);
+    const item = activity[0]?.data as { activity?: { id?: string; kind?: string } };
+    assert.equal(item.activity?.kind, "job");
+    assert.equal(item.activity?.id, "j-1");
   } finally {
     await chat.close();
   }
