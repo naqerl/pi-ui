@@ -95,7 +95,7 @@ import type { RunMarker, RunMarkerStore } from "./run-marker.js";
 import { RunErrorNotifier } from "./run-push.js";
 import {
   appendAssistantError,
-  appendJobNotice,
+  appendJobNoticeResult,
   appendMcpNotice,
   appendMemoryWriteNotice,
   appendOperatorNotice,
@@ -125,6 +125,7 @@ import type { StreamHub } from "./stream-hub.js";
 import type { TaskActivityTracker } from "./task-activity.js";
 import { diffToolSlots, isTerminalSlot, type ToolSlotEndResult } from "./tool-frames.js";
 import { type WindowRequest, windowTranscript } from "./transcript-window.js";
+
 type IdleTaskSource = () => readonly IdleTask[] | readonly string[];
 interface ActiveTool {
   name: string;
@@ -1418,8 +1419,8 @@ export class ChatService {
         ? (options.queueKey ?? randomUUID())
         : undefined;
     const entryKey =
-      !steer && !startsRun && options.entry !== undefined
-        ? (options.queueKey ?? randomUUID())
+      !steer && options.entry !== undefined
+        ? (options.queueKey ?? (!startsRun ? randomUUID() : undefined))
         : undefined;
     const placedKey =
       !steer && startsRun && options.entry === undefined ? options.queueKey : undefined;
@@ -2336,7 +2337,9 @@ export class ChatService {
     }
   }
   async submitJobNotice(text: string): Promise<void> {
+    const key = randomUUID();
     await this.submit(text, "queue", {
+      queueKey: key,
       entry: {
         kind: JOB_NOTICE_ENTRY_KIND,
         label: "Background job",
@@ -2413,9 +2416,16 @@ export class ChatService {
     }
   }
   async recordNotice(text: string): Promise<void> {
-    const activity = await appendJobNotice(this.conversation, text);
-    if (activity === undefined) return;
-    this.hub.broadcast({ event: "activity", data: { activity } satisfies StreamActivity });
+    const built = await appendJobNoticeResult(this.conversation, text);
+    if (built === undefined) return;
+    const message = built.messages[0];
+    if (message !== undefined) {
+      this.hub.broadcast({ event: "notice", data: { message } satisfies StreamNotice });
+    }
+    const activity = built.activity[0];
+    if (activity !== undefined) {
+      this.hub.broadcast({ event: "activity", data: { activity } satisfies StreamActivity });
+    }
   }
   async recordMemoryWrite(record: MemoryWriteRecord): Promise<void> {
     const message = await appendMemoryWriteNotice(this.conversation, record);
@@ -2811,6 +2821,7 @@ export class ChatService {
           event.entry.kind === QUEUE_ENTRY_KIND ||
           event.entry.kind === MCP_NOTICE_ENTRY_KIND ||
           event.entry.kind === DELEGATE_NOTICE_ENTRY_KIND ||
+          event.entry.kind === JOB_NOTICE_ENTRY_KIND ||
           event.entry.kind === MEMORY_DELTA_ENTRY_KIND ||
           event.entry.kind === TASK_DECISION_ENTRY_KIND ||
           event.entry.kind === IDLE_NUDGE_ENTRY_KIND
@@ -2934,12 +2945,17 @@ export class ChatService {
       }
       case "entry_appended":
         if (event.entry.kind === JOB_NOTICE_ENTRY_KIND) {
-          const activity = buildTranscript([event.entry]).activity[0];
+          const built = buildTranscript([event.entry], this.mediaRef, this.diagramRevision);
+          const activity = built.activity[0];
           if (activity !== undefined) {
             this.hub.broadcast({
               event: "activity",
               data: { activity } satisfies StreamActivity,
             });
+          }
+          const message = built.messages[0];
+          if (message !== undefined) {
+            this.hub.broadcast({ event: "notice", data: { message } satisfies StreamNotice });
           }
           return;
         }
