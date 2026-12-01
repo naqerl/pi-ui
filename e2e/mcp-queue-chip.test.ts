@@ -583,8 +583,21 @@ test("an unparseable MCP notice queues as one raw chip", async () => {
   assert.doesNotMatch(markup, /events/);
 });
 test("a background-job notice uses the same chip", async () => {
-  const { chat } = queuedChat();
+  const { chat, submissions } = queuedChat();
   await chat.submitJobNotice(JOB_TEXT);
+  assert.equal(submissions.length, 1, "the agent is told exactly once");
+  const submission = submissions[0] as {
+    content: string;
+    entry?: {
+      kind?: string;
+      data?: {
+        text?: string;
+      };
+    };
+  };
+  assert.equal(submission.content, JOB_TEXT);
+  assert.equal(submission.entry?.kind, JOB_NOTICE_ENTRY_KIND);
+  assert.equal(submission.entry?.data?.text, JOB_TEXT);
   const item = firstQueued(chat);
   assert.deepEqual(item.notice, {
     kind: JOB_NOTICE_ENTRY_KIND,

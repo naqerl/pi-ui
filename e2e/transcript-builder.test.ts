@@ -10,6 +10,7 @@ import {
 import {
   buildTranscript,
   INTERRUPTED_RUN_RESTART_NOTE,
+  JOB_NOTICE_ENTRY_KIND,
   TranscriptBuilder,
 } from "../src/server/session.js";
 const diagramId = "abcdefghij";
@@ -198,6 +199,48 @@ test("a legacy question-answer entry still renders its recorded rows", () => {
       ["layout", ["Split layout"], ""],
       ["notes", [], "Keep it compact"],
     ],
+  );
+});
+test("a job result is one chat chip and one activity row, new or legacy", () => {
+  const text = [
+    "[background job j12 finished] j12 exited 0 after 2s: build",
+    "Command: npm run build",
+    "Last output:",
+    "```",
+    "ok",
+    "```",
+    "Read more with job_output id=j12.",
+  ].join("\n");
+  const transcript = buildTranscript([
+    {
+      id: 20,
+      kind: JOB_NOTICE_ENTRY_KIND,
+      data: { text, createdAt: "2026-01-01T00:00:05.000Z" },
+    },
+    {
+      id: 21,
+      kind: UserEntry.kind,
+      model: [{ role: "user", content: text, timestamp: 1700000006000 }],
+    },
+  ] as unknown as EntryRecord[]);
+  const chips = transcript.messages.filter((message) => message.notice?.kind === "job");
+  assert.equal(chips.length, 2);
+  assert.deepEqual(
+    chips.map((message) => [message.id, message.role, message.notice?.kind]),
+    [
+      ["m-20", "system", "job"],
+      ["m-21", "system", "job"],
+    ],
+  );
+  const rows = transcript.activity.filter((item) => item.kind === "job");
+  assert.deepEqual(
+    rows.map((item) => item.id),
+    ["j-20", "j-21"],
+  );
+  assert.equal(
+    transcript.messages.some((message) => message.role === "user"),
+    false,
+    "the raw job text is never also a user bubble",
   );
 });
 test("a replaced drawing raises the revision of the row already shown", () => {
