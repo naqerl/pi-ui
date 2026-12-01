@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { Server } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
+
 const server = new Server(
   { name: "stub-mcp", version: "1.0.0" },
   { capabilities: { tools: {}, experimental: { events: {} } } },

@@ -19,6 +19,7 @@ import {
   toIsoTimestamp,
 } from "../src/shared/time.js";
 import type { ChatMessage, ToolActivity } from "../src/shared/types.js";
+
 const ISO = "2026-01-15T12:34:56.000Z";
 function inZone<T>(zone: string, run: () => T): T {
   const previous = process.env.TZ;
@@ -40,6 +41,11 @@ async function inZoneAsync<T>(zone: string, run: () => Promise<T>): Promise<T> {
     else process.env.TZ = previous;
   }
 }
+type FormatTimeHasOneParameter = typeof formatTime extends (...args: infer P) => unknown
+  ? P extends [unknown]
+    ? true
+    : false
+  : false;
 const RUN_START = Date.UTC(2026, 0, 1, 12, 0, 0);
 const at = (seconds: number): string => new Date(RUN_START + seconds * 1000).toISOString();
 function toolActivity(patch: Partial<ToolActivity> = {}): ToolActivity {
@@ -108,11 +114,21 @@ test("formatTime always renders hh:mm, even when the instant has seconds", () =>
     inZone("Asia/Kolkata", () => formatTime(ISO)),
     "18:04",
   );
+  const singleParameter: FormatTimeHasOneParameter = true;
+  assert.equal(singleParameter, true);
+  const legacyFormatTime = formatTime as (
+    value: string,
+    options?:
+      | {
+          seconds: boolean;
+        }
+      | boolean,
+  ) => string;
   const withSecondsOption = (): string => {
-    return formatTime(ISO, { seconds: true });
+    return legacyFormatTime(ISO, { seconds: true });
   };
   const withSecondsFlag = (): string => {
-    return formatTime(ISO, true);
+    return legacyFormatTime(ISO, true);
   };
   assert.equal(inZone("UTC", withSecondsOption), "12:34");
   assert.equal(inZone("UTC", withSecondsFlag), "12:34");

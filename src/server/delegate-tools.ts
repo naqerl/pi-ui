@@ -6,6 +6,7 @@ import {
 import { Type } from "typebox";
 import { TIMED_BASH_DESCRIPTION } from "./bash-tool.js";
 import { DelegateError, type DelegateManager, MAX_CONCURRENT_DELEGATES } from "./delegates.js";
+
 function text(value: string, isError = false): ToolExecutionResult {
   return { output: [{ type: "text", text: value }], ...(isError ? { isError: true } : {}) };
 }

@@ -19,6 +19,7 @@ import type { ChatMessage } from "../shared/types";
 import { CloseIcon, NoticeIcon } from "./icons";
 import { cn } from "./lib/utils";
 import { useTaskLink } from "./task-link";
+
 function noticeTimestamp(message: ChatMessage, notice: ChatNotice): string {
   if (notice.kind === "mcp") {
     for (let index = notice.events.length - 1; index >= 0; index--) {

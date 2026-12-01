@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { MCP_STATUS_HEAD } from "../src/shared/notices.ts";
+
 const root = fileURLToPath(new URL("..", import.meta.url));
 const backendEntry = fileURLToPath(new URL("./backend.mjs", import.meta.url));
 const fixtureEntry = fileURLToPath(new URL("./session-drop-mcp.mjs", import.meta.url));

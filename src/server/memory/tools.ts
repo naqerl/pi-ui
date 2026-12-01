@@ -19,6 +19,7 @@ import {
   todayIso,
   topicAppendBlock,
 } from "./store.js";
+
 const GREP_DEFAULT_LIMIT = 40;
 const GREP_MAX_LIMIT = 200;
 const GREP_MAX_LINE_CHARS = 240;

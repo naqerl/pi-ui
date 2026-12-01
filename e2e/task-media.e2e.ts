@@ -1,5 +1,6 @@
 import { beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+
 const openButtons = '[data-testid="task-attachments"] [data-testid^="task-attachment-open-"]';
 async function attachImage(browser: { evaluate: <T>(fn: () => T | Promise<T>) => Promise<T> }) {
   return browser.evaluate(async () => {

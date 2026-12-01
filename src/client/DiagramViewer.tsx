@@ -18,6 +18,7 @@ import {
   zoomAt,
 } from "./diagram-viewer";
 import { CloseIcon, MinusIcon } from "./icons";
+
 const TOOLBAR_BUTTON =
   "theme-radius min-h-8 border border-foreground/15 bg-background px-xl py-sm font-mono text-[11px] leading-4 text-foreground hover:bg-foreground/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground/40 disabled:opacity-40";
 interface Point {

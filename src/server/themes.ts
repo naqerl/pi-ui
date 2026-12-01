@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { manifestColor } from "../shared/color.js";
 import { mixed, themePalette, themeTokens } from "../shared/theme.js";
 import type { OmarchyTheme, OmarchyThemes, ThemeColors } from "../shared/types.js";
+
 const SAFE_CSS = /^[#%(),.\s\w/+-]+$/;
 const STOCK_THEMES = "/usr/share/omarchy/themes";
 const FALLBACK_SLUG = "vantablack";

@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { type DiagramRenderResult, renderDiagram } from "./diagram-render";
+
 function DiagramError({ message, source }: { message: string; source: string }) {
   return (
     <div

@@ -9,6 +9,7 @@ import {
   WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
+
 const mode = process.env.SESSION_DROP_MODE ?? "drop-once";
 const statePath = process.env.SESSION_DROP_STATE;
 const controlPath = process.env.SESSION_DROP_CONTROL;

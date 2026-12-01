@@ -11,6 +11,7 @@ import { PageSheet } from "./PageSheet";
 import { PiMenu } from "./PiMenu";
 import { groupTimeline } from "./timeline-groups";
 import type { TimelineItem } from "./use-chat";
+
 interface ActivityViewProps {
   timeline: TimelineItem[];
   ready: boolean;

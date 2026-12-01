@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+
 interface Gesture {
   id: number;
   x: number;

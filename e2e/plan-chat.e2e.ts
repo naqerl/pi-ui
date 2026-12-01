@@ -1,6 +1,7 @@
 import { type Browser, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { createOpenTask, openTaskChatTab, removeTasks } from "./tasks-helpers";
+
 interface PlanSwitchGeometry {
   radius: string;
   left: number;

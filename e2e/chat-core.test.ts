@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { buildChatTimeline } from "../src/client/chat-timeline.js";
 import { PENDING_QUEUE_ORDER } from "../src/shared/queue.js";
 import type { ChatMessage, QueuedMessage } from "../src/shared/types.js";
+
 const entries: ChatMessage[] = [
   { id: "m-1", role: "user", text: "Plan the change", timestamp: "", order: 1 },
   { id: "m-2", role: "assistant", text: "Here is the plan", timestamp: "", order: 2 },

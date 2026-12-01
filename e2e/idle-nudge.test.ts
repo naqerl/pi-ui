@@ -26,6 +26,7 @@ import {
 import { buildTranscript, IDLE_NUDGE_ENTRY_KIND } from "../src/server/session.js";
 import { parseNotice } from "../src/shared/notices.js";
 import { isQueuedNotice } from "../src/shared/queue.js";
+
 const nothing = { active: false, queued: 0, openTaskIds: [] as string[] };
 const task = (id: string, status: IdleTaskStatus = "open", blockedBy: string[] = []) => ({
   id,

@@ -52,7 +52,9 @@ import { useTaskDetailFixture } from "./task-detail-query";
 import { TaskLinkProvider } from "./task-link";
 import { useTaskMedia } from "./use-task-media";
 import { useWide, WIDE_QUERY } from "./use-wide";
+
 export { useWide, WIDE_QUERY };
+
 const LONG_PRESS_MS = 500;
 const CARD_CLICK_IGNORE_MS = 700;
 const DAY_PAGE = 7;

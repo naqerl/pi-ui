@@ -1,5 +1,6 @@
 import { type Browser, beforeEach, describe as describeGroup, test } from "@e2e-dev/web";
 import { expect, type Screen } from "e2e";
+
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
 const fixture = {
   conversationId: "chat-page-switch-e2e",

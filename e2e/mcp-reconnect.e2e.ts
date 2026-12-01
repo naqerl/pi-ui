@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { startMcpRuntime } from "../src/server/mcp-runtime.ts";
+
 const root = fileURLToPath(new URL("..", import.meta.url));
 const fixtureEntry = fileURLToPath(new URL("./session-drop-mcp.mjs", import.meta.url));
 type FixtureMode =

@@ -1,5 +1,6 @@
 import type * as React from "react";
 import { cn } from "../../lib/utils";
+
 function Checkbox({
   checked,
   className,
@@ -38,4 +39,5 @@ function CheckIcon() {
     </svg>
   );
 }
+
 export { Checkbox };

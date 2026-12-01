@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { pageIdFromPath } from "../shared/pages";
 import { App } from "./App";
 import "./index.css";
+
 const statsPage =
   new URLSearchParams(window.location.search).get("page") === "stats" ||
   pageIdFromPath(window.location.pathname) === "stats";

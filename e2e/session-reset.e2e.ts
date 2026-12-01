@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, test } from "@e2e-dev/web";
 import { expect, type Screen } from "e2e";
+
 async function openChat(
   app: {
     open: (path: string) => Promise<void>;

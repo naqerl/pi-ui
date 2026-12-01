@@ -24,6 +24,7 @@ import {
 } from "../src/server/delegates.js";
 import { parseNotice } from "../src/shared/notices.js";
 import type { DelegateRunView } from "../src/shared/types.js";
+
 const models = {} as ModelRuntime;
 interface Harness {
   readonly manager: DelegateManager;

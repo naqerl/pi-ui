@@ -2,6 +2,7 @@ import { subscriptionHealth, subscriptionLabel } from "../shared/dashboard";
 import { formatTime } from "../shared/time";
 import type { McpEventsState, McpStatus, McpSubscriptionView } from "../shared/types";
 import { PiMenu } from "./PiMenu";
+
 function SubscriptionRow({ subscription }: { subscription: McpSubscriptionView }) {
   const health = subscriptionHealth(subscription);
   const live = health === "active";

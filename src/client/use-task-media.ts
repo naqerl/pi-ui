@@ -4,6 +4,7 @@ import type { Task, TaskLedger } from "../shared/types";
 import { uploadMedia } from "./media-client";
 import { useMediaPicker } from "./media-picker";
 import { updateTask } from "./task-client";
+
 interface PendingImage {
   key: string;
   preview: string;

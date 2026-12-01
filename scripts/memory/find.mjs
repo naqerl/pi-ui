@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
+
 const MEM = (() => {
   const eq = process.argv.find((a) => a.startsWith("--memory="));
   const dir = eq

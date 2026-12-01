@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { workingWord } from "./working-state";
+
 const FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const FRAME_MS = 80;
 const QUIET_FRAME_MS = 320;

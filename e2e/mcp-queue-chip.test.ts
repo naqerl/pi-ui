@@ -28,6 +28,7 @@ import {
   queuedNoticeGlyph,
 } from "../src/shared/queue.js";
 import type { ChatMessage, QueuedMessage } from "../src/shared/types.js";
+
 const AT = "2026-10-30T12:00:00.000Z";
 function mcpText(eventId = "evt-42"): string {
   return `${MCP_EVENTS_HEAD}\n${JSON.stringify({

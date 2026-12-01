@@ -1,5 +1,6 @@
 import { type Browser, beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+
 async function openChat(
   app: {
     open: (path: string) => Promise<void>;

@@ -1,6 +1,7 @@
 import * as React from "react";
 import * as RechartsPrimitive from "recharts";
 import { cn } from "../../lib/utils";
+
 const THEMES = { light: "", dark: ".dark" } as const;
 export type ChartConfig = {
   [k in string]: {
@@ -287,6 +288,7 @@ function getPayloadConfigFromPayload(config: ChartConfig, payload: unknown, key:
   }
   return configLabelKey in config ? config[configLabelKey] : config[key as keyof typeof config];
 }
+
 export {
   ChartContainer,
   ChartLegend,

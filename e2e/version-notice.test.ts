@@ -15,6 +15,7 @@ import {
   readLastSeenVersion,
   writeLastSeenVersion,
 } from "../src/server/version-notice.js";
+
 const CHANGELOG = `# Changelog
 
 Intro.

@@ -11,6 +11,7 @@ import { haptic } from "./haptics";
 import { ChevronLeftIcon, DotIcon } from "./icons";
 import { PushSettings } from "./PushSettings";
 import { applyTheme } from "./theme";
+
 const LEGACY_THEME_KEY = "pi-ui:theme";
 function legacySlug(): string | null {
   try {

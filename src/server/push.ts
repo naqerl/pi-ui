@@ -425,6 +425,7 @@ export class PushSubscriptionStore {
   }
 }
 export { PushSubscriptionStore as PushSubscriptionRegistry };
+
 function createVapidKeys(): PushVapidKeys {
   const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const publicJwk = publicKey.export({ format: "jwk" });

@@ -2,6 +2,7 @@ import { type Browser, beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { IdleNudge } from "../src/server/idle-nudge.js";
 import { backToTaskList, openTaskChatTab, setPlanDraft } from "./tasks-helpers";
+
 async function disableServiceWorker(browser: Browser) {
   await browser.addInitScript(() => {
     if (!("serviceWorker" in navigator)) return;

@@ -7,6 +7,7 @@ import { Type } from "typebox";
 import { CHART_FORMATS, CHART_TYPES, WIDGET_KINDS, WIDGET_SPANS } from "../shared/dashboard.js";
 import { BUILTIN_SOURCES, listSources } from "../shared/dashboard-sources.js";
 import { DashboardError, type DashboardManager } from "./dashboard.js";
+
 function text(value: string, isError = false): ToolExecutionResult {
   return { output: [{ type: "text", text: value }], ...(isError ? { isError: true } : {}) };
 }

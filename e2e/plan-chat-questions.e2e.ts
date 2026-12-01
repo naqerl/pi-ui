@@ -2,6 +2,7 @@ import { type Browser, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { readActivitySurface } from "./activity-helpers";
 import { createOpenTask, openTaskChatTab, openTaskPlanTab, removeTasks } from "./tasks-helpers";
+
 const FIRST_QUESTIONS = [
   {
     id: "layout",

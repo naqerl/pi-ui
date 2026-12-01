@@ -13,6 +13,7 @@ import {
 import { createPortal } from "react-dom";
 import type { Task } from "../shared/types";
 import { taskForCode, useTaskLink } from "./task-link";
+
 const MarkdownDiagram = lazy(() =>
   import("./lazy-diagram").then((module) => ({ default: module.MarkdownDiagram })),
 );

@@ -3,6 +3,7 @@ import { test } from "@e2e-dev/web";
 import { expect, type JsonValue } from "e2e";
 import { DEFAULT_DASHBOARD } from "../src/shared/dashboard-default.js";
 import { BUILTIN_SOURCES } from "../src/shared/dashboard-sources.js";
+
 const defaultIds = DEFAULT_DASHBOARD.widgets.map((widget) => widget.id);
 type DashboardRead = {
   polling: boolean;

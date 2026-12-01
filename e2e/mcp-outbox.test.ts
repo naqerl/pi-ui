@@ -20,6 +20,7 @@ import {
   mergeDeliveryTexts,
 } from "../src/server/mcp-outbox.js";
 import { MCP_EVENTS_HEAD, MCP_STATUS_HEAD } from "../src/shared/notices.js";
+
 const event = (id: string) => ({
   server: "hub",
   subscription_id: "s1",

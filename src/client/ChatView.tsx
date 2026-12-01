@@ -90,6 +90,7 @@ import { useStickToBottom } from "./use-stick-to-bottom";
 import { type TaskCycleHint, useTaskCycle } from "./use-task-cycle";
 import { WorkingIndicator } from "./WorkingIndicator";
 import { workingWord } from "./working-state";
+
 interface ChatViewProps {
   timeline: TimelineItem[];
   running: boolean;

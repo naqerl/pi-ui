@@ -5,6 +5,7 @@ import {
   adoptSnapshotRevision,
   resetStreamRevisions,
 } from "../src/shared/revisions.js";
+
 test("a restarted server's lower snapshot counter lets its deltas through", () => {
   const restarted = resetStreamRevisions();
   assert.deepEqual(restarted, { draft: 0, tools: 0 });

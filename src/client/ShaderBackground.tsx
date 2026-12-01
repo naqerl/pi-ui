@@ -1,5 +1,6 @@
 import { Dithering } from "@paper-design/shaders-react";
 import { useEffect, useRef, useState } from "react";
+
 const SHAPE = "warp" as const;
 const TYPE = "4x4" as const;
 const SIZE = 2.5;

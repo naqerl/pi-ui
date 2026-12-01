@@ -12,6 +12,7 @@ import type {
   TaskTrace,
 } from "../shared/types.js";
 import { noteLegacyTaskId } from "./task-attribution.js";
+
 const HISTORY_LIMIT = 50;
 const TRACE_LIMIT = 500;
 const SAVE_DELAY_MS = 1000;

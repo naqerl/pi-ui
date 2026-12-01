@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isThinking, taskStatusWord, workingWord } from "../src/client/working-state.js";
+
 test("a thinking stream says thinking until text, a tool or an idle run takes over", () => {
   assert.equal(isThinking("", ""), false);
   assert.equal(workingWord(isThinking("", "")), "working");

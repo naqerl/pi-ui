@@ -9,6 +9,7 @@ import {
   MIN_ZOOM,
   zoomAt,
 } from "../src/client/diagram-viewer.js";
+
 test("fit scaling uses the tighter of the two stage axes", () => {
   assert.equal(fitScale(390, 844, 2000, 500, 20), 0.175);
   assert.equal(fitScale(1280, 720, 400, 200, 20), 3.1);
