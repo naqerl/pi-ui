@@ -28,6 +28,7 @@ import {
   queuedNoticeGlyph,
 } from "../src/shared/queue.js";
 import type { ChatMessage, QueuedMessage } from "../src/shared/types.js";
+
 const AT = "2026-10-30T12:00:00.000Z";
 function mcpText(eventId = "evt-42"): string {
   return `${MCP_EVENTS_HEAD}\n${JSON.stringify({
@@ -77,9 +78,10 @@ function queuedChat(): {
   };
 } {
   const submissions: unknown[] = [];
+  const entries: EntryRecord[] = [];
   const conversation = {
     id: 1,
-    entries: [] as EntryRecord[],
+    entries: async () => ({ items: entries, next: undefined }),
     submit: async (submission: unknown) => {
       submissions.push(submission);
       const id = submissions.length;
@@ -89,7 +91,7 @@ function queuedChat(): {
         wait: () => new Promise(() => undefined),
       };
     },
-    context: async () => ({ entries: conversation.entries }),
+    context: async () => ({ entries }),
   };
   const chat = new ChatService(
     {} as never,
@@ -113,7 +115,7 @@ function queuedChat(): {
       runState: string;
     }
   ).runState = "running";
-  return { chat, submissions, conversation };
+  return { chat, submissions, conversation: { entries } };
 }
 function render(message: ChatMessage, onCancelQueued?: (id: string) => void): string {
   return renderToStaticMarkup(
@@ -242,6 +244,50 @@ test("each immediate MCP event is a new notice, not an update", async () => {
   assert.ok(noticeIds[0] !== undefined && noticeIds[0].length > 0);
   assert.ok(noticeIds[1] !== undefined && noticeIds[1].length > 0);
   assert.notEqual(noticeIds[0], noticeIds[1]);
+});
+test("an idle-observed job notice keeps one id when it queues anyway", async () => {
+  const { chat, submissions } = queuedChat();
+  (
+    chat as unknown as {
+      runState: string;
+    }
+  ).runState = "idle";
+  await chat.submitJobNotice(JOB_TEXT);
+  const item = firstQueued(chat);
+  const submission = submissions[0] as {
+    entry?: {
+      kind?: string;
+      data?: {
+        text?: string;
+        createdAt?: string;
+        queueKey?: string;
+      };
+    };
+  };
+  assert.equal(submission.entry?.kind, JOB_NOTICE_ENTRY_KIND);
+  assert.equal(submission.entry?.data?.queueKey, item.key);
+  const pending = pendingQueuedMessage(item);
+  const placed = buildTranscript([
+    {
+      id: 104_467,
+      conversationId: 1,
+      kind: JOB_NOTICE_ENTRY_KIND,
+      data: submission.entry?.data,
+    } as unknown as EntryRecord,
+  ]).messages[0];
+  assert.ok(placed !== undefined);
+  assert.equal(placed.id, pending.id);
+  assert.equal(placed.notice?.kind, "job");
+  const reloaded = buildTranscript([
+    {
+      id: 104_467,
+      conversationId: 1,
+      kind: JOB_NOTICE_ENTRY_KIND,
+      data: submission.entry?.data,
+    } as unknown as EntryRecord,
+  ]);
+  assert.equal(reloaded.messages.filter((message) => message.notice?.kind === "job").length, 1);
+  assert.equal(reloaded.activity.filter((activity) => activity.kind === "job").length, 1);
 });
 test("the chip turns solid when the notice is placed", async () => {
   const { chat } = queuedChat();

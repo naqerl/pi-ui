@@ -94,6 +94,7 @@ const VersionUpdateEntry = defineEntry<{
 const JobNoticeEntry = defineEntry<{
   text: string;
   createdAt: string;
+  queueKey?: string;
 }>("ui.job-notice");
 export const JOB_NOTICE_ENTRY_KIND = JobNoticeEntry.kind;
 const DelegateNoticeEntry = defineEntry<{
@@ -848,12 +849,22 @@ export class TranscriptBuilder {
       if (!isRecord(entry.data) || typeof entry.data.text !== "string") return;
       const notice = parseNotice(entry.data.text);
       if (notice === null || notice.kind !== "job") return;
+      const timestamp = entryTimestamp(entry.data);
+      const order = entry.id * 10000;
+      this.emit({
+        id: entryMessageId(entry),
+        role: "system",
+        text: entry.data.text,
+        timestamp,
+        order,
+        notice,
+      });
       this.emitActivity({
         kind: "job",
         id: `j-${entry.id}`,
         notice,
-        timestamp: entryTimestamp(entry.data),
-        order: entry.id * 10000,
+        timestamp,
+        order,
       });
       return;
     }
@@ -1120,12 +1131,22 @@ export class TranscriptBuilder {
         const notice = parseNotice(text);
         if (notice?.kind === "mcp") this.latestMcpNoticeText = text;
         if (notice?.kind === "job") {
+          const timestamp = timestampOf(message);
+          const order = entry.id * 10000;
+          this.emit({
+            id: queueKey === undefined ? `m-${entry.id}` : `m-${queueKey}`,
+            role: "system",
+            text,
+            timestamp,
+            order,
+            notice,
+          });
           this.emitActivity({
             kind: "job",
             id: `j-${entry.id}`,
             notice,
-            timestamp: timestampOf(message),
-            order: entry.id * 10000,
+            timestamp,
+            order,
           });
           return;
         }
@@ -1554,16 +1575,22 @@ export async function appendOperatorNotice(
   );
   return buildTranscript([entry]).messages[0];
 }
-export async function appendJobNotice(
+export async function appendJobNoticeResult(
   conversation: Conversation,
   text: string,
-): Promise<ActivityItem | undefined> {
+): Promise<BuiltTranscript | undefined> {
   const createdAt = new Date().toISOString();
   const entry = await conversation.commit(
     (tx) => tx.appendEntry(JobNoticeEntry, conversation.id, { data: { text, createdAt } }),
     SESSION_CONTEXT,
   );
-  return buildTranscript([entry]).activity[0];
+  return buildTranscript([entry]);
+}
+export async function appendJobNotice(
+  conversation: Conversation,
+  text: string,
+): Promise<ActivityItem | undefined> {
+  return (await appendJobNoticeResult(conversation, text))?.activity[0];
 }
 export async function appendAssistantError(
   conversation: Conversation,
