@@ -586,7 +586,7 @@ test("an unparseable MCP notice queues as one raw chip", async () => {
 });
 
 test("a background-job notice uses the same chip", async () => {
-  const { chat } = queuedChat();
+  const { chat, submissions } = queuedChat();
   await chat.submitJobNotice(JOB_TEXT);
   const item = firstQueued(chat);
   assert.deepEqual(item.notice, {
@@ -594,6 +594,15 @@ test("a background-job notice uses the same chip", async () => {
     label: "Background job",
     glyph: "job",
   });
+  // The model is told once, and the same submission places the one visible chip.
+  assert.equal(submissions.length, 1);
+  const submission = submissions[0] as {
+    content?: string;
+    entry?: { kind?: string; data?: { text?: string } };
+  };
+  assert.equal(submission.content, JOB_TEXT);
+  assert.equal(submission.entry?.kind, JOB_NOTICE_ENTRY_KIND);
+  assert.equal(parseNotice(submission.entry?.data?.text ?? "")?.kind, "job");
 
   const job = render(pendingQueuedMessage(item), () => undefined);
   assert.match(job, /data-icon="job"/);

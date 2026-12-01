@@ -6,6 +6,7 @@ import { after, before, test } from "node:test";
 import { createModels } from "@earendil-works/pi-ai";
 import type { EntryRecord, SubmissionDraft } from "@earendil-works/pi-durable";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
+import { buildChatTimeline } from "../src/client/chat-timeline.js";
 import { createJobTools } from "../src/server/job-tools.js";
 import { MediaStore } from "../src/server/media.js";
 import { SnapshotCache, SnapshotController } from "../src/server/memory/snapshot.js";
@@ -1210,9 +1211,15 @@ async function nextRunState(
 class FakeCancelConversation {
   private calls = 0;
   private readonly waiters = new Map<number, (value: unknown) => void>();
+  readonly entries: EntryRecord[] = [];
+  readonly submitted: Array<{
+    id: number;
+    entry?: { kind?: string; data?: Record<string, unknown> };
+  }> = [];
 
-  async submit() {
+  async submit(input?: { entry?: { kind?: string; data?: Record<string, unknown> } }) {
     const id = ++this.calls;
+    this.submitted.push({ id, ...(input?.entry === undefined ? {} : { entry: input.entry }) });
     const wait = new Promise((resolve) => this.waiters.set(id, resolve));
     return {
       id,
@@ -1226,7 +1233,7 @@ class FakeCancelConversation {
   }
 
   async context() {
-    return { entries: [], docs: {} };
+    return { entries: this.entries, docs: {} };
   }
 
   settle(id: number, value: unknown) {
@@ -1290,6 +1297,137 @@ test("a busy plan keeps job notices as chips and merges consecutive ones", async
   conversation.settle(2, { type: "input", status: "done", entry: 2 });
   conversation.settle(3, { type: "input", status: "done", entry: 3 });
   await new Promise((resolve) => setTimeout(resolve, 20));
+});
+
+const JOB_NOTICE_TEXT = [
+  "[background job j12 finished] j12 exited 0 after 12s: build",
+  "Command: npm run build",
+  "Last output:",
+  "```",
+  "built in 3.21s",
+  "```",
+  "Read more with job_output id=j12.",
+].join("\n");
+
+test("a busy plan places one job chip and reloads it once", async () => {
+  const conversation = new FakeCancelConversation();
+  const session = new DurableTaskAgentSession(
+    "taskjobplacement",
+    { abortSubmission: async () => "aborted" } as never,
+    conversation as never,
+  );
+
+  await session.send("start the run");
+  await session.submitJobNotice(JOB_NOTICE_TEXT);
+  const queued = (await session.snapshot()).queue?.[0];
+  assert.ok(queued);
+  const key = queued.key;
+  assert.ok(key);
+  const submitted = conversation.submitted.find(
+    (item) => item.entry?.kind === JOB_NOTICE_ENTRY_KIND,
+  );
+  assert.equal(submitted?.entry?.data?.queueKey, key);
+
+  // Durable places the entry while the pending queue item is still listed. The shared
+  // key must make the placed chip replace that pending chip, not sit beside it.
+  const entryId = 2;
+  conversation.entries.push({
+    id: entryId,
+    conversationId: 1,
+    kind: JOB_NOTICE_ENTRY_KIND,
+    data: submitted?.entry?.data,
+  } as unknown as EntryRecord);
+  const placed = await session.snapshot();
+  const placedChips = buildChatTimeline({
+    messages: placed.messages,
+    activity: placed.activity ?? [],
+    liveTools: [],
+    draftText: "",
+    draftThinking: "",
+    draftThinkingAt: null,
+    steers: placed.steers ?? [],
+    queue: placed.queue ?? [],
+    optimistic: [],
+  }).filter((item) => item.kind === "message" && item.message.notice?.kind === "job");
+  assert.equal(placedChips.length, 1);
+  const placedChip = placedChips[0];
+  assert.equal(placedChip?.kind === "message" ? placedChip.message.id : "", `m-${key}`);
+
+  conversation.settle(entryId, { type: "input", status: "done", entry: entryId });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const settled = await session.snapshot();
+  assert.equal(settled.queue?.length, 0);
+  assert.equal(settled.messages.filter((message) => message.notice?.kind === "job").length, 1);
+  assert.equal(settled.activity?.filter((item) => item.kind === "job").length, 1);
+
+  const reloaded = new DurableTaskAgentSession(
+    "taskjobplacement",
+    { abortSubmission: async () => "aborted" } as never,
+    conversation as never,
+  );
+  const afterReload = await reloaded.snapshot();
+  assert.equal(
+    afterReload.messages.filter((message) => message.notice?.kind === "job").length,
+    1,
+  );
+  assert.equal(afterReload.activity?.filter((item) => item.kind === "job").length, 1);
+});
+
+test("a live plan job notice keeps its draft and arrives as a notice", async () => {
+  const conversation = new FakeCancelConversation();
+  const session = new DurableTaskAgentSession(
+    "taskjobdraft",
+    { abortSubmission: async () => "aborted" } as never,
+    conversation as never,
+  );
+  const frames: SseFrame[] = [];
+  session.hub.add({
+    send: async (frame) => {
+      frames.push(frame);
+    },
+  });
+  const draft = session as unknown as { currentText: string; currentThinking: string };
+  draft.currentText = "half-written answer";
+  draft.currentThinking = "still thinking";
+  const entry = {
+    id: 2,
+    conversationId: 1,
+    kind: JOB_NOTICE_ENTRY_KIND,
+    data: { text: JOB_NOTICE_TEXT, createdAt: "2026-11-11T00:00:00.000Z" },
+  };
+  const view = {
+    entries: [entry],
+    docs: {
+      "pi.live": {
+        run: { inputs: [] },
+        generation: {
+          attempt: 1,
+          message: {
+            role: "assistant",
+            content: [
+              { type: "text", text: "half-written answer" },
+              { type: "thinking", thinking: "still thinking" },
+            ],
+          },
+        },
+      },
+    },
+  };
+  const viewSession = session as unknown as {
+    handleView(view: unknown): Promise<void>;
+  };
+  await viewSession.handleView(view);
+
+  const notices = frames.filter((frame) => frame.event === "notice");
+  assert.equal(notices.length, 1);
+  const chip = notices[0]?.data as { message?: { id?: string; notice?: { kind?: string } } };
+  assert.equal(chip.message?.id, "m-2");
+  assert.equal(chip.message?.notice?.kind, "job");
+  assert.equal(frames.some((frame) => frame.event === "message.done"), false);
+  assert.equal(frames.some((frame) => frame.event === "draft.sync"), false);
+  assert.equal(draft.currentText, "half-written answer");
+  assert.equal(draft.currentThinking, "still thinking");
+  assert.equal(frames.filter((frame) => frame.event === "activity").length, 1);
 });
 
 test("moving a queued follow-up to a steer does not resend one already placed", async () => {

@@ -2755,13 +2755,20 @@ export class ChatService {
   }
 
   /**
-   * Records a job result the agent is not told about and shows it to open clients.
-   * It belongs to the activity page, so this never touches the chat draft.
+   * Records a job result the agent is not told about: one chip in the chat and its
+   * activity row. It never touches the chat draft.
    */
   async recordNotice(text: string): Promise<void> {
-    const activity = await appendJobNotice(this.conversation, text);
-    if (activity === undefined) return;
-    this.hub.broadcast({ event: "activity", data: { activity } satisfies StreamActivity });
+    const built = await appendJobNotice(this.conversation, text);
+    if (built === undefined) return;
+    const message = built.messages[0];
+    if (message !== undefined) {
+      this.hub.broadcast({ event: "notice", data: { message } satisfies StreamNotice });
+    }
+    const activity = built.activity[0];
+    if (activity !== undefined) {
+      this.hub.broadcast({ event: "activity", data: { activity } satisfies StreamActivity });
+    }
   }
 
   /**
@@ -3211,6 +3218,26 @@ export class ChatService {
             this.lastMcpNoticeText = event.entry.data.text;
           }
         }
+        if (event.entry.kind === JOB_NOTICE_ENTRY_KIND) {
+          // A job result is a notice, not a completed assistant message. Keep the live
+          // draft and its revision untouched while the chip and activity row land.
+          const built = buildTranscript([event.entry], this.mediaRef, this.diagramRevision);
+          const notice = built.messages[0];
+          if (notice !== undefined) {
+            this.hub.broadcast({
+              event: "notice",
+              data: { message: notice } satisfies StreamNotice,
+            });
+          }
+          const activity = built.activity[0];
+          if (activity !== undefined) {
+            this.hub.broadcast({
+              event: "activity",
+              data: { activity } satisfies StreamActivity,
+            });
+          }
+          return;
+        }
         this.currentText = "";
         this.currentThinking = "";
         const revision = this.bumpDraft();
@@ -3352,7 +3379,12 @@ export class ChatService {
 
       case "entry_appended":
         if (event.entry.kind === JOB_NOTICE_ENTRY_KIND) {
-          const activity = buildTranscript([event.entry]).activity[0];
+          const built = buildTranscript([event.entry], this.mediaRef, this.diagramRevision);
+          const message = built.messages[0];
+          if (message !== undefined) {
+            this.hub.broadcast({ event: "notice", data: { message } satisfies StreamNotice });
+          }
+          const activity = built.activity[0];
           if (activity !== undefined) {
             this.hub.broadcast({
               event: "activity",

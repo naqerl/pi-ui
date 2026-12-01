@@ -1278,8 +1278,8 @@ export class DurableTaskAgentSession implements TaskAgentSession {
 
     if (newEntries.length > 0) {
       const built = buildTranscript(newEntries, this.mediaRef);
-      // A job result belongs on the activity surface even while the run is live; durable
-      // committed it already, so the row matches the one a later snapshot will build.
+      // A job result keeps its activity row even while the run is live; durable committed
+      // it already, so the row matches the one a later snapshot will build.
       for (const activity of built.activity) {
         if (activity.kind === "job") {
           this.emit({ event: "activity", data: { activity } });
@@ -1292,15 +1292,26 @@ export class DurableTaskAgentSession implements TaskAgentSession {
       for (const message of built.messages) {
         if (this.takeTrackedSteer(message)) consumedSteer = true;
       }
-      for (const message of visibleTaskAgentMessages(built.messages)) {
-        this.emit({ event: "message.done", data: { message } });
+      const visible = visibleTaskAgentMessages(built.messages);
+      const onlyJobNotices =
+        visible.length > 0 && visible.every((message) => message.notice?.kind === "job");
+      for (const message of visible) {
+        if (message.notice?.kind === "job") {
+          this.emit({ event: "notice", data: { message } });
+        } else {
+          this.emit({ event: "message.done", data: { message } });
+        }
       }
-      this.currentText = "";
-      this.currentThinking = "";
-      this.emit({
-        event: "draft.sync",
-        data: { text: "", thinking: "", revision: this.bumpDraft() },
-      });
+      // A job notice is not a completed assistant message: keep the live draft when it is
+      // the only row this revision added.
+      if (!onlyJobNotices) {
+        this.currentText = "";
+        this.currentThinking = "";
+        this.emit({
+          event: "draft.sync",
+          data: { text: "", thinking: "", revision: this.bumpDraft() },
+        });
+      }
       if (consumedSteer) this.broadcastQueue();
     }
   }
@@ -1748,7 +1759,9 @@ export class DurableTaskAgentSession implements TaskAgentSession {
           requestId: `queue:${key}`,
           entry: {
             kind: JOB_NOTICE_ENTRY_KIND,
-            data: { text, createdAt },
+            // The pending chip and the placed chip share this key, so a busy plan
+            // replaces the pending chip instead of painting a second one.
+            data: { text, createdAt, queueKey: key },
           },
         },
         SESSION_CONTEXT,

@@ -243,7 +243,7 @@ export interface ThinkingActivity {
   usage?: TokenSpend;
 }
 
-/** A background job result. It belongs on the activity page, not in the chat. */
+/** A background job result. The chat shows one notice chip and the activity page keeps this row. */
 export interface JobActivity {
   kind: "job";
   id: string;
