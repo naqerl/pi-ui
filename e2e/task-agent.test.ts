@@ -33,6 +33,8 @@ import {
   isTaskAgentToolName,
   openingTaskPatch,
   planPromptFingerprint,
+  selectPlanMcpTools,
+  selectPlanTools,
   selectTaskAgentMemoryTools,
   selectTaskAgentTools,
   syncTaskAttachments,
@@ -167,6 +169,119 @@ test("task agents may only call bash, read, edit_task, the task-ledger tools, th
   assert.equal(isTaskAgentToolName("memory_status"), true);
   assert.equal(isTaskAgentToolName("memory_write"), true);
   assert.equal(isTaskAgentToolName("memory_dream"), false);
+});
+
+test("the plan session adds the scribe review tools and mcp_events, never another MCP server", () => {
+  const mcp = [
+    { name: "scribe__review_submit" },
+    { name: "scribe__review_replace" },
+    { name: "scribe__review_get" },
+    { name: "mcp_events" },
+    { name: "web__search" },
+    { name: "hub__search" },
+  ];
+  assert.deepEqual(
+    selectPlanMcpTools(mcp).map((tool) => tool.name),
+    ["scribe__review_submit", "scribe__review_replace", "scribe__review_get", "mcp_events"],
+  );
+  assert.deepEqual(
+    selectPlanTools([{ name: "read" }, ...mcp, { name: "edit_task" }]).map((tool) => tool.name),
+    [
+      "read",
+      "edit_task",
+      "scribe__review_submit",
+      "scribe__review_replace",
+      "scribe__review_get",
+      "mcp_events",
+    ],
+  );
+});
+
+test("a plan session offers the scribe tools and mcp_events, not another server's", async () => {
+  const task = (await store.create("Plan with the scribe", null)).tasks.find(
+    (item) => item.title === "Plan with the scribe",
+  );
+  assert.ok(task);
+  const tool = (name: string) => ({
+    name,
+    description: name,
+    parameters: {},
+    deferred: true,
+    execute: async () => ({}),
+  });
+  const uninstalled: unknown[] = [];
+  const manager = new TaskAgentManager({
+    dataDir: join(directory, "plan-scribe-sessions"),
+    cwd: directory,
+    models: createModels() as never,
+    model: { provider: "e2e", id: "text-only", input: ["text"] } as never,
+    store,
+    publish: () => undefined,
+    baseInstructions: "base",
+    mcp: {
+      install(registry) {
+        registry.install({
+          name: "fake-mcp",
+          tools: [
+            tool("scribe__review_submit"),
+            tool("scribe__review_replace"),
+            tool("scribe__review_get"),
+            tool("mcp_events"),
+            tool("hub__search"),
+          ],
+        } as never);
+      },
+      uninstall(registry) {
+        uninstalled.push(registry);
+      },
+    },
+  });
+  try {
+    const session = await manager.ensure(task.id);
+    const conversation = (
+      session as unknown as {
+        conversation: {
+          agent: (context: never) => Promise<{ tools: readonly { name: string }[] }>;
+        };
+      }
+    ).conversation;
+    const names = (await conversation.agent(SESSION_CONTEXT as never)).tools.map(
+      (entry) => entry.name,
+    );
+    assert.ok(names.includes("scribe__review_submit"));
+    assert.ok(names.includes("scribe__review_replace"));
+    assert.ok(names.includes("scribe__review_get"));
+    assert.ok(names.includes("mcp_events"));
+    assert.equal(names.includes("hub__search"), false);
+  } finally {
+    await manager.close();
+  }
+  assert.equal(uninstalled.length, 1, "closing the plan session releases its MCP registry");
+});
+
+test("the plan prompt carries the scribe review loop", () => {
+  const plain = taskAgentInstructions("BASE", {
+    id: "scribe1",
+    title: "Review the plan on the Scribe",
+    project: "pi-ui",
+    body: "",
+  });
+  assert.equal(plain.includes("scribe__review_submit"), false, "no scribe tool, no scribe block");
+  const prompt = taskAgentInstructions(
+    "BASE",
+    { id: "scribe1", title: "Review the plan on the Scribe", project: "pi-ui", body: "" },
+    { scribeEnabled: true },
+  );
+  assert.match(prompt, /scribe__review_submit/);
+  assert.match(prompt, /record the returned topic_id/);
+  assert.match(prompt, /review\.annotation/);
+  assert.match(prompt, /subscriptions\.json/);
+  assert.match(prompt, /pdf_url/);
+  assert.match(prompt, /pdftoppm or mutool/);
+  assert.match(prompt, /edit_task/);
+  assert.match(prompt, /scribe__review_replace/);
+  assert.match(prompt, /Never claim to have read ink/);
+  assert.match(prompt, /ask the operator/);
 });
 
 test("a plan job notice never opens a session, and reaches a live one", async () => {

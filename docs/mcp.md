@@ -272,3 +272,32 @@ not the old in-memory ten-minute coalescer. This keeps retry/restart identity
 stable without persisting mutable coalescer state. Filesystem persistence errors
 retry FIFO and prevent later batches from overtaking the unacknowledged push cursor. Keep the data directory on
 persistent storage along with the conversation database.
+
+## Plan review (scribe)
+
+A review service such as `naqerl/scribe-review` is one ordinary server entry in
+`mcp.json`; nothing in pi-ui imports it. The plan session is the only session
+that gets it, together with `mcp_events`:
+
+```json
+{
+  "mcpServers": {
+    "scribe": {
+      "url": "https://scribe.naqerl.com/mcp",
+      "headers": { "Authorization": "Bearer ${SCRIBE_MCP_TOKEN}" },
+      "description": "Plan review: review_submit returns the topic_id, review_get reads it, review_replace revises it, and review.annotation reports annotated PDFs for that topic."
+    }
+  }
+}
+```
+
+The `topic_id` is not configured here: `review_submit` returns it, the planner
+records it in the task body (`topic_id=<id>`) so a later session can continue the
+same topic, and every subscription and replace call uses that value.
+
+The plan prompt submits the finished plan with `review_submit`, records the
+returned `topic_id` in the task body, declares
+`{ "server": "scribe", "name": "review.annotation", "arguments": { "topic_id": "…" } }`
+through `mcp_events` so the declaration lives in `subscriptions.json`, and
+revises the same topic with `review_replace` after reading the annotated PDF.
+Other MCP servers' tools stay out of the plan session.
