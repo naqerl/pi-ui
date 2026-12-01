@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ChatService } from "../src/server/chat-service.js";
-import { TASK_DECISION_ENTRY_KIND } from "../src/server/session.js";
+import { JOB_NOTICE_ENTRY_KIND, TASK_DECISION_ENTRY_KIND } from "../src/server/session.js";
 import type { DurableRunFacts } from "../src/shared/run-health.js";
 import type { StreamMessageDone } from "../src/shared/types.js";
 
@@ -113,6 +113,77 @@ test("an approval chip is pushed when its entry is placed, before the run ends",
     assert.equal(message?.notice?.kind, "decision");
     const notice = message?.notice as { proposalId?: string } | undefined;
     assert.equal(notice?.proposalId, "p1");
+  } finally {
+    await chat.close();
+  }
+});
+
+const JOB_TEXT = "[background job j12 finished] j12 exited 0 after 12s: build";
+
+test("a placed job notice pushes its chip as a notice, not a completed draft", async () => {
+  const { chat, frames } = makeChat({ run: true, inbox: 0, submitting: 0 });
+  try {
+    const entry = {
+      id: 51,
+      conversationId: 1,
+      kind: JOB_NOTICE_ENTRY_KIND,
+      data: {
+        text: JOB_TEXT,
+        createdAt: "2026-11-11T00:00:00.000Z",
+        queueKey: "job-key",
+      },
+      model: [{ role: "user", content: JOB_TEXT, timestamp: "2026-11-11T00:00:00.000Z" }],
+    };
+    await (chat as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent({
+      type: "message_end",
+      entry,
+    });
+    assert.equal(
+      frames.some((frame) => frame.event === "message.done"),
+      false,
+      "a job notice must not clear a live draft",
+    );
+    const pushed = frames.find((frame) => frame.event === "notice");
+    assert.ok(pushed);
+    const message = (
+      pushed.data as { message: { id: string; text: string; notice?: { kind: string } } }
+    ).message;
+    assert.equal(message.id, "m-job-key");
+    assert.equal(message.notice?.kind, "job");
+    assert.match(message.text, /background job j12 finished/);
+    const row = frames.find((frame) => frame.event === "activity");
+    assert.ok(row);
+    assert.equal((row.data as { activity: { id: string } }).activity.id, "j-51");
+  } finally {
+    await chat.close();
+  }
+});
+
+test("a recorded job notice pushes one chip and one activity row", async () => {
+  const { chat, frames } = makeChat({ run: false, inbox: 0, submitting: 0 });
+  try {
+    const entry = {
+      id: 52,
+      conversationId: 1,
+      kind: JOB_NOTICE_ENTRY_KIND,
+      data: { text: JOB_TEXT, createdAt: "2026-11-11T00:00:00.000Z" },
+    };
+    await (chat as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent({
+      type: "entry_appended",
+      entry,
+    });
+    const chip = frames.find((frame) => frame.event === "notice");
+    assert.ok(chip);
+    assert.equal((chip.data as { message: { id: string } }).message.id, "m-52");
+    const row = frames.find((frame) => frame.event === "activity");
+    assert.ok(row);
+    assert.deepEqual((row.data as { activity: { kind: string; id: string } }).activity, {
+      kind: "job",
+      id: "j-52",
+      notice: (chip.data as { message: { notice: unknown } }).message.notice,
+      timestamp: "2026-11-11T00:00:00.000Z",
+      order: 520000,
+    });
   } finally {
     await chat.close();
   }

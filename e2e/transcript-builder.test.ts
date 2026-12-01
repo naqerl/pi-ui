@@ -161,6 +161,44 @@ test("a decision drops the queued copy it shares a key with", () => {
   );
 });
 
+test("a job result is one chip plus one activity row, in both stored shapes", () => {
+  const text = "[background job j12 finished] j12 exited 0 after 12s: build";
+  const transcript = buildTranscript([
+    {
+      id: 20,
+      kind: "ui.job-notice",
+      data: { text, createdAt: "2026-01-01T00:00:00.000Z", queueKey: "job-key" },
+      model: [{ role: "user", content: text, timestamp: "2026-01-01T00:00:00.000Z" }],
+    },
+    {
+      id: 21,
+      kind: UserEntry.kind,
+      model: [{ role: "user", content: text, timestamp: "2026-01-01T00:00:01.000Z" }],
+    },
+  ] as unknown as EntryRecord[]);
+
+  const chips = transcript.messages.filter((message) => message.notice?.kind === "job");
+  assert.deepEqual(
+    chips.map((message) => [message.id, message.role]),
+    [
+      ["m-job-key", "system"],
+      ["m-21", "system"],
+    ],
+  );
+  assert.deepEqual(
+    transcript.activity.map((item) => [item.kind, item.id]),
+    [
+      ["job", "j-20"],
+      ["job", "j-21"],
+    ],
+  );
+  assert.equal(
+    transcript.messages.some((message) => message.role === "user"),
+    false,
+    "no raw job bubble is left beside the chips",
+  );
+});
+
 test("an interrupt marks the reply it cut off as partial", () => {
   const transcript = buildTranscript(conversation());
   const partial = transcript.messages.find((message) => message.id === "m-17");

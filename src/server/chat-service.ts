@@ -2759,9 +2759,18 @@ export class ChatService {
    * It belongs to the activity page, so this never touches the chat draft.
    */
   async recordNotice(text: string): Promise<void> {
-    const activity = await appendJobNotice(this.conversation, text);
-    if (activity === undefined) return;
-    this.hub.broadcast({ event: "activity", data: { activity } satisfies StreamActivity });
+    const built = await appendJobNotice(this.conversation, text);
+    const message = built.messages[0];
+    const activity = built.activity[0];
+    const frames = [
+      ...(message === undefined
+        ? []
+        : [{ event: "notice" as const, data: { message } satisfies StreamNotice }]),
+      ...(activity === undefined
+        ? []
+        : [{ event: "activity" as const, data: { activity } satisfies StreamActivity }]),
+    ];
+    if (frames.length > 0) this.hub.broadcast(frames);
   }
 
   /**
@@ -3204,6 +3213,21 @@ export class ChatService {
         return;
 
       case "message_end": {
+        if (event.entry.kind === JOB_NOTICE_ENTRY_KIND) {
+          const built = buildTranscript([event.entry], this.mediaRef, this.diagramRevision);
+          const message = built.messages[0];
+          const activity = built.activity[0];
+          const frames = [
+            ...(message === undefined
+              ? []
+              : [{ event: "notice" as const, data: { message } satisfies StreamNotice }]),
+            ...(activity === undefined
+              ? []
+              : [{ event: "activity" as const, data: { activity } satisfies StreamActivity }]),
+          ];
+          if (frames.length > 0) this.hub.broadcast(frames);
+          return;
+        }
         this.measureModelCall(event.entry);
         const message = assistantMessageFromEntry(event.entry);
         if (event.entry.kind === MCP_NOTICE_ENTRY_KIND && isRecord(event.entry.data)) {
@@ -3352,13 +3376,17 @@ export class ChatService {
 
       case "entry_appended":
         if (event.entry.kind === JOB_NOTICE_ENTRY_KIND) {
-          const activity = buildTranscript([event.entry]).activity[0];
-          if (activity !== undefined) {
-            this.hub.broadcast({
-              event: "activity",
-              data: { activity } satisfies StreamActivity,
-            });
-          }
+          const built = buildTranscript([event.entry], this.mediaRef, this.diagramRevision);
+          const message = built.messages[0];
+          const activity = built.activity[0];
+          this.hub.broadcast([
+            ...(message === undefined
+              ? []
+              : [{ event: "notice" as const, data: { message } satisfies StreamNotice }]),
+            ...(activity === undefined
+              ? []
+              : [{ event: "activity" as const, data: { activity } satisfies StreamActivity }]),
+          ]);
           return;
         }
         if (event.entry.kind === STEER_ENTRY_KIND) {
