@@ -22,6 +22,7 @@ import {
   McpSubscriptionRegistry,
 } from "../src/server/mcp-subscriptions.js";
 import { MCP_STATUS_HEAD } from "../src/shared/notices.js";
+
 async function tempDir(t: { after: (fn: () => Promise<void>) => void }): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "pi-mcp-subs-"));
   t.after(async () => {

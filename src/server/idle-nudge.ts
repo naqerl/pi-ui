@@ -22,6 +22,7 @@ import {
   workingTaskIds,
 } from "../shared/idle-nudge.js";
 import type { TaskActivity } from "../shared/types.js";
+
 export * from "../shared/idle-nudge.js";
 export function taskSetHash(taskIds: readonly string[]): string {
   const hash = createHash("sha256");

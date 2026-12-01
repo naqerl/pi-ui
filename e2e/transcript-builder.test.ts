@@ -12,6 +12,7 @@ import {
   INTERRUPTED_RUN_RESTART_NOTE,
   TranscriptBuilder,
 } from "../src/server/session.js";
+
 const diagramId = "abcdefghij";
 function mcpStatus(status: string): string {
   return [

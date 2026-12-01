@@ -36,6 +36,7 @@ import {
 } from "../src/shared/dashboard-sources.js";
 import { formatTime } from "../src/shared/time.js";
 import type { Task } from "../src/shared/types.js";
+
 const dirs: string[] = [];
 let http: Server;
 let base = "";

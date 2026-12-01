@@ -1,5 +1,6 @@
 import type { Transport } from "@modelcontextprotocol/client";
 import { hasPosition } from "./mcp-subscriptions.js";
+
 const EVENT_METHOD = "notifications/events/event";
 const HEARTBEAT_METHOD = "notifications/events/heartbeat";
 const ACTIVE_METHOD = "notifications/events/active";

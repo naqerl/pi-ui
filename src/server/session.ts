@@ -94,6 +94,7 @@ const VersionUpdateEntry = defineEntry<{
 const JobNoticeEntry = defineEntry<{
   text: string;
   createdAt: string;
+  queueKey?: string;
 }>("ui.job-notice");
 export const JOB_NOTICE_ENTRY_KIND = JobNoticeEntry.kind;
 const DelegateNoticeEntry = defineEntry<{
@@ -848,12 +849,22 @@ export class TranscriptBuilder {
       if (!isRecord(entry.data) || typeof entry.data.text !== "string") return;
       const notice = parseNotice(entry.data.text);
       if (notice === null || notice.kind !== "job") return;
+      const timestamp = entryTimestamp(entry.data);
+      const order = entry.id * 10000;
+      this.emit({
+        id: entryMessageId(entry),
+        role: "system",
+        text: entry.data.text,
+        timestamp,
+        order,
+        notice,
+      });
       this.emitActivity({
         kind: "job",
         id: `j-${entry.id}`,
         notice,
-        timestamp: entryTimestamp(entry.data),
-        order: entry.id * 10000,
+        timestamp,
+        order,
       });
       return;
     }

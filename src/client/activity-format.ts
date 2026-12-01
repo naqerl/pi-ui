@@ -1,4 +1,5 @@
 import type { ActivityItem, TokenSpend } from "../shared/types";
+
 const ARGUMENT_KEYS = [
   "command",
   "path",

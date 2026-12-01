@@ -2,6 +2,7 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { register } from "tsx/esm/api";
+
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const unregister = register({ tsconfig: resolve(root, "tsconfig.json") });
 function usage() {

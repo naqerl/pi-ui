@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type EntryRecord, UserEntry } from "@earendil-works/pi-durable";
 import { ChatService } from "../src/server/chat-service.js";
+
 function placedChat() {
   const entries = [
     {

@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import { ChatView } from "./ChatView";
 import { useChat } from "./use-chat";
+
 const EventsView = lazy(() => import("./EventsView").then((m) => ({ default: m.EventsView })));
 const ShaderBackground = lazy(() =>
   import("./ShaderBackground").then((m) => ({ default: m.ShaderBackground })),

@@ -1,4 +1,5 @@
 import type { ActivityItem, ToolActivity } from "./types.js";
+
 const TASK_TRANSITION_TOOLS = new Set(["task_working", "task_release", "task_done"]);
 export const OPTIMISTIC_ACTIVITY_ORDER = Number.MAX_SAFE_INTEGER - 4;
 export interface TaskToolResult {

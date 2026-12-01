@@ -11,6 +11,7 @@ import { checkEventNotifications, eventRejection } from "../src/server/mcp-event
 import { type ExtensionNotice, McpEventFeed } from "../src/server/mcp-events.js";
 import { MAX_PENDING_MCP_EVENTS } from "../src/server/mcp-outbox.js";
 import { MCP_EVENTS_HEAD } from "../src/shared/notices.js";
+
 const SUBSCRIPTION_META = "io.modelcontextprotocol/subscriptionId";
 test("a spec-shaped event raises no rejection", () => {
   const params = {

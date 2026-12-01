@@ -20,6 +20,7 @@ import {
   steerKeyFromEntryData,
 } from "../src/shared/steers.js";
 import type { ActivityItem, ChatMessage } from "../src/shared/types.js";
+
 const steer = (id: string, key = `key-${id}`): PendingSteer => ({
   id,
   key,

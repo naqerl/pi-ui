@@ -1,5 +1,6 @@
 import { type Browser, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+
 type Job = {
   id: string;
   name: string;

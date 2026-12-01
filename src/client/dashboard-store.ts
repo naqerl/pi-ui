@@ -1,4 +1,5 @@
 import type { DashboardState } from "../shared/dashboard";
+
 let current: DashboardState | null = null;
 const listeners = new Set<() => void>();
 export function setDashboard(state: DashboardState): void {

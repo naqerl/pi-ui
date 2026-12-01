@@ -8,6 +8,7 @@ import {
   WORKING_WINDOW_MS,
 } from "../src/shared/task-status.js";
 import type { Task, TaskActivity, TaskTrace } from "../src/shared/types.js";
+
 const NOW = "2026-10-31T12:00:00.000Z";
 function task(id: string, patch: Partial<Task> = {}): Task {
   return {

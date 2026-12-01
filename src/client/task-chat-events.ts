@@ -1,4 +1,5 @@
 import type { TaskChatFrame } from "../shared/types";
+
 type Handler = (frame: TaskChatFrame) => void;
 type LivenessHandler = (data: unknown) => void;
 const handlers = new Set<Handler>();

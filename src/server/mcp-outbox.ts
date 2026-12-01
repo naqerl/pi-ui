@@ -8,6 +8,7 @@ import {
 } from "../shared/notices.js";
 import { mcpEventText, mcpMergedNoticeTexts } from "./chat-service.js";
 import { deriveStableId } from "./mcp-subscriptions.js";
+
 export { MAX_PENDING_MCP_EVENTS };
 export interface McpDelivery {
   id: string;

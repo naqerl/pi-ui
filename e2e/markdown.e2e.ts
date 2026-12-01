@@ -1,5 +1,6 @@
 import { type Browser, beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+
 const seededTexts = [
   "\n\nThe tracer panel has four collectors.",
   "\u00a0\nHello there",

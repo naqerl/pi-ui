@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import type { Snapshot } from "../src/shared/types";
+
 const root = fileURLToPath(new URL("..", import.meta.url));
 const backendEntry = fileURLToPath(new URL("./backend.mjs", import.meta.url));
 const restoreStub = fileURLToPath(new URL("./restore-mcp.mjs", import.meta.url));

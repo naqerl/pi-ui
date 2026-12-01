@@ -12,6 +12,7 @@ import {
 } from "../src/server/bash-tool.js";
 import { createJobTools } from "../src/server/job-tools.js";
 import { JobManager, type JobOwner, jobNotice } from "../src/server/jobs.js";
+
 let cwd = "";
 before(async () => {
   cwd = await mkdtemp(join(tmpdir(), "pi-bash-timeout-cwd-"));

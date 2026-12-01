@@ -18,6 +18,7 @@ import {
   formatDoctorReport,
   materializeStoredDocument,
 } from "../src/server/durable-doctor.ts";
+
 async function makeDatabase(): Promise<{
   dir: string;
   path: string;

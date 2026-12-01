@@ -6,6 +6,7 @@ import {
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { TASK_ID_PARAM } from "./task-attribution.js";
+
 const TOOLS = ["read", "bash", "edit", "write"];
 export async function buildPiSystemPrompt(
   cwd: string,

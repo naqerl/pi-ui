@@ -78,6 +78,7 @@ import { liveDataDirInTestError } from "./test-mode.js";
 import { injectTheme, resolveTheme, themeManifest, writeThemeSlug } from "./themes.js";
 import { windowRequestFromQuery } from "./transcript-window.js";
 import { readAppVersion } from "./version-notice.js";
+
 const here = dirname(fileURLToPath(import.meta.url));
 const builtClientDir = resolve(here, "../client");
 const fallbackClientDir = resolve(process.cwd(), "dist/client");

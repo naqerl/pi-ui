@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
+
 const root = fileURLToPath(new URL("..", import.meta.url));
 const backendEntry = fileURLToPath(new URL("./backend.mjs", import.meta.url));
 interface App {

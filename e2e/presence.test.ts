@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { presenceExitMs, presenceReducer, unmountPresence } from "../src/client/use-presence.js";
+
 test("a present dock switch mounts open", () => {
   assert.deepEqual(presenceReducer({ mounted: false, open: false }, true), {
     mounted: true,

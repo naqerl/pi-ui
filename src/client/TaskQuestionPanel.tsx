@@ -3,6 +3,7 @@ import { questionAnswerReady } from "../shared/questions";
 import type { TaskQuestion, TaskQuestionAnswer, TaskQuestionSet } from "../shared/types";
 import { Button } from "./components/ui/button";
 import { cn } from "./lib/utils";
+
 type Draft = Pick<TaskQuestionAnswer, "values" | "text">;
 type Drafts = Record<string, Draft>;
 function blankDrafts(questions: readonly TaskQuestion[]): Drafts {

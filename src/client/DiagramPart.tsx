@@ -2,6 +2,7 @@ import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import { DIAGRAM_FORMAT } from "../shared/diagrams";
 import type { DiagramRef } from "../shared/types";
 import { DiagramViewer } from "./DiagramViewer";
+
 const DiagramSvg = lazy(() => import("./lazy-diagram").then((m) => ({ default: m.DiagramSvg })));
 interface DiagramFile {
   id: string;

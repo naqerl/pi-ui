@@ -2,6 +2,7 @@ import { type RefObject, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { matchProjects, normalizeProject, sameProject } from "../shared/project";
 import { cn } from "./lib/utils";
+
 const MAX_SUGGESTIONS = 6;
 export interface ProjectSuggestion {
   name: string;

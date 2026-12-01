@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { frameBatch, reduceDraft, refreshBatch } from "../src/client/stream-batch.js";
 import { ChatService } from "../src/server/chat-service.js";
 import type { StreamTextDelta } from "../src/shared/types.js";
+
 test("a burst paints once in order; snapshots/completion cancel pending paints", () => {
   const scheduled = new Map<number, () => void>();
   let id = 0;

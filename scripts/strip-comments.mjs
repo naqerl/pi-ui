@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync, readdirSync } from "node:fs";
-import { join, extname, relative } from "node:path";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { extname, join, relative } from "node:path";
 import ts from "typescript";
+
 const argv = process.argv.slice(2);
 const arg = (n, d) => {
   const i = argv.indexOf(`--${n}`);

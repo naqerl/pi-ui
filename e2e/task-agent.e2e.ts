@@ -1,6 +1,7 @@
 import { type Browser, beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { createOpenTask, openTaskChatTab, removeTasks } from "./tasks-helpers";
+
 async function createPlanTask(browser: Browser, title: string): Promise<string | null> {
   return browser.evaluate(async (taskTitle) => {
     const response = await fetch("/api/tasks", {

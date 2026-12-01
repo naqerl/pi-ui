@@ -8,6 +8,7 @@ import { TaskActivityTracker } from "../src/server/task-activity.js";
 import { attributeTools, TASK_ID_PARAM, withTaskParam } from "../src/server/task-attribution.js";
 import { taskState } from "../src/shared/task-status.js";
 import type { Task } from "../src/shared/types.js";
+
 function fakeTool(seen: unknown[], extra: Partial<ToolRegistration> = {}): ToolRegistration {
   return {
     name: "read",

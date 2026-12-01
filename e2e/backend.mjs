@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_HCLOUD_TOKEN, startFakeModelServer } from "./fake-model.mjs";
+
 const dataDir = process.env.PI_E2E_DATA_DIR ?? mkdtempSync(join(tmpdir(), "pi-ui-e2e-data-"));
 const suppliedAgentDir = process.env.PI_E2E_AGENT_DIR;
 const agentDir = suppliedAgentDir ?? mkdtempSync(join(tmpdir(), "pi-ui-e2e-agent-"));

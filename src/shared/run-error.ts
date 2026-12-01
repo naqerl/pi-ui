@@ -1,4 +1,5 @@
 import type { RunError } from "./types.js";
+
 const SUMMARY_LIMIT = 160;
 const NO_MODEL_MESSAGE =
   "pi has no model configured for this conversation. Add provider credentials to " +

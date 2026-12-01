@@ -7,6 +7,7 @@ import {
 import { createReadTool } from "@earendil-works/pi-durable/tools";
 import { Type } from "typebox";
 import { describeJob, JobError, type JobManager } from "./jobs.js";
+
 function text<TDetails extends JsonValue = JsonValue>(
   value: string,
   isError = false,
