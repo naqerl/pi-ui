@@ -10,10 +10,19 @@ import {
 import {
   buildTranscript,
   INTERRUPTED_RUN_RESTART_NOTE,
+  JOB_NOTICE_ENTRY_KIND,
   TranscriptBuilder,
 } from "../src/server/session.js";
 
 const diagramId = "abcdefghij";
+const jobText = [
+  "[background job j7 finished] j7 exited 0 after 12s: build",
+  "Command: npm run build",
+  "Last output:",
+  "```",
+  "ok",
+  "```",
+].join("\n");
 
 /** An MCP status notice the parser recognises: a head line plus its JSON payload. */
 function mcpStatus(status: string): string {
@@ -214,6 +223,55 @@ test("a legacy question-answer entry still renders its recorded rows", () => {
       ["notes", [], "Keep it compact"],
     ],
   );
+});
+
+test("a job notice is one chat chip and one activity row", () => {
+  const transcript = buildTranscript([
+    {
+      id: 30,
+      kind: JOB_NOTICE_ENTRY_KIND,
+      data: { text: jobText, createdAt: "2026-01-01T00:00:05.000Z" },
+    },
+    {
+      id: 31,
+      kind: JOB_NOTICE_ENTRY_KIND,
+      data: { text: jobText, createdAt: "2026-01-01T00:00:06.000Z", queueKey: "q-job" },
+    },
+  ] as unknown as EntryRecord[]);
+
+  assert.equal(transcript.messages.length, 2);
+  assert.deepEqual(
+    transcript.messages.map((message) => [message.id, message.role, message.notice?.kind]),
+    [
+      ["m-30", "system", "job"],
+      ["m-q-job", "system", "job"],
+    ],
+  );
+  assert.equal(transcript.activity.length, 2);
+  assert.deepEqual(
+    transcript.activity.map((item) => [item.id, item.kind]),
+    [
+      ["j-30", "job"],
+      ["j-31", "job"],
+    ],
+  );
+});
+
+test("a legacy user job notice renders the same chip instead of a bubble", () => {
+  const transcript = buildTranscript([
+    {
+      id: 40,
+      kind: UserEntry.kind,
+      model: [{ role: "user", content: jobText, timestamp: 7 }],
+    },
+  ] as unknown as EntryRecord[]);
+
+  assert.equal(transcript.messages.length, 1);
+  assert.equal(transcript.messages[0]?.id, "m-40");
+  assert.equal(transcript.messages[0]?.role, "system");
+  assert.equal(transcript.messages[0]?.notice?.kind, "job");
+  assert.equal(transcript.activity.length, 1);
+  assert.equal(transcript.activity[0]?.id, "j-40");
 });
 
 test("a replaced drawing raises the revision of the row already shown", () => {
