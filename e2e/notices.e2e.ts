@@ -60,7 +60,7 @@ describe("notice policy against one shared app", { serial: true }, () => {
     await browser.unrouteAll();
   });
 
-  test("a finished job shows only on the activity page with its details", async ({
+  test("a finished job shows one chat chip and its activity row", async ({
     app,
     browser,
     screen,
@@ -82,9 +82,21 @@ describe("notice policy against one shared app", { serial: true }, () => {
       )
       .toBe(true);
 
-    // The result never becomes a chat notice or a user message.
+    // The result is one chip where the notice entered the chat, never a raw bubble.
     await app.open("/");
-    await expect.poll(() => jobNotice(browser), { timeout: 10_000 }).toBe(false);
+    await expect.poll(() => jobNotice(browser), { timeout: 10_000 }).toBe(true);
+    const chips = (await notices(browser)).filter((notice) => notice.kind === "job");
+    expect(chips.length).toBe(1);
+    expect(chips[0]?.summary).toContain(marker);
+    expect(chips[0]?.summary).toContain("failed ✗ exit 4");
+    expect(await rawBubbles(browser)).toBe(0);
+
+    // A reload rebuilds the same durable notice as exactly one chip.
+    await browser.reload();
+    await expect.poll(() => jobNotice(browser), { timeout: 10_000 }).toBe(true);
+    const reloadedChips = (await notices(browser)).filter((notice) => notice.kind === "job");
+    expect(reloadedChips.length).toBe(1);
+    expect(reloadedChips[0]?.summary).toContain(marker);
     expect(await rawBubbles(browser)).toBe(0);
 
     await app.open("/activity");
