@@ -1,7 +1,14 @@
-## Unreleased
+## 1.17.0
 
 ### Added
 
+- The plan session can hand its finished plan to a review service. A `scribe`
+  entry in `mcp.json` (e.g. `https://scribe.naqerl.com/mcp`) is exposed to the plan
+  session only, beside `mcp_events`: the prompt submits the plan with `review_submit`,
+  records the returned `topic_id` in the task body, declares `review.annotation` for
+  that topic so the subscription lives in `subscriptions.json`, and revises the same
+  topic with `review_replace` after reading the annotated PDF. pi-ui imports nothing
+  from the service; `docs/mcp.md` documents the entry.
 - The Storyteller is the second shipped bot: a writing coach that interviews first, keeps `fragments.md` in the operator's words and grows `draft.md` one block at a time in `DATA_DIR/bots/storyteller/workspace`. Its method is `skills/storyteller/SKILL.md`, read at session open, and its allowance is `read`, `write`, `edit`, `bash`, the five memory tools and the browser server's tools; the ledger and proposal tools stay refused by name.
 - Bots can read and write memory. A bot's long-term memory write goes through the plan agent's write path, invalidates the shared snapshot and is recomposed into the bot's instructions before its next turn, so a voice rule reaches the main chat too.
 - `bots.json` moves to `version: 3`: the store applies migrations in order, adding the Storyteller on an older file once, preserving every edited definition and leaving a current store's deleted Storyteller deleted. `docs/bots.md` documents the files, memory, shell, skill copy and reset.
