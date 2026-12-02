@@ -16,6 +16,8 @@ import {
   JOB_HUNTER_TOOLS,
   LEGACY_JOB_HUNTER_PROMPT,
   LEGACY_JOB_HUNTER_TOOLS,
+  STORYTELLER_PROMPT,
+  STORYTELLER_TOOLS,
 } from "../src/server/bot-defaults.js";
 import {
   assertBotToolAllowed,
@@ -27,6 +29,7 @@ import {
 import { BotToolAllowance, type BotToolGuardOptions } from "../src/server/bot-guard.js";
 import { BOT_BASH_TIMEOUT_MS, botBashTool, botTools } from "../src/server/bot-tools.js";
 import { BotStore, STORE_VERSION } from "../src/server/bots.js";
+import type { MemoryStore } from "../src/server/memory/store.js";
 import type { TaskBridge } from "../src/server/task-tools.js";
 
 async function scratch(): Promise<string> {
@@ -69,6 +72,12 @@ test("a fresh store seeds the Job hunter with the shell and file allowance", asy
     assert.deepEqual(hunter.tools, [...JOB_HUNTER_TOOLS]);
     assert.deepEqual(hunter.tools, ["read", "bash", "write", "edit"]);
     assert.equal(hunter.systemPrompt, JOB_HUNTER_PROMPT);
+    const storyteller = store.get("storyteller");
+    assert.ok(storyteller !== undefined);
+    assert.equal(storyteller.name, "Storyteller");
+    assert.equal(storyteller.systemPrompt, STORYTELLER_PROMPT);
+    assert.deepEqual(storyteller.tools, [...STORYTELLER_TOOLS]);
+    assert.equal(storyteller.model, undefined);
     assert.equal(store.list().length, DEFAULT_BOTS.length);
     const written = JSON.parse(await readFile(file, "utf8")) as {
       version: number;
@@ -77,7 +86,7 @@ test("a fresh store seeds the Job hunter with the shell and file allowance", asy
     assert.equal(written.version, STORE_VERSION);
     assert.deepEqual(
       written.bots.map((bot) => bot.id),
-      ["job-hunter"],
+      ["job-hunter", "storyteller"],
     );
     assert.deepEqual(written.bots[0]?.tools, ["read", "bash", "write", "edit"]);
   } finally {
@@ -135,6 +144,7 @@ test("the composed bot registry is the catalog plus the browser server's tools",
     tasks: {} as TaskBridge,
     workspace: "/data/pi-ui/bots/job-hunter/workspace",
     mcpTools: BROWSER_STUB,
+    memory: { store: {} as MemoryStore },
   }).map((tool) => tool.name);
   assert.equal(new Set(names).size, names.length);
   assert.ok(names.includes("browser__navigate"));
@@ -492,13 +502,47 @@ test("a legacy triage definition is replaced on load and every other bot is kept
   }
 });
 
-test("an operator-edited job-hunter is left byte-identical", async () => {
+test("a previous-version file gains the Storyteller and keeps an edited Job hunter", async () => {
   const dir = await scratch();
   try {
     const file = join(dir, "bots.json");
-    const document = JSON.stringify(
+    const edited = {
+      id: "job-hunter",
+      name: "Job hunter",
+      systemPrompt: "My own opening line, kept exactly.",
+      tools: ["task_list"],
+      createdAt: "2025-05-01T00:00:00.000Z",
+      updatedAt: "2025-05-01T00:00:00.000Z",
+    };
+    await writeFile(file, `${JSON.stringify({ version: 1, bots: [edited] }, null, 2)}\n`);
+    const store = new BotStore(file, { now: () => new Date("2026-02-02T00:00:00.000Z") });
+    await store.load();
+    assert.deepEqual(store.get("job-hunter"), edited);
+    assert.equal(store.get("storyteller")?.name, "Storyteller");
+    assert.deepEqual(store.get("storyteller")?.tools, [...STORYTELLER_TOOLS]);
+    const written = JSON.parse(await readFile(file, "utf8")) as {
+      version: number;
+      bots: { id: string; systemPrompt: string; tools: string[] }[];
+    };
+    assert.equal(written.version, STORE_VERSION);
+    assert.deepEqual(
+      written.bots.map((bot) => bot.id),
+      ["job-hunter", "storyteller"],
+    );
+    assert.equal(written.bots[0]?.systemPrompt, "My own opening line, kept exactly.");
+    assert.deepEqual(written.bots[0]?.tools, ["task_list"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a current-version file with the Storyteller deleted stays deleted", async () => {
+  const dir = await scratch();
+  try {
+    const file = join(dir, "bots.json");
+    const document = `${JSON.stringify(
       {
-        version: 1,
+        version: STORE_VERSION,
         bots: [
           {
             id: "job-hunter",
@@ -512,13 +556,16 @@ test("an operator-edited job-hunter is left byte-identical", async () => {
       },
       null,
       2,
-    );
-    await writeFile(file, `${document}\n`);
+    )}\n`;
+    await writeFile(file, document);
     const store = new BotStore(file, { now: () => new Date("2026-02-02T00:00:00.000Z") });
     await store.load();
-    assert.equal(store.get("job-hunter")?.systemPrompt, "My own opening line, kept exactly.");
-    assert.deepEqual(store.get("job-hunter")?.tools, ["task_list"]);
-    assert.equal(await readFile(file, "utf8"), `${document}\n`);
+    assert.equal(store.get("storyteller"), undefined);
+    assert.deepEqual(
+      store.list().map((bot) => bot.id),
+      ["job-hunter"],
+    );
+    assert.equal(await readFile(file, "utf8"), document);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

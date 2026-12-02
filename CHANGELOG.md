@@ -1,9 +1,15 @@
 ## Unreleased
 
+### Added
+
+- The Storyteller is the second shipped bot: a writing coach that interviews first, keeps `fragments.md` in the operator's words and grows `draft.md` one block at a time in `DATA_DIR/bots/storyteller/workspace`. Its method is `skills/storyteller/SKILL.md`, read at session open, and its allowance is `read`, `write`, `edit`, `bash`, the five memory tools and the browser server's tools; the ledger and proposal tools stay refused by name.
+- Bots can read and write memory. A bot's long-term memory write goes through the plan agent's write path, invalidates the shared snapshot and is recomposed into the bot's instructions before its next turn, so a voice rule reaches the main chat too.
+- `bots.json` moves to `version: 3`: the store applies migrations in order, adding the Storyteller on an older file once, preserving every edited definition and leaving a current store's deleted Storyteller deleted. `docs/bots.md` documents the files, memory, shell, skill copy and reset.
+
 ### Changed
 
 - The Job hunter is a job finder: its shipped definition reads pages and repositories, verifies a role is still open and eligible, and answers with a ranked shortlist; it never applies, submits a form, logs in or proposes work. Its allowance is `read`, `bash`, `write` and `edit` plus the `browser` MCP server's tools under their real MCP names (`browser__browser_navigate`), derived where the bot is served so `bots.json` keeps the four stored names; `BOT_TOOL_CATALOG` gains the shell and file tools, and the guard adds `BotPathNotAllowedError` (`path-not-allowed`) for a path outside the bot's workspace. `docs/bots.md` is the new page.
-- A `job-hunter` entry that is exactly the old triage default is migrated on load: the job-finder prompt and allowance replace it, `createdAt` is kept, `updatedAt` is bumped and the document is written whole as `version: 2`. An operator-edited entry is left byte-identical with one log line.
+- A `job-hunter` entry that is exactly the old triage default is migrated on load: the job-finder prompt and allowance replace it, `createdAt` is kept, `updatedAt` is bumped and the document is written whole. An operator-edited entry is left byte-identical with one log line.
 - `POST /api/bots/:id/chat/reset` clears one bot's durable conversation and answers with the fresh snapshot, touching no other bot and not the main chat.
 
 ## 1.16.0
