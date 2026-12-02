@@ -8,6 +8,7 @@
 
 ### Changed
 
+- Ctrl+O and Ctrl+Tab open the task that was open before this one, while Ctrl+I and Ctrl+Shift+Tab move back toward the newest; both directions wrap, and the remembered position lasts until an open by hand or closing the detail instead of expiring on a timer.
 - The Job hunter is a job finder: its shipped definition reads pages and repositories, verifies a role is still open and eligible, and answers with a ranked shortlist; it never applies, submits a form, logs in or proposes work. Its allowance is `read`, `bash`, `write` and `edit` plus the `browser` MCP server's tools under their real MCP names (`browser__browser_navigate`), derived where the bot is served so `bots.json` keeps the four stored names; `BOT_TOOL_CATALOG` gains the shell and file tools, and the guard adds `BotPathNotAllowedError` (`path-not-allowed`) for a path outside the bot's workspace. `docs/bots.md` is the new page.
 - A `job-hunter` entry that is exactly the old triage default is migrated on load: the job-finder prompt and allowance replace it, `createdAt` is kept, `updatedAt` is bumped and the document is written whole. An operator-edited entry is left byte-identical with one log line.
 - `POST /api/bots/:id/chat/reset` clears one bot's durable conversation and answers with the fresh snapshot, touching no other bot and not the main chat.

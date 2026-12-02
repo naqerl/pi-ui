@@ -2413,8 +2413,8 @@ export function ChatView({
     return painted.length === 0 ? tasks : [...tasks, ...painted.map((item) => item.task)];
   }, [tasks, optimisticTasks]);
 
-  // The detail TasksView reports as open. It clears on close, so a new burst starts from
-  // the most recent ring entry instead of advancing from a detail that is no longer up.
+  // The detail TasksView reports as open. It clears on close, so the next press starts
+  // from the most recent ring entry instead of advancing from a detail that is gone.
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const ledgerTasksRef = useRef(tasks);
@@ -2733,7 +2733,7 @@ export function ChatView({
 
   const openTaskFromChat = useCallback(
     (id: string) => {
-      // A hand-picked task ends the current burst; the next Ctrl+Tab starts from it.
+      // A hand-picked task re-bases the switcher; the next Ctrl+Tab starts from it.
       resetTaskCycle();
       // Remember it now so a press before the task page paints still starts from this task.
       rememberOpenedTask(id);
