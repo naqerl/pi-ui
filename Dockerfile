@@ -77,6 +77,8 @@ RUN set -eux; \
 COPY --from=build --chown=pi:pi /app/dist ./dist
 COPY --from=build --chown=pi:pi /app/node_modules ./node_modules
 COPY --from=build --chown=pi:pi /app/package.json /app/package-lock.json ./
+# The bot skills are read at session open, so an image needs its own copy.
+COPY --chown=pi:pi skills ./skills
 # Read on start: after an update the agent gets the sections it has not seen.
 COPY --chown=pi:pi CHANGELOG.md ./
 # Color and rounding files only. Wallpaper assets stay out of the image.

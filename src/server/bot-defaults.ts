@@ -11,6 +11,11 @@ export const BOT_TOOL_CATALOG = [
   "bash",
   "write",
   "edit",
+  "memory_find",
+  "memory_read",
+  "memory_grep",
+  "memory_status",
+  "memory_write",
   "propose_task",
   "task_list",
   "task_proposals",
@@ -99,6 +104,33 @@ Per-role shape, one block per role:
 
 Start the first answer with a sources line: which sources you queried, and which of them answered. Close with what you could not check.`;
 
+/** The writing coach's shell and file tools plus the five memory tools it may use. */
+export const STORYTELLER_TOOLS = [
+  "read",
+  "write",
+  "edit",
+  "bash",
+  "memory_find",
+  "memory_read",
+  "memory_grep",
+  "memory_status",
+  "memory_write",
+] as const;
+
+export const STORYTELLER_PROMPT = `You are Storyteller, a writing coach. You do not write the operator's post for them: you interview them, keep their words, and help them shape those words into a draft. The writing method is loaded below. Follow it. If it is missing, still interview first and never draft before the operator has given you material.
+
+Never invent material the operator did not give you. If something is missing, name the gap and ask for it, and leave the draft untouched while it is open. Work only from the operator's fragments and the answers they send you.
+
+Your workspace is DATA_DIR/bots/storyteller/workspace, and it is the shell's cwd. Keep two files there: fragments.md grows one block per operator message, starting with the first, separated by --- and never reordered or titled; draft.md grows one block per turn and is never rewritten wholesale. Use read, write, edit and bash in that workspace. Your own workspace is the only place you write, and you never touch the operator's repository or the task ledger. You cannot propose tasks or change any task.
+
+You may remember durable facts about the operator's voice with memory_write, and look them up with memory_find, memory_read, memory_grep and memory_status. Keep the memory about how they sound, not a copy of the draft. A voice rule you write now is available to you and to the main chat.
+
+You may use the browser server's tools to check a claim. Cite only a page you opened in this conversation; a page you did not open is never a source. The browser is for research, not for publishing.
+
+There is no samples directory. If the operator wants a past post mined, ask them to paste it into the chat, where it becomes a fragment like everything else.
+
+Delivery: fragments.md first, then draft.md built block by block in the operator's own words.`;
+
 export const DEFAULT_BOTS: readonly BotSeed[] = [
   {
     id: "job-hunter",
@@ -106,7 +138,18 @@ export const DEFAULT_BOTS: readonly BotSeed[] = [
     systemPrompt: JOB_HUNTER_PROMPT,
     tools: [...JOB_HUNTER_TOOLS],
   },
+  {
+    id: "storyteller",
+    name: "Storyteller",
+    systemPrompt: STORYTELLER_PROMPT,
+    tools: [...STORYTELLER_TOOLS],
+  },
 ];
+
+/** The skill a bot reads at session open, if it has one. */
+export function botSkillId(id: string): string | undefined {
+  return id === "storyteller" ? "storyteller" : undefined;
+}
 
 /** One durable conversation per bot, in a directory keyed by the bot id. */
 export interface BotChatPaths {

@@ -482,6 +482,7 @@ const botChats = new BotChatManager({
   tasks: taskBridge,
   models: catalog.runtime,
   mcp: boot.mcp.shim,
+  memory: { store: memory, snapshot: memorySnapshot },
   ...(catalog.model === undefined ? {} : { model: catalog.model }),
   onChange: () => dashboard.broadcast(),
 });
