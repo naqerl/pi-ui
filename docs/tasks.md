@@ -5,11 +5,14 @@ with "No project" last.
 
 ## Recent tasks
 
-Ctrl+Tab moves to the Tasks page and opens the next task in a per-browser ring of
-recently opened tasks; Ctrl+Shift+Tab walks the same ring backwards, and Ctrl+I
-and Ctrl+O are their aliases. Both ends wrap, and every press commits at once,
-so the detail opens on the keypress instead of waiting for a key release. A
-small pill above the page reads `n/total`, the title, the project and the task
+Ctrl+Tab moves to the Tasks page and opens the task that was open before the
+current one, which is the next older entry in a per-browser ring of recently
+opened tasks; Ctrl+Shift+Tab walks the same ring toward the newest. Ctrl+O is
+the Ctrl+Tab alias and Ctrl+I is the Ctrl+Shift+Tab alias. Both ends wrap, so at
+the newest entry Ctrl+I opens the oldest one and at the oldest Ctrl+O opens the
+newest one, and a two-entry ring toggles on either key. Every press commits at
+once, so the detail opens on the keypress instead of waiting for a key release.
+A small pill above the page reads `n/total`, the title, the project and the task
 id until 1.4 s after the last press.
 
 The ring holds only tasks opened in this browser, most recent first, capped at
@@ -21,20 +24,23 @@ open moves an existing task to the front; reopening the front entry does not
 write again.
 
 Cycling must not reorder itself: opening a task moves it to the front, so a
-naive read on every press would bounce between two tasks. A press that starts a
-new burst (no earlier press, or a gap longer than 1.5 s) snapshots the ring and
-the position of the open task; presses inside the burst advance that snapshot.
-Opening a task by hand clears the snapshot, so the next press starts from the
-task the operator just picked; closing the detail clears it too, so the next
-press opens the most recent entry again.
+naive read on every press would bounce between two tasks. The switcher keeps a
+session-long position — the ring as it was and the index it last landed on — and
+each press advances that position. The position has no expiry; no elapsed time,
+including the pill's 1.4 s timer, touches it. Opening a task by hand clears it,
+so the next press starts from the task the operator just picked; closing the
+detail clears it too, so the next press opens the most recent entry again. A
+stale position whose entry is no longer the open task or has left the ledger is
+re-based the same way.
 
 A normal browser tab reserves Ctrl+Tab and Ctrl+Shift+Tab for its own tab strip
 and never delivers them to the page; the installed PWA has no tab strip and
-does. That is why Ctrl+I and Ctrl+O exist: Ctrl+I is the forward binding that
-works in a plain tab. On Windows and Linux, Chrome may open its file dialog on
-Ctrl+O before the page sees it, so Ctrl+O is the less reliable backward alias.
-With fewer than two ring entries, and when the ring would only wrap back to the
-open task, all four keys stay with the browser.
+does. That is why Ctrl+O and Ctrl+I exist: Ctrl+O is the backward binding that
+works in a plain tab, and Ctrl+I is the forward binding. On Windows and Linux,
+Chrome may open its file dialog on Ctrl+O before the page sees it, so Ctrl+O is
+the less reliable backward alias. With fewer than two ring entries, and when
+the step would land on the task already open, all four keys stay with the
+browser.
 
 ## Full screen
 
