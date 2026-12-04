@@ -77,7 +77,12 @@ import { retryBudgetMs } from "./retry.js";
 import { type DurableSessionOptions, openDurableSession, SESSION_CONTEXT } from "./session.js";
 import { StreamHub } from "./stream-hub.js";
 import { TaskActivityTracker } from "./task-activity.js";
-import { createPlanPromptBuilder, TaskAgentError, TaskAgentManager } from "./task-agent.js";
+import {
+  createPlanPromptBuilder,
+  deliverPlanReviewNotice,
+  TaskAgentError,
+  TaskAgentManager,
+} from "./task-agent.js";
 import { createPlanDraft, type TaskBridge } from "./task-tools.js";
 import { TaskError, TaskStore, taskDurationStats, taskReopenStats } from "./tasks.js";
 import { liveDataDirInTestError } from "./test-mode.js";
@@ -581,9 +586,13 @@ delegates.setNotifier((text) => chat.submitDelegateNotice(text));
 delegates.restartInterrupted();
 await delegates.flushBootNotices();
 delegates.onChange(() => hub.broadcast({ event: "delegates", data: delegates.list() }));
-const mcpOutbox = new McpOutbox(resolve(dataDir, "mcp-outbox.json"), (item) =>
-  chat.submitMcpDelivery(item),
-);
+const mcpOutbox = new McpOutbox(resolve(dataDir, "mcp-outbox.json"), async (item) => {
+  const routed = await deliverPlanReviewNotice(item, taskStore.ledger().tasks, (taskId, text) =>
+    taskAgents.submitMcpNotice(taskId, text),
+  );
+  if (routed) return;
+  await chat.submitMcpDelivery(item);
+});
 await mcpOutbox.load();
 forgetMcpGeneration = (stableId) => {
   void mcpOutbox.forgetStable(stableId).catch((error: unknown) => {

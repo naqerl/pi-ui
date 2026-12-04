@@ -1618,7 +1618,7 @@ export class TranscriptBuilder {
     if (existing === undefined) {
       const message: ChatMessage = {
         id: entryMessageId(group.first),
-        role: "user",
+        role: "system",
         text,
         timestamp,
         order: group.first.id * 10_000,

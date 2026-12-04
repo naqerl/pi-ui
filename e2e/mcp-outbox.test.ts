@@ -19,7 +19,9 @@ import {
   McpOutbox,
   mergeDeliveryTexts,
 } from "../src/server/mcp-outbox.js";
-import { MCP_EVENTS_HEAD, MCP_STATUS_HEAD } from "../src/shared/notices.js";
+import { deliverPlanReviewNotice } from "../src/server/task-agent.js";
+import { MCP_EVENTS_HEAD, MCP_STATUS_HEAD, scribeReviewTopic } from "../src/shared/notices.js";
+import type { Task } from "../src/shared/types.js";
 
 const event = (id: string) => ({
   server: "hub",
@@ -679,6 +681,128 @@ test("outbox delivery keeps the recovery the intake already accepted", async (t)
 
   assert.match(submitted[0] ?? "", /reconnecting/);
   assert.match(submitted[1] ?? "", /active/);
+});
+
+test("a scribe review batch keeps its topic, intent and pages through delivery text", () => {
+  const review = (eventId: string, page: number) => ({
+    server: "scribe",
+    subscription_id: "scribe/review",
+    event: {
+      eventId,
+      name: "review.annotation",
+      timestamp: "2020-01-01T00:00:00.000Z",
+      data: {
+        topic_id: "t_route",
+        revision: 2,
+        intent: "implement",
+        pages: [{ page, heading: "Requirements", crop_url: `https://x/${page}.png` }],
+      },
+    },
+  });
+  const items = [review("r1", 3), review("r2", 4)];
+  const envelope = { head: MCP_EVENTS_HEAD, items, dropped: 0 };
+  const text = mcpEventText(envelope, items);
+  assert.equal(scribeReviewTopic(text), "t_route");
+  assert.match(text, /"intent":"implement"/);
+  assert.match(text, /"pages":\[\{"page":3/);
+  assert.deepEqual(mcpDeliveryTexts(envelope, true).map(scribeReviewTopic), ["t_route", "t_route"]);
+});
+
+test("the outbox routes scribe reviews to the claiming plan, delivers a duplicate once and leaves fallback exact", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-outbox-scribe-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const claim = (id: string, body: string): Task =>
+    ({
+      id,
+      title: id,
+      status: "open",
+      parentId: null,
+      blockedBy: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      completedAt: null,
+      completion: null,
+      body,
+    }) as Task;
+  const tasks = [claim("live", "topic_id=t_route"), claim("closed", "topic_id=t_closed")];
+  const reviews = (eventId: string, intent: string, topic: string, page = 3) =>
+    `${MCP_EVENTS_HEAD}\n${JSON.stringify({
+      events: [
+        {
+          server: "scribe",
+          subscription_id: "scribe/review",
+          event: {
+            eventId,
+            name: "review.annotation",
+            timestamp: "2020-01-01T00:00:00.000Z",
+            data: {
+              topic_id: topic,
+              revision: 2,
+              intent,
+              pages: [{ page, heading: "Requirements", crop_url: `https://x/${page}.png` }],
+            },
+          },
+        },
+      ],
+    })}`;
+  const plan: Array<{ taskId: string; text: string }> = [];
+  const main: McpDelivery[] = [];
+  const outbox = new McpOutbox(join(dir, "outbox.json"), async (item) => {
+    const routed = await deliverPlanReviewNotice(item, tasks, async (taskId, text) => {
+      if (taskId !== "live") return false;
+      plan.push({ taskId, text });
+      return true;
+    });
+    if (!routed) main.push(item);
+  });
+  await outbox.load();
+  const waitFor = async (check: () => boolean) => {
+    for (let attempt = 0; attempt < 100 && !check(); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.ok(check());
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+  try {
+    const revise = reviews("r1", "revise", "t_route");
+    await outbox.enqueueMany([revise, revise]);
+    outbox.start();
+    await waitFor(() => plan.length === 1);
+    await settle();
+    assert.equal(plan.length, 1, "a duplicate event id is delivered once");
+
+    const implement = reviews("r2", "implement", "t_route", 4);
+    await outbox.enqueue(implement);
+    outbox.start();
+    await waitFor(() => plan.length === 2);
+    await settle();
+
+    const missing = reviews("r3", "revise", "t_missing");
+    await outbox.enqueue(missing);
+    outbox.start();
+    await waitFor(() => main.length === 1);
+    await settle();
+
+    const closed = reviews("r4", "implement", "t_closed");
+    await outbox.enqueue(closed);
+    outbox.start();
+    await waitFor(() => main.length === 2);
+    await settle();
+
+    assert.deepEqual(
+      plan.map((item) => [item.taskId, scribeReviewTopic(item.text)]),
+      [
+        ["live", "t_route"],
+        ["live", "t_route"],
+      ],
+    );
+    assert.match(plan[0]?.text ?? "", /"intent":"revise"/);
+    assert.match(plan[1]?.text ?? "", /"intent":"implement"/);
+    assert.match(plan[1]?.text ?? "", /"pages":\[\{"page":4/);
+    assert.equal(main[0]?.text, missing, "no claiming task falls back with the exact item");
+    assert.equal(main[1]?.text, closed, "no live plan session falls back with the exact item");
+  } finally {
+    await outbox.close();
+  }
 });
 
 test("a duplicate event id in one waiting batch appears once", async (t) => {

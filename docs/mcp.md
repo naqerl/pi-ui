@@ -298,6 +298,41 @@ same topic, and every subscription and replace call uses that value.
 The plan prompt submits the finished plan with `review_submit`, records the
 returned `topic_id` in the task body, declares
 `{ "server": "scribe", "name": "review.annotation", "arguments": { "topic_id": "…" } }`
-through `mcp_events` so the declaration lives in `subscriptions.json`, and
-revises the same topic with `review_replace` after reading the annotated PDF.
-Other MCP servers' tools stay out of the plan session.
+through `mcp_events` so the declaration lives in `subscriptions.json`, and acts
+on the annotated PDF according to the annotation's `intent`. Other MCP servers'
+tools stay out of the plan session.
+
+A `review.annotation` event is routed to the plan session of the task whose body
+contains `topic_id=<id>`; the topic comes from `data.topic_id`, else the
+`/topics/<id>/` segment of `data.pdf_url`. The route is chosen when the outbox
+delivers the item, so cursor ownership and seen-key dedupe stay with the outbox.
+With no claiming task, or when that task has no live plan session, the item is
+delivered to the main chat exactly as before. The plan conversation receives it
+as one `ui.mcp-notice` chip labelled `Plan review`, never a user bubble.
+
+### Fold the notes into the plan
+
+`revise` (also the default when `intent` is absent) reads the ink, rewrites the
+seven-section body with `edit_task`, and submits the next revision of the same
+topic with `review_replace`. Chat gets one line per note: what it said and which
+section changed, or that it could not be read together with its `crop_url`.
+Each annotation is resolved once with `{ "kind": "revision", "revision": n }`.
+
+### Turn the notes into a task
+
+`implement` changes no plan revision. It calls `propose_task` once, with every
+implementable note quoted verbatim as one acceptance criterion under
+`## Requirements`:
+
+```text
+From annotation <id> page <n> (<heading>): <what the note asks>
+```
+
+The draft names its source topic and revision, and those criteria must survive
+the draft's own planning. The operator is told the draft id and the annotation
+is resolved with `{ "kind": "task", "task_id": "…" }`. `approve` rewrites
+nothing and is never resolved: it is reported in chat with its revision and
+annotation id, and the task's approval state stays with the operator. A note
+that is a question, joke or aside is quoted as not treated as an instruction; an
+unreadable note is reported with its page heading and `crop_url` without
+blocking the others.
