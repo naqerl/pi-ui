@@ -1904,7 +1904,9 @@ export function TaskDetail({
     element.style.height = "0px";
     const contentHeight = element.scrollHeight;
     if (wide) {
-      const available = bodyEditorRef.current?.clientHeight ?? contentHeight;
+      const surface = bodyEditorRef.current?.closest("[data-plan-scroll]");
+      const surfaceHeight = surface instanceof HTMLElement ? surface.clientHeight : 0;
+      const available = surfaceHeight > 0 ? surfaceHeight : contentHeight;
       element.style.height = `${Math.min(contentHeight, available)}px`;
       element.style.overflowY = contentHeight > available ? "auto" : "hidden";
     } else {
