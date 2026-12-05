@@ -167,20 +167,20 @@ export function TaskQuestionPanel({
     <form
       data-testid="task-questions-panel"
       data-set-id={set.id}
-      className="theme-radius flex w-full shrink-0 flex-col border border-border/70 bg-surface text-sm text-foreground"
+      className="flex w-full shrink-0 flex-col text-sm text-foreground"
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
       }}
     >
-      <div className="flex flex-col gap-xs border-b border-border/70 bg-surface px-xl py-xl">
+      <div className="flex flex-col gap-xs border-b border-border/70 py-xl">
         <h3 className="text-sm font-medium leading-5">Questions</h3>
         <p className="text-xs leading-4 text-muted-foreground">
           Answer every question, then send the set back to the planning agent.
         </p>
       </div>
 
-      <div className="flex flex-col gap-xl px-xl pt-xl">
+      <div className="flex flex-col gap-xl pt-xl">
         {set.questions.map((question) => {
           const draft = drafts[question.id] ?? { values: [], text: "" };
           const multi = question.kind === "multi";
@@ -241,7 +241,7 @@ export function TaskQuestionPanel({
         )}
       </div>
 
-      <div className="mt-sm flex flex-wrap items-center justify-end gap-md border-t border-border/70 bg-surface px-xl py-lg">
+      <div className="mt-sm flex flex-wrap items-center justify-end gap-md border-t border-border/70 py-lg">
         {onDismiss !== undefined && (
           <Button
             type="button"

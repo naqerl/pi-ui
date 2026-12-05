@@ -320,25 +320,56 @@ describe("task detail against a mocked state route", { serial: true }, () => {
       const detail = document.querySelector<HTMLElement>('[data-testid="task-detail"]');
       const composer = document.querySelector<HTMLElement>('[data-testid="composer-dock"]');
       const rationale = document.querySelector<HTMLElement>('[data-testid="task-rationale"]');
-      if (node === null || detail === null || composer === null || rationale === null) return null;
+      const planCard = document.querySelector<HTMLElement>('[data-testid="task-plan-card"]');
+      const scrollers = Array.from(document.querySelectorAll<HTMLElement>("[data-plan-scroll]"));
+      const plan = scrollers[0] ?? null;
+      if (
+        node === null ||
+        detail === null ||
+        composer === null ||
+        rationale === null ||
+        planCard === null ||
+        plan === null
+      ) {
+        return null;
+      }
       const style = getComputedStyle(node);
       const detailBox = detail.getBoundingClientRect();
+      const betweenOverflow: string[] = [];
+      let current = node.parentElement;
+      while (current !== null && current !== planCard) {
+        betweenOverflow.push(getComputedStyle(current).overflowY);
+        current = current.parentElement;
+      }
+      plan.scrollTop = plan.scrollHeight;
       return {
         overflowY: style.overflowY,
         maxHeight: style.maxHeight,
         flexGrow: style.flexGrow,
         height: node.clientHeight,
         scrolls: node.scrollHeight > node.clientHeight,
+        planCount: scrollers.length,
+        planIsCard: plan === planCard,
+        planScrolled: plan.scrollTop > 0,
+        bodyScrolled: node.scrollTop,
+        documentScrolled: document.scrollingElement?.scrollTop ?? 0,
+        betweenOverflow,
         cardOverflow: detail.scrollHeight - detail.clientHeight,
         rationaleInside: rationale.getBoundingClientRect().bottom <= detailBox.bottom + 1,
         aboveComposer: detailBox.bottom <= composer.getBoundingClientRect().top,
       };
     });
-    expect(body?.overflowY).toBe("auto");
-    expect(body?.maxHeight).not.toBe("none");
-    expect(body?.flexGrow).toBe("1");
+    expect(body?.overflowY).toBe("visible");
+    expect(body?.maxHeight).toBe("none");
+    expect(body?.flexGrow).toBe("0");
     expect(body?.height).toBeGreaterThan(0);
-    expect(body?.scrolls).toBe(true);
+    expect(body?.scrolls).toBe(false);
+    expect(body?.planCount).toBe(1);
+    expect(body?.planIsCard).toBe(true);
+    expect(body?.planScrolled).toBe(true);
+    expect(body?.bodyScrolled).toBe(0);
+    expect(body?.documentScrolled).toBe(0);
+    expect(body?.betweenOverflow.every((value) => value === "visible")).toBe(true);
     expect(body?.cardOverflow).toBeLessThanOrEqual(1);
     expect(body?.rationaleInside).toBe(true);
     expect(body?.aboveComposer).toBe(true);
