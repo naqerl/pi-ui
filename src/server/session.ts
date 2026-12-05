@@ -26,6 +26,7 @@ import { loopGuardText } from "../shared/loop-guard.js";
 import { parseMemoryToolDetails } from "../shared/memory.js";
 import {
   isMcpEventEcho,
+  isScribeReviewNotice,
   type MemoryDeltaDetails,
   type MemoryDeltaTopic,
   type MemoryNoticeDetails,
@@ -1618,7 +1619,7 @@ export class TranscriptBuilder {
     if (existing === undefined) {
       const message: ChatMessage = {
         id: entryMessageId(group.first),
-        role: "user",
+        role: isScribeReviewNotice(notice) ? "system" : "user",
         text,
         timestamp,
         order: group.first.id * 10_000,
