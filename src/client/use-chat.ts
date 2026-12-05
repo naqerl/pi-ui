@@ -60,7 +60,12 @@ import {
 } from "./chat-timeline";
 import { setDashboard } from "./dashboard-store";
 import { frameBatch, reduceDraft, refreshBatch } from "./stream-batch";
-import { publishTaskChatEvent, publishTaskChatLiveness } from "./task-chat-events";
+import { RETRY_MAX_MS, RETRY_MIN_MS, superviseStream } from "./stream-supervisor";
+import {
+  publishStreamHealth,
+  publishTaskChatEvent,
+  publishTaskChatLiveness,
+} from "./task-chat-events";
 import { isThinking } from "./working-state";
 
 export type { TimelineItem } from "./chat-timeline";
@@ -137,9 +142,29 @@ function measureSendTiming(name: string, start: string, end: string): void {
 
 /** Messages fetched per scroll-up page. */
 const HISTORY_PAGE = 30;
-/** A failed state fetch retries from here, doubling up to the cap. */
-const RETRY_MIN_MS = 1_000;
-const RETRY_MAX_MS = 30_000;
+const STREAM_GRACE_MS = 2_000;
+let connectionIncidentSequence = 0;
+
+interface StreamHealth {
+  healthy: boolean;
+  since: number;
+  incidentId: string | null;
+  attempts: number;
+  visible: boolean;
+}
+
+const INITIAL_STREAM_HEALTH: StreamHealth = {
+  healthy: true,
+  since: 0,
+  incidentId: null,
+  attempts: 0,
+  visible: false,
+};
+
+function nextConnectionIncident(): string {
+  connectionIncidentSequence += 1;
+  return `connection-${Date.now().toString(36)}-${connectionIncidentSequence}`;
+}
 
 /** The same transcript row can arrive as a provisional copy before its entry is placed. */
 function sameMessage(left: ChatMessage, right: ChatMessage): boolean {
@@ -327,6 +352,7 @@ export interface UseChatOptions {
    * activity, so polling keeps the quiet indicator honest.
    */
   snapshotActivity?: boolean;
+  superviseStream?: boolean;
 }
 
 export function useChat(options: UseChatOptions = {}) {
@@ -371,9 +397,26 @@ export function useChat(options: UseChatOptions = {}) {
     activityAt.current = Date.now();
     setQuiet(false);
   }, []);
+  const markStreamHealth = useCallback((healthy: boolean) => {
+    setStreamHealth((current) => {
+      if (healthy) {
+        if (current.healthy) return current;
+        return { ...INITIAL_STREAM_HEALTH, since: Date.now() };
+      }
+      if (!current.healthy && current.incidentId !== null) {
+        return { ...current, attempts: current.attempts + 1 };
+      }
+      return {
+        healthy: false,
+        since: Date.now(),
+        incidentId: nextConnectionIncident(),
+        attempts: 1,
+        visible: false,
+      };
+    });
+  }, []);
   const [runError, setRunError] = useState<RunError | null>(null);
-  /** Transport loss is shown by the same header, but never used to guess idle. */
-  const [connectionError, setConnectionError] = useState<RunError | null>(null);
+  const [streamHealth, setStreamHealth] = useState<StreamHealth>(INITIAL_STREAM_HEALTH);
   const [dismissedErrors, setDismissedErrors] = useState<ReadonlySet<string>>(() => new Set());
   const [delegates, setDelegates] = useState<DelegateRunView[]>([]);
   const [jobs, setJobs] = useState<BuiltinJob[]>([]);
@@ -642,7 +685,10 @@ export function useChat(options: UseChatOptions = {}) {
 
   useEffect(() => {
     void refreshState();
-    const source = transport.openStream();
+    const source =
+      options.superviseStream === false
+        ? transport.openStream()
+        : superviseStream(() => transport.openStream(), markStreamHealth);
     let active = true;
     const refreshWhenVisible = () => {
       if (document.visibilityState === "visible") void refreshState();
@@ -663,7 +709,7 @@ export function useChat(options: UseChatOptions = {}) {
       });
     };
     source.onopen = () => {
-      setConnectionError(null);
+      if (options.superviseStream === false) markStreamHealth(true);
       // A new process counts its stream revisions from 1 again.
       const revisions = resetStreamRevisions();
       draftRevision.current = revisions.draft;
@@ -674,13 +720,8 @@ export function useChat(options: UseChatOptions = {}) {
     };
     source.onerror = () => {
       if (!active) return;
+      if (options.superviseStream === false) markStreamHealth(false);
       if (source.readyState === EventSource.CLOSED) reportOfflineSteers();
-      setConnectionError({
-        id: `connection-${Date.now().toString(36)}`,
-        class: "ConnectionError",
-        message: "Lost the connection to the server; reconnecting.",
-        at: new Date().toISOString(),
-      });
     };
 
     // The server writes this on every heartbeat and on a new stream. Receiving
@@ -692,7 +733,6 @@ export function useChat(options: UseChatOptions = {}) {
       if (typeof data?.quietAfterMs === "number" && data.quietAfterMs > 0) {
         quietAfter.current = data.quietAfterMs;
       }
-      setConnectionError(null);
       if (publishLivenessRef.current) publishTaskChatLiveness(data ?? {});
     });
 
@@ -955,12 +995,30 @@ export function useChat(options: UseChatOptions = {}) {
     draftBatch,
     nextDroppedOrder,
     markActivity,
+    markStreamHealth,
+    options.superviseStream,
     refreshState,
     transport,
   ]);
 
-  // A run whose frames stop is still running, but its clock must stop too. This is the
-  // same retry budget the server uses to declare a run unhealthy; no second timer on a row.
+  useEffect(() => {
+    if (streamHealth.healthy || streamHealth.incidentId === null) return;
+    const incident = streamHealth.incidentId;
+    const timer = setTimeout(() => {
+      setStreamHealth((current) =>
+        current.healthy || current.incidentId !== incident
+          ? current
+          : { ...current, visible: true },
+      );
+    }, STREAM_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [streamHealth.healthy, streamHealth.incidentId]);
+
+  useEffect(() => {
+    if (!publishLivenessRef.current) return;
+    publishStreamHealth({ healthy: streamHealth.healthy, at: streamHealth.since });
+  }, [streamHealth.healthy, streamHealth.since]);
+
   useEffect(() => {
     if (runState !== "running") {
       setQuiet(false);
@@ -1148,6 +1206,16 @@ export function useChat(options: UseChatOptions = {}) {
     await refreshState();
   }, [refreshState, transport]);
 
+  const connectionError = useMemo<RunError | null>(() => {
+    if (!streamHealth.visible || streamHealth.incidentId === null) return null;
+    return {
+      id: streamHealth.incidentId,
+      class: "ConnectionError",
+      message: "Lost the connection to the server; reconnecting.",
+      at: new Date(streamHealth.since).toISOString(),
+    };
+  }, [streamHealth.incidentId, streamHealth.since, streamHealth.visible]);
+
   const visibleError = useMemo(() => {
     for (const candidate of [connectionError, runError]) {
       if (candidate !== null && !dismissedErrors.has(candidate.id)) return candidate;
@@ -1158,7 +1226,6 @@ export function useChat(options: UseChatOptions = {}) {
   const dismissRunError = useCallback(
     (id: string) => {
       setDismissedErrors((current) => new Set(current).add(id));
-      setConnectionError((current) => (current?.id === id ? null : current));
       setRunError((current) => (current?.id === id ? null : current));
       void transport.dismissRunError(id);
     },

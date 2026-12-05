@@ -2,6 +2,7 @@ import type { SseFrame } from "./sse.js";
 
 export interface StreamClient {
   send(frame: SseFrame): Promise<void>;
+  close?(): void;
 }
 
 export class StreamHub {
@@ -13,6 +14,15 @@ export class StreamHub {
 
   remove(client: StreamClient): void {
     this.clients.delete(client);
+  }
+
+  closeAll(): void {
+    for (const client of this.clients) {
+      try {
+        client.close?.();
+      } catch {}
+    }
+    this.clients.clear();
   }
 
   broadcast(frames: SseFrame | SseFrame[]): void {

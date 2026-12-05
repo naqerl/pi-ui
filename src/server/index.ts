@@ -43,6 +43,7 @@ import { DashboardError, DashboardManager } from "./dashboard.js";
 import { DelegateManager } from "./delegates.js";
 import type { DiagramBridge } from "./diagram-tools.js";
 import { DiagramStore } from "./diagrams.js";
+import { armStreamFault, consumeStreamFault } from "./e2e-stream-fault.js";
 import { JobError, JobManager, jobNotice } from "./jobs.js";
 import { McpEventFeed } from "./mcp-events.js";
 import { McpIntake, McpOutbox } from "./mcp-outbox.js";
@@ -767,6 +768,21 @@ if (e2ePushSinkEnabled()) {
   app.delete("/api/push/sink", clear);
   app.get("/api/test/push", (c) => c.json(sink()));
   app.delete("/api/test/push", clear);
+  app.post("/api/e2e/stream/fail", async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      body = undefined;
+    }
+    const count =
+      typeof body === "object" && body !== null && "count" in body && typeof body.count === "number"
+        ? body.count
+        : 0;
+    const armed = armStreamFault(count);
+    hub.closeAll();
+    return c.json({ ok: true, count: armed });
+  });
 }
 
 app.get("/api/themes", async (c) => c.json((await resolveTheme(themeFile)).themes));
@@ -1662,6 +1678,7 @@ app.post("/api/stop", async (c) => {
 });
 
 app.get("/api/stream", (c) => {
+  if (consumeStreamFault()) return c.text("stream unavailable", 503);
   // State changes are written as they happen. A buffering reverse proxy would otherwise
   // hold a small frame until the next heartbeat, so tell it not to buffer this stream.
   c.header("X-Accel-Buffering", "no");
@@ -1678,6 +1695,7 @@ app.get("/api/stream", (c) => {
     const client = {
       send: (frame: { event: string; data: unknown }) =>
         enqueue(() => stream.writeSSE({ event: frame.event, data: JSON.stringify(frame.data) })),
+      close: () => stream.abort(),
     };
     hub.add(client);
 

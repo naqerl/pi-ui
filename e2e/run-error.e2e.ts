@@ -1,4 +1,4 @@
-import { test } from "@e2e-dev/web";
+import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
 test("a failed run shows a thin dismissible error header without another action", async ({
@@ -83,4 +83,102 @@ test("a failed run shows a thin dismissible error header without another action"
   await expect.poll(async () => screen.getByTestId("run-error-header").count()).toBe(0);
   await screen.getByTestId("page-dot-chat").tap();
   await expect.poll(async () => screen.getByTestId("run-error-header").count()).toBe(0);
+});
+
+describe("connection health against one shared app", { serial: true }, () => {
+  async function armStreamFailure(
+    browser: {
+      evaluate: <T, A = undefined>(fn: (arg: A) => T | Promise<T>, arg?: A) => Promise<T>;
+    },
+    count: number,
+  ): Promise<number> {
+    return browser.evaluate(async (next: number) => {
+      const response = await fetch("/api/e2e/stream/fail", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ count: next }),
+      });
+      return response.status;
+    }, count);
+  }
+
+  test("a redeploy reopens the stream and the strip heals without a tap", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 390, height: 844 });
+    await app.open("/");
+    await expect(screen.getByRole("button", { name: "Send" })).toBeVisible({ timeout: 15_000 });
+
+    expect(await armStreamFailure(browser, 3)).toBe(200);
+    const header = screen.getByTestId("run-error-header");
+    await expect.poll(() => header.count(), { timeout: 12_000 }).toBe(1);
+    await expect(screen.getByTestId("run-error-class")).toHaveText("ConnectionError");
+
+    const text = `message during the gap ${Date.now()}`;
+    await screen.getByRole("textbox", "Message").fill(text);
+    await screen.getByRole("button", { name: "Send" }).tap();
+
+    await expect(header).toHaveCount(0, { timeout: 25_000 });
+    await expect(browser.locator('[data-role="user"]').filter({ hasText: text })).toHaveCount(1);
+    await expect(screen.getByText(`Echo: ${text}`, { exact: false })).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(browser.locator('[data-role="user"]').filter({ hasText: text })).toHaveCount(1);
+  });
+
+  test("a blip shorter than the grace never flashes the strip", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await expect(screen.getByRole("button", { name: "Send" })).toBeVisible({ timeout: 15_000 });
+    expect(await armStreamFailure(browser, 0)).toBe(200);
+
+    const appeared = await browser.evaluate(async () => {
+      let seen = false;
+      const observer = new MutationObserver(() => {
+        if (document.querySelector('[data-testid="run-error-header"]') !== null) seen = true;
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        window.dispatchEvent(new Event("online"));
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2_500));
+      observer.disconnect();
+      return seen || document.querySelector('[data-testid="run-error-header"]') !== null;
+    });
+    expect(appeared).toBe(false);
+  });
+
+  test("a dismissed outage stays hidden and the next one shows again", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await expect(screen.getByRole("button", { name: "Send" })).toBeVisible({ timeout: 15_000 });
+    expect(await armStreamFailure(browser, 3)).toBe(200);
+
+    const header = screen.getByTestId("run-error-header");
+    await expect.poll(() => header.count(), { timeout: 12_000 }).toBe(1);
+    await screen.getByTestId("run-error-dismiss").tap();
+    await expect(header).toHaveCount(0);
+
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    await expect(header).toHaveCount(0);
+
+    expect(await armStreamFailure(browser, 0)).toBe(200);
+    await browser.evaluate(() => {
+      window.dispatchEvent(new Event("online"));
+      return true;
+    });
+    await expect.poll(() => header.count(), { timeout: 10_000 }).toBe(0);
+
+    expect(await armStreamFailure(browser, 2)).toBe(200);
+    await expect.poll(() => header.count(), { timeout: 12_000 }).toBe(1);
+  });
 });
