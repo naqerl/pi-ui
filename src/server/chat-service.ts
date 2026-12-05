@@ -984,6 +984,7 @@ export class ChatService {
       }
       try {
         await this.handleView(call.value);
+        this.clearRunError("ConnectionError");
       } catch (error) {
         console.error("[pi] view handling failed", error);
       }
@@ -998,6 +999,7 @@ export class ChatService {
         const stream = await this.watchConversation();
         this.stream = stream;
         await this.handleEvent(this.resetView(stream.value));
+        this.clearRunError("ConnectionError");
         this.listenToView(stream);
         this.watchStreamEnd(stream);
         console.log("[pi] conversation view reattached");

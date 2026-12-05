@@ -198,7 +198,12 @@ function createBotTransport(botId: string): ChatTransport {
 export function useBotChat(botId: string) {
   const [error, setError] = useState<string | null>(null);
   const transport = useMemo(() => createBotTransport(botId), [botId]);
-  const chat = useChat({ transport, publishLiveness: false, snapshotActivity: true });
+  const chat = useChat({
+    transport,
+    publishLiveness: false,
+    snapshotActivity: true,
+    superviseStream: false,
+  });
   const { dismissRunError } = chat;
 
   // Poll after a send until the settled snapshot flips the run back to idle.
