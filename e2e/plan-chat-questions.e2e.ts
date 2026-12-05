@@ -212,6 +212,44 @@ test("a full question set scrolls into reach in the desktop Plan card", {
   const dismiss = screen.getByTestId("task-questions-dismiss");
   await expect(panel).toBeVisible({ timeout: 30_000 });
 
+  const questionSurface = await browser.evaluate(() => {
+    const node = document.querySelector<HTMLElement>('[data-testid="task-questions-panel"]');
+    const plan = document.querySelector<HTMLElement>("[data-plan-scroll]");
+    const detail = document.querySelector<HTMLElement>('[data-testid="task-detail"]');
+    if (node === null || plan === null || detail === null) return null;
+    const style = getComputedStyle(node);
+    let surface: HTMLElement | null = node.parentElement;
+    while (surface !== null && surface !== detail) {
+      const background = getComputedStyle(surface).backgroundColor;
+      if (background !== "rgba(0, 0, 0, 0)" && background !== "transparent") break;
+      surface = surface.parentElement;
+    }
+    const betweenOverflow: string[] = [];
+    let current = node.parentElement;
+    while (current !== null && current !== plan) {
+      betweenOverflow.push(getComputedStyle(current).overflowY);
+      current = current.parentElement;
+    }
+    return {
+      borderWidths: [
+        style.borderTopWidth,
+        style.borderRightWidth,
+        style.borderBottomWidth,
+        style.borderLeftWidth,
+      ],
+      background: style.backgroundColor,
+      borderRadius: style.borderRadius,
+      surface: surface?.getAttribute("data-testid") ?? null,
+      betweenOverflow,
+    };
+  });
+  expect(questionSurface).not.toBeNull();
+  expect(questionSurface?.borderWidths).toEqual(["0px", "0px", "0px", "0px"]);
+  expect(questionSurface?.background).toBe("rgba(0, 0, 0, 0)");
+  expect(questionSurface?.borderRadius).toBe("0px");
+  expect(questionSurface?.surface).toBe("task-plan-card");
+  expect(questionSurface?.betweenOverflow.every((value) => value === "visible")).toBe(true);
+
   // Scroll the Plan card with the wheel exactly as a pointer user would.
   const panelBox = await panel.boundingBox();
   if (panelBox === null) throw new Error("question panel has no box");
@@ -233,6 +271,26 @@ test("a full question set scrolls into reach in the desktop Plan card", {
   await expect.poll(() => inViewport("task-questions-send"), { timeout: 5_000 }).toBe(true);
   await expect.poll(() => inViewport("task-questions-dismiss"), { timeout: 5_000 }).toBe(true);
   await expect(lastQuestion).toBeVisible();
+
+  const moved = await browser.evaluate(() => {
+    const detail = document.querySelector<HTMLElement>('[data-testid="task-detail"]');
+    if (detail === null) return null;
+    const scrolled = Array.from(detail.querySelectorAll<HTMLElement>("*"))
+      .filter((element) => element.scrollTop > 0)
+      .map((element) =>
+        element.hasAttribute("data-plan-scroll")
+          ? "plan"
+          : (element.getAttribute("data-testid") ?? element.tagName),
+      );
+    return {
+      planCount: document.querySelectorAll("[data-plan-scroll]").length,
+      scrolled,
+      documentScrolled: document.scrollingElement?.scrollTop ?? 0,
+    };
+  });
+  expect(moved?.planCount).toBe(1);
+  expect(moved?.scrolled).toEqual(["plan"]);
+  expect(moved?.documentScrolled).toBe(0);
 
   await dismiss.tap();
   await expect(panel).toHaveCount(0, { timeout: 30_000 });

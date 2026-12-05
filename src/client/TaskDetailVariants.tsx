@@ -337,7 +337,7 @@ function ProjectPicker({
   );
 }
 
-function BodyField({ model, fill }: { model: TaskDetailModel; fill?: boolean }) {
+function BodyField({ model }: { model: TaskDetailModel }) {
   const {
     task,
     editingBody,
@@ -352,22 +352,10 @@ function BodyField({ model, fill }: { model: TaskDetailModel; fill?: boolean }) 
     beginBodyEdit,
     saveBody,
   } = model;
-  const grow = fill === true;
-  // A wide plan card scrolls its own body; a narrow one leaves the body at its
-  // natural height so the detail pane stays the only scroll owner.
-  const bodyScroll = grow
-    ? cn("min-h-0 max-h-full flex-1 overflow-y-auto", SCROLLBAR_GUTTER)
-    : undefined;
   if (editingBody) {
     return (
-      <div
-        data-testid="task-body-section"
-        className={cn("min-w-0", STACK_4, grow && "min-h-32 flex-1")}
-      >
-        <div
-          ref={bodyEditorRef}
-          className={cn("flex min-w-0 flex-col", grow && "min-h-0 flex-1 overflow-hidden")}
-        >
+      <div data-testid="task-body-section" className={cn("min-w-0", STACK_4)}>
+        <div ref={bodyEditorRef} className="flex min-w-0 flex-col">
           <textarea
             ref={bodyRef}
             aria-label="Task body"
@@ -399,8 +387,8 @@ function BodyField({ model, fill }: { model: TaskDetailModel; fill?: boolean }) 
             }}
             className={cn(
               "block w-full min-w-0 resize-none border-0 bg-transparent p-0 text-sm leading-5 text-foreground outline-none placeholder:text-foreground/50 focus-visible:ring-1 focus-visible:ring-foreground",
-              grow
-                ? "min-h-0 flex-1 overflow-y-auto"
+              model.wide
+                ? cn("overflow-y-auto", SCROLLBAR_GUTTER)
                 : cn("max-h-[min(60vh,40rem)] overflow-y-auto", SCROLLBAR_GUTTER),
             )}
           />
@@ -420,7 +408,6 @@ function BodyField({ model, fill }: { model: TaskDetailModel; fill?: boolean }) 
       className={cn(
         "min-w-0 cursor-text outline-none focus-visible:ring-1 focus-visible:ring-foreground",
         STACK_4,
-        grow && "min-h-32 flex-1",
       )}
       onClick={(event) => {
         if (event.target instanceof Element && event.target.closest("a, button") !== null) {
@@ -440,7 +427,7 @@ function BodyField({ model, fill }: { model: TaskDetailModel; fill?: boolean }) 
         data-testid={task.body !== undefined && task.body.length > 0 ? "task-body" : undefined}
         className={cn(
           "min-w-0 cursor-text text-sm leading-5",
-          task.body !== undefined && task.body.length > 0 ? bodyScroll : QUIET,
+          (task.body === undefined || task.body.length === 0) && QUIET,
         )}
       >
         {task.body !== undefined && task.body.length > 0 ? (
@@ -1025,6 +1012,7 @@ function PlanSections({ model }: { model: TaskDetailModel }) {
       </div>
       <section
         data-testid="task-plan-card"
+        data-plan-scroll={model.wide ? "" : undefined}
         className={cn(
           DETAIL_CARD,
           "flex min-h-0 flex-col gap-lg",
@@ -1039,7 +1027,7 @@ function PlanSections({ model }: { model: TaskDetailModel }) {
             onDismiss={dismissQuestions}
           />
         )}
-        <BodyField model={model} fill={model.wide} />
+        <BodyField model={model} />
       </section>
     </div>
   );
@@ -1156,6 +1144,7 @@ function MobileDetail({ model }: { model: TaskDetailModel }) {
           }}
         >
           <section
+            data-plan-scroll=""
             className="h-full min-w-0 shrink-0 grow-0 basis-full overflow-y-auto overflow-x-hidden"
             aria-label="Plan"
             aria-hidden={tab !== "plan"}

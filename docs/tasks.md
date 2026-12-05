@@ -64,6 +64,15 @@ closes two things. Leaving full screen keeps the detail open; the next Escape
 closes it. The corner cross becomes the exit control while the mode is on, and
 switching tasks with Ctrl+Tab keeps the body at full width.
 
+## Plan surface
+
+A task's plan has one scrolling surface: the plan card on a wide screen and the
+Plan tab's section on a phone. That element carries `data-plan-scroll` in both
+layouts, and nothing between it and the text scrolls on its own. The open
+question set is the first block of that card, on the card's own background and
+padding, so the questions and the body move together instead of competing for
+height. Subtasks, attachments and the meta cards stay pinned above the card.
+
 ## Draft planning
 
 The create composer's status row has a `Plan task` toggle, on by default and remembered for
