@@ -1,3 +1,20 @@
+## 1.19.0
+
+### Changed
+
+- The main chat agent no longer holds workspace tools. `read`, `write`, `edit`, `bash` and `job_start` are removed from every tool group by one builder (`CHAT_EXCLUDED_TOOLS` + `chatToolGroups`), so the chat reads tasks, plans and the ledger and hands any change of the repository to a sub-agent through `acp_delegate`. Plan runs, bots and sub-agents keep their tools. The server warns once when the delegate tools are absent instead of silently falling back, the e2e suite swaps `bash` for a gated hold tool, and `docs/delegates.md` records the split. (#172)
+
+### Added
+
+- Lua linting that can actually fail: a KOReader-aware `.luacheckrc` (`koreader-std`, `undefined_vars` as error), `selene` with the Lua 5.1 standard library and no blanket allows, and `lua-language-server --check` with `need-check-nil` and `undefined-global` as errors. All three are pinned, installed into `~/.cache/pi-ui/lua-tools` by `scripts/check-lua.mjs`, cached in CI and run by `npm run lint`, with three fixtures (two that must fail, one clean) so a config edit cannot quietly weaken the gate. (#171)
+- A declared MCP event stream is now always reported — live or visibly failed. `declaredSubscriptionRows()` projects a row for every declaration in `subscriptions.json`, so a stream that never opened can no longer be absent from `mcp_events list` or `/api/state`; each row carries `lastError`, `attempts` and `nextRetryAt`, and one projection feeds both views so they cannot disagree.
+
+### Fixed
+
+- A stalled MCP stream keeps retrying instead of dying: the 5/10/20/40/60 s ladder is followed by a steady 60 s interval, the terminal "missing subscription" classification is gone, and the stall notice names the delay. `cancel(id, reason)` now persists why a stream was dropped.
+- The Scribe client can no longer wedge the reader: 5 s connect and 15 s request timeouts, a 4 MiB response cap with `settimeout` on the socket, one timer table owned by the controller and emptied on close, `onCloseWidget` tearing down controller → api → widgets → framelog, a per-frame line in `/mnt/us/koreader/pi-plugin.log` (256 KiB rotation) and a back affordance on every screen.
+
+
 ## 1.18.0
 
 ### Added
@@ -10,12 +27,6 @@
 
 - The Scribe client opens on a real device: KOReader's JSON decoder returns a sentinel function for `null`, so `snapshot.runError ~= nil` passed and indexing `.message` crashed `render.lua:323`. Ingest now normalises every decoded value (functions, userdata and threads dropped, arrays kept by index) before a screen sees it, and the harness decodes nulls the way the device does.
 - An e-ink band no longer ghosts: removing a sparkline left its old band on the panel because the partial dirty rect only ever grew while a chart was present. The paint path tracks the previous band, plot count and total height, and unions the old band with the new one when either shrinks.
-
-## Unreleased
-
-### Fixed
-
-- The Kindle client normalises decoded JSON at ingestion, so a null run error, widget value or resolved view shows its fallback line instead of crashing the first screen; plot series keep their slots across a missing point. (ssnp)
 
 ## 1.17.0
 
