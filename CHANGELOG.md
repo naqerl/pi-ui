@@ -1,3 +1,9 @@
+## Unreleased
+
+### Fixed
+
+- The Kindle client normalises decoded JSON at ingestion, so a null run error, widget value or resolved view shows its fallback line instead of crashing the first screen; plot series keep their slots across a missing point. (ssnp)
+
 ## 1.17.0
 
 ### Added

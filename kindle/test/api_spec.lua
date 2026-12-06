@@ -135,5 +135,66 @@ return {
                 h.eq(#server.requests, 1)
             end,
         },
+        {
+            name = "null values are removed at ingestion and their siblings survive",
+            run = function()
+                local server = h.active_server
+                server:route("GET", "/api/state", function()
+                    return '{"run":"idle","runError":null,"values":null,'
+                        .. '"nested":{"gone":null,"kept":"yes"},"tasks":{"tasks":[{"id":"a"}]}}', 200
+                end)
+                local subject = client()
+                local result = subject:state()
+                h.truthy(result.ok, tostring(result.error))
+                local data = result.data
+                h.eq(data.run, "idle")
+                h.eq(data.runError, nil)
+                h.eq(data.values, nil)
+                h.eq(data.nested.gone, nil)
+                h.eq(data.nested.kept, "yes")
+                h.eq(data.tasks.tasks[1].id, "a")
+                h.eq(type(data.runError), "nil")
+                h.eq(type(data.values), "nil")
+            end,
+        },
+        {
+            name = "an ok false envelope keeps its reason or falls back to Request failed",
+            run = function()
+                local server = h.active_server
+                server:route("GET", "/api/state", function()
+                    return '{"ok":false,"error":null}', 200
+                end)
+                server:route("GET", "/api/tasks", function()
+                    return '{"ok":false,"error":"boom"}', 200
+                end)
+                local subject = client()
+                local missing = subject:state()
+                h.eq(missing.ok, false)
+                h.eq(missing.error, "Request failed")
+                local kept = subject:tasks()
+                h.eq(kept.ok, false)
+                h.eq(kept.error, "boom")
+            end,
+        },
+        {
+            name = "a self referential table is normalised without raising",
+            run = function()
+                local value = { name = "root" }
+                value.self = value
+                value.list = { value, "kept" }
+                local cleaned = api.denull(value)
+                h.eq(cleaned.name, "root")
+                h.eq(cleaned.self, nil)
+                h.eq(cleaned.list[2], "kept")
+                local deep = { level = 0 }
+                local cursor = deep
+                for index = 1, 60 do
+                    cursor.child = { level = index }
+                    cursor = cursor.child
+                end
+                local shallow = api.denull(deep)
+                h.eq(shallow.level, 0)
+            end,
+        },
     },
 }

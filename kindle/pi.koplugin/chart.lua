@@ -6,9 +6,19 @@ local function floor(value)
     return math.floor(value)
 end
 
+local function point_count(points)
+    local count = 0
+    for key in pairs(points) do
+        if type(key) == "number" and key > count and key == math.floor(key) then
+            count = key
+        end
+    end
+    return count
+end
+
 local function series_of(view)
     local series = {}
-    if view == nil then
+    if type(view) ~= "table" then
         return series
     end
     if type(view.series) == "table" and #view.series > 0 then
@@ -48,8 +58,9 @@ local function bounds(series)
     local minimum
     local maximum
     for _, item in ipairs(series) do
-        for _, point in ipairs(item.points) do
-            local number = tonumber(point)
+        local count = point_count(item.points)
+        for index = 1, count do
+            local number = tonumber(item.points[index])
             if number ~= nil then
                 if minimum == nil or number < minimum then
                     minimum = number
@@ -112,7 +123,7 @@ function chart.rects(view, width, height)
     end
     local rects = {}
     for _, item in ipairs(series) do
-        local count = #item.points
+        local count = point_count(item.points)
         local previous_x
         local previous_y
         for index = 1, count do
@@ -158,8 +169,9 @@ function chart.ticks(view, height)
         },
         x = {},
     }
-    for index, label in ipairs(view.labels or {}) do
-        local count = #(view.labels or {})
+    local labels = type(view.labels) == "table" and view.labels or {}
+    for index, label in ipairs(labels) do
+        local count = #labels
         local x = count <= 1 and floor((chart.PANEL_WIDTH - 1) / 2)
             or floor((index - 1) * (chart.PANEL_WIDTH - 1) / (count - 1))
         ticks.x[#ticks.x + 1] = { text = tostring(label), x = x }

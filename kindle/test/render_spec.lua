@@ -135,6 +135,45 @@ return {
             end,
         },
         {
+            name = "a sentinel run error and null values still render lines",
+            run = function()
+                local snapshot = h.snapshot()
+                snapshot.runError = h.json.null
+                local home = render.home(snapshot)
+                h.contains(home, "run: running")
+                h.not_contains(home, "error:")
+                local transcript = render.transcript(snapshot, 80)
+                h.truthy(#transcript > 0, "transcript is blank")
+                local data = h.dashboard()
+                data.values = h.json.null
+                local rendered = render.dashboard(data, 80)
+                h.contains(rendered.lines, "no value in the dashboard payload")
+                h.truthy(#rendered.lines > 1, "dashboard is blank")
+            end,
+        },
+        {
+            name = "a sentinel widget view shows the no resolved view line",
+            run = function()
+                local data = h.dashboard()
+                data.values = {
+                    count = { error = h.json.null, view = h.json.null },
+                }
+                local view = render.dashboard_view({ id = "count" }, data)
+                local lines = render.widget(view)
+                h.eq(lines[1], "error: no resolved view in the dashboard payload")
+            end,
+        },
+        {
+            name = "a sparkline null slot is skipped without losing the last value",
+            run = function()
+                local data = h.dashboard()
+                data.values.trend.view.series[1].points = { 1, h.json.null, 3 }
+                local rendered = render.dashboard(data, 80)
+                h.contains(rendered.lines, "Throughput: 3")
+                h.not_contains(rendered.lines, "function")
+            end,
+        },
+        {
             name = "home groups open tasks by project and names the run",
             run = function()
                 local lines = render.home(h.snapshot())

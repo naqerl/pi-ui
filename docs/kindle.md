@@ -130,7 +130,9 @@ lua5.1 kindle/test/harness.lua
 `kindle/test/harness.lua` stubs `UIManager`, the widgets, `BlitBuffer`,
 `socket.http`, `ssl.https`, `json` and `lfs`, and drives `render.lua`,
 `chart.lua`, `api.lua`, `screens.lua` and `document.lua` against a scripted fake
-pi-ui. The repaint assertions are explicit: zero `setDirty` for an unchanged
+pi-ui. The stub `json` decoder returns KOReader's null sentinel for a JSON null,
+and the plugin normalises every decoded response at ingestion before any screen
+reads it. The repaint assertions are explicit: zero `setDirty` for an unchanged
 digest, one for a changed digest, and an empty timer table after close.
 
 CI runs the same two commands through `npm run lint` in the existing check job;

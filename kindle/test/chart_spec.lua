@@ -45,6 +45,20 @@ return {
             end,
         },
         {
+            name = "a null slot keeps the x positions of all three slots",
+            run = function()
+                local gap = chart.rects({ points = { 1, h.json.null, 3 } }, 9, 5)
+                local xs = {}
+                for _, rect in ipairs(gap) do
+                    xs[rect.x] = true
+                end
+                h.truthy(xs[0], "the first slot is missing")
+                h.truthy(xs[8], "the third slot is missing")
+                local trailing = chart.rects({ points = { 1, 2, h.json.null } }, 9, 5)
+                h.eq(trailing[#trailing].x, 4)
+            end,
+        },
+        {
             name = "paint draws the rects into a one bit buffer",
             run = function()
                 local buffered = {
