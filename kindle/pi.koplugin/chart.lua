@@ -187,6 +187,20 @@ function chart.new_blitbuffer(width, height)
     return module.new(floor(width), floor(height), module.TYPE_BB1 or 1)
 end
 
+function chart.payload_bytes(buffer)
+    if type(buffer) ~= "table" then
+        return 0
+    end
+    local size = tonumber(buffer.size) or tonumber(buffer.byte_size)
+    if size ~= nil then
+        return size
+    end
+    local width = tonumber(buffer.w) or tonumber(buffer.width) or 0
+    local height = tonumber(buffer.h) or tonumber(buffer.height) or 0
+    local stride = tonumber(buffer.stride) or floor((width + 7) / 8)
+    return stride * height
+end
+
 function chart.paint(view, options)
     local settings = options or {}
     local width = floor(tonumber(settings.width) or chart.PANEL_WIDTH)

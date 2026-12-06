@@ -1,6 +1,8 @@
 local api = {}
 
-api.DEFAULT_TIMEOUT = 10
+api.CONNECT_TIMEOUT = 5
+api.REQUEST_TIMEOUT = 15
+api.MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 local function sorted_keys(value)
     local keys = {}
@@ -99,7 +101,7 @@ function api.new(options)
     local settings = options or {}
     local self = {
         base_url = settings.base_url or "http://127.0.0.1:8787",
-        timeout = settings.timeout or api.DEFAULT_TIMEOUT,
+        closed = false,
     }
     return setmetatable(self, { __index = api })
 end
@@ -108,19 +110,41 @@ function api:set_base_url(base_url)
     self.base_url = base_url
 end
 
-function api:_transport(url)
+function api:close()
+    self.closed = true
+end
+
+function api._transport(_, url)
     local module_name = url:match("^https://") and "ssl.https" or "socket.http"
     local loaded, transport = pcall(require, module_name)
     if not loaded or type(transport) ~= "table" then
         return nil, "No HTTP transport for " .. module_name
     end
-    if transport.TIMEOUT ~= nil then
-        transport.TIMEOUT = self.timeout
-    end
     return transport
 end
 
+local function connect_create()
+    local loaded, socket = pcall(require, "socket")
+    if not loaded or type(socket) ~= "table" or type(socket.tcp) ~= "function" then
+        return nil
+    end
+    return function()
+        local connection = socket.tcp()
+        if connection ~= nil and type(connection.settimeout) == "function" then
+            connection:settimeout(api.CONNECT_TIMEOUT)
+        end
+        return connection
+    end
+end
+
+local function is_timeout(message)
+    return tostring(message or ""):lower():find("timeout", 1, true) ~= nil
+end
+
 function api:request_raw(method, path, payload)
+    if self.closed then
+        return { ok = false, error = "client closed" }
+    end
     local url = self.base_url .. path
     local transport, transport_error = self:_transport(url)
     if transport == nil then
@@ -146,21 +170,45 @@ function api:request_raw(method, path, payload)
         return { ok = false, error = "No ltn12 module available" }
     end
     local chunks = {}
+    local total = 0
+    local overflow = false
+    local table_sink = ltn12.sink.table(chunks)
+    local function sink(chunk, err)
+        if chunk ~= nil then
+            total = total + #chunk
+            if total > api.MAX_RESPONSE_BYTES then
+                overflow = true
+                return nil, "response too large"
+            end
+        end
+        return table_sink(chunk, err)
+    end
     local options = {
         url = url,
         method = method,
         headers = headers,
-        sink = ltn12.sink.table(chunks),
+        sink = sink,
+        timeout = api.REQUEST_TIMEOUT,
+        create = connect_create(),
     }
     if body ~= nil then
         options.source = ltn12.source.string(body)
     end
     local called, result, code, response_headers, status_text = pcall(transport.request, options)
     if not called then
+        if is_timeout(result) then
+            return { ok = false, error = "timeout" }
+        end
         return { ok = false, error = tostring(result) }
+    end
+    if overflow then
+        return { ok = false, error = "response too large" }
     end
     local response_body = table.concat(chunks)
     if result == nil then
+        if is_timeout(code) then
+            return { ok = false, error = "timeout" }
+        end
         return { ok = false, error = tostring(code or "Request failed") }
     end
     local status = tonumber(code) or 0
