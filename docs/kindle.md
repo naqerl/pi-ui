@@ -120,13 +120,37 @@ are not rendered.
 
 ## Tests
 
-The specs run without a device:
+The pinned toolchain is installed once with:
 
 ```sh
-luacheck kindle
+node scripts/check-lua.mjs --install
+```
+
+It fetches luacheck 1.2.0, selene 0.28.0 and LuaLS 3.15.0 into
+`~/.cache/pi-ui/lua-tools` (or `$ZEROSHOT_TOOLS/lua-tools` when that is set;
+`PI_LUA_TOOLS` overrides both), checks each pinned sha256, and is idempotent. `lua5.1` and `luac5.1` come from the runner
+image (`apt-get install -y lua5.1`). The gate never installs: a missing analyzer
+fails `npm run lint` and names the install command above.
+
+Four analyzer commands cover the tree, followed by the harness. Run them from
+the repository root; LuaLS needs absolute paths or it silently ignores the
+config:
+
+```sh
+find kindle -name '*.lua' -print0 | xargs -0 luac5.1 -p
+luacheck kindle/pi.koplugin/*.lua kindle/test/*.lua
+selene kindle/pi.koplugin/*.lua kindle/test/*.lua
+lua-language-server --check="$PWD/kindle/pi.koplugin" --configpath="$PWD/kindle/lua-language-server.json" --checklevel=Error
 lua5.1 kindle/test/harness.lua
 ```
 
+`luac` parses every `.lua` under `kindle/`. Luacheck uses `.luacheckrc`
+(`lua51`, 120 columns) and knows only `G_reader_settings` as a plugin global.
+Selene uses the same single global through `selene.toml` and
+`koreader-std.yml`. LuaLS checks the plugin sources at `Lua 5.1` with
+`undefined-global`, `undefined-field`, `need-check-nil`, `param-type-mismatch`,
+`cast-type-mismatch` and `redundant-parameter` as errors; the specs stay out of
+its workspace because the harness stubs produce false `need-check-nil` hits.
 `kindle/test/harness.lua` stubs `UIManager`, the widgets, `BlitBuffer`,
 `socket.http`, `ssl.https`, `json` and `lfs`, and drives `render.lua`,
 `chart.lua`, `api.lua`, `screens.lua` and `document.lua` against a scripted fake
@@ -135,9 +159,19 @@ and the plugin normalises every decoded response at ingestion before any screen
 reads it. The repaint assertions are explicit: zero `setDirty` for an unchanged
 digest, one for a changed digest, and an empty timer table after close.
 
-CI runs the same two commands through `npm run lint` in the existing check job;
-`scripts/check-lua.mjs` installs `lua5.1` and `lua-check` on the runner when they
-are absent.
+`node scripts/check-lua.mjs` runs all five commands and then the three fixtures
+in `kindle/test/fixtures/`. The fixture outcome table is part of the gate:
+`maybe_function` must pass luacheck and selene but fail LuaLS with
+`undefined-field`; `undefined_global` (`UIManagr`) must fail all three; `clean`
+must pass all three. An unexpected outcome names the fixture and exits non-zero,
+so weakening a configuration flips an expectation and fails lint. The fixtures
+are inputs, not analyzer scope.
+
+CI runs the same script through `npm run lint` in the existing check job. On
+GitHub Actions the script bootstraps the pinned toolchain when
+`GITHUB_ACTIONS=true`; the local gate never installs and a missing analyzer
+fails with the install hint. The workflow file carries no separate Lua install
+step because the delivery app cannot update workflow files.
 
 `scripts/check-no-comments.mjs` reads `--` comments out of `.lua` files under
 `kindle/`, so `npm run lint` rejects a comment in the plugin as well.

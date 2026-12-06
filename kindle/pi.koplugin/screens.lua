@@ -258,8 +258,8 @@ local home_screen = {
             tasks = ledger_fields(snapshot),
         }
     end,
-    render = function(snapshot, width)
-        return render.home(snapshot, width)
+    render = function(snapshot, _width)
+        return render.home(snapshot)
     end,
     live = function(snapshot)
         return snapshot ~= nil and snapshot.run == "running"
@@ -641,8 +641,8 @@ local activity_screen = {
             traces = traces,
         }
     end,
-    render = function(snapshot, width)
-        return render.activity(snapshot, width)
+    render = function(snapshot, _width)
+        return render.activity(snapshot)
     end,
     live = function(snapshot)
         return snapshot ~= nil and snapshot.run == "running"

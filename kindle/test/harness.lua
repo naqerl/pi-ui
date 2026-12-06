@@ -326,7 +326,7 @@ harness.ui_dirty = {}
 harness.data_dir = os.tmpname() .. "-data"
 os.execute("mkdir -p '" .. harness.data_dir .. "'")
 
-_G.G_reader_settings = {
+G_reader_settings = {
     values = {},
     readSetting = function(self, key, fallback)
         local value = self.values[key]
