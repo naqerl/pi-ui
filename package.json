@@ -9,13 +9,14 @@
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "node --import tsx dist/server/index.js",
     "typecheck": "tsc --noEmit",
-    "lint": "biome check . && npm run check:comments",
+    "lint": "biome check . && npm run check:comments && npm run check:lua",
     "gate": "npm run typecheck && npm run lint && npm run build && npm test",
     "e2e": "e2e run",
     "icons": "node scripts/generate-icons.mjs",
     "test": "node scripts/run-tests.mjs",
     "durable:doctor": "node --import tsx dist/server/durable-doctor-cli.js",
-    "check:comments": "node scripts/check-no-comments.mjs"
+    "check:comments": "node scripts/check-no-comments.mjs",
+    "check:lua": "node scripts/check-lua.mjs"
   },
   "dependencies": {
     "@earendil-works/chord": "1.6.0",

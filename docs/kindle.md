@@ -133,8 +133,9 @@ lua5.1 kindle/test/harness.lua
 pi-ui. The repaint assertions are explicit: zero `setDirty` for an unchanged
 digest, one for a changed digest, and an empty timer table after close.
 
-CI runs the same two commands in the `lua` job inside
-`.github/workflows/ci.yml`.
+CI runs the same two commands through `npm run lint` in the existing check job;
+`scripts/check-lua.mjs` installs `lua5.1` and `lua-check` on the runner when they
+are absent.
 
 `scripts/check-no-comments.mjs` reads `--` comments out of `.lua` files under
 `kindle/`, so `npm run lint` rejects a comment in the plugin as well.
