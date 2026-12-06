@@ -7,7 +7,8 @@ export type BotErrorCode =
   | "unknown-tool"
   | "id-immutable"
   | "busy"
-  | "tool-not-allowed";
+  | "tool-not-allowed"
+  | "path-not-allowed";
 
 export class BotError extends Error {
   constructor(
@@ -52,6 +53,23 @@ export class BotToolNotAllowedError extends BotError {
     );
     this.name = "BotToolNotAllowedError";
     this.allowed = [...allowed];
+  }
+}
+
+/** A file tool tried a path outside the bot's workspace. */
+export class BotPathNotAllowedError extends BotError {
+  constructor(
+    readonly botId: string,
+    readonly toolName: string,
+    readonly path: string,
+    readonly workspace: string,
+  ) {
+    super(
+      `Bot "${botId}" may only use paths inside its workspace ${workspace}; ${toolName} was refused for "${path}".`,
+      403,
+      "path-not-allowed",
+    );
+    this.name = "BotPathNotAllowedError";
   }
 }
 

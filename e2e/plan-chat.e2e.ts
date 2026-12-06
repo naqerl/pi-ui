@@ -34,12 +34,19 @@ interface PlanEndGap {
 /** Measure the plan transcript at its end and its scroller's end padding. */
 function readPlanEndGap(browser: Browser): Promise<PlanEndGap | null> {
   return browser.evaluate(async () => {
-    const transcript = document.querySelector<HTMLElement>('[data-testid="task-agent-transcript"]');
-    const dock = document.querySelector<HTMLElement>('[data-testid="composer-dock"]');
-    if (transcript === null || dock === null) return null;
-    const rows = transcript.querySelectorAll<HTMLElement>("[data-message-id]");
-    const last = rows[rows.length - 1];
-    if (last === undefined) return null;
+    const deadline = performance.now() + 2_000;
+    let transcript: HTMLElement | null = null;
+    let dock: HTMLElement | null = null;
+    let last: HTMLElement | undefined;
+    do {
+      transcript = document.querySelector<HTMLElement>('[data-testid="task-agent-transcript"]');
+      dock = document.querySelector<HTMLElement>('[data-testid="composer-dock"]');
+      const rows = transcript?.querySelectorAll<HTMLElement>("[data-message-id]") ?? [];
+      last = rows[rows.length - 1];
+      if (transcript !== null && dock !== null && last !== undefined) break;
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    } while (performance.now() < deadline);
+    if (transcript === null || dock === null || last === undefined) return null;
     transcript.scrollTop = transcript.scrollHeight;
     await new Promise<void>((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve())),

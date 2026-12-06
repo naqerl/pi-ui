@@ -263,6 +263,35 @@ function withoutMcpTrailer(body: string): string {
   return trimmed.slice(0, -MCP_EVENTS_TRAILER.length).trimEnd();
 }
 
+/**
+ * The plan-review topic an MCP event notice belongs to, or null when the notice
+ * is not entirely one scribe review.annotation batch for one topic. The caller
+ * keeps today's chat delivery for null.
+ */
+export function scribeReviewTopic(body: string): string | null {
+  if (!body.startsWith(MCP_EVENTS_HEAD)) return null;
+  const newline = body.indexOf("\n");
+  if (newline < 0) return null;
+  const payload = parseMcpEventPayload(body.slice(newline + 1));
+  if (payload === null || !Array.isArray(payload.events) || payload.events.length === 0) {
+    return null;
+  }
+  let topic: string | null = null;
+  for (const item of payload.events) {
+    if (!isRecord(item) || item.server !== "scribe") return null;
+    const event = item.event;
+    if (!isRecord(event) || event.name !== "review.annotation") return null;
+    const data = isRecord(event.data) ? event.data : {};
+    const direct = text(data.topic_id);
+    const fromPdf = text(data.pdf_url)?.match(/\/topics\/([^/?#]+)\//)?.[1] ?? null;
+    const itemTopic = direct !== null && direct.length > 0 ? direct : fromPdf;
+    if (itemTopic === null || itemTopic.length === 0) return null;
+    if (topic === null) topic = itemTopic;
+    else if (topic !== itemTopic) return null;
+  }
+  return topic;
+}
+
 /** Parses the JSON body of an MCP event notice, ignoring its fixed trailer. */
 export function parseMcpEventPayload(body: string): Record<string, unknown> | null {
   try {
@@ -604,6 +633,14 @@ function parseMcp(body: string, status: boolean): McpNoticeDetails {
   const droppedValue = status ? payload.dropped_statuses : payload.dropped_events;
   const dropped = typeof droppedValue === "number" ? droppedValue : 0;
   if (events.length === 0 && statuses.length === 0) return unparsedMcp(body);
+  if (
+    !status &&
+    events.length > 0 &&
+    events.every((event) => event.server === "scribe" && event.name === "review.annotation")
+  ) {
+    const summary = events.length === 1 ? "Plan review" : `Plan review · ${events.length} notes`;
+    return { kind: "mcp", servers, events, statuses, dropped, summary };
+  }
   let label: string;
   if (status) {
     const first = statuses[0];
@@ -622,6 +659,15 @@ function parseMcp(body: string, status: boolean): McpNoticeDetails {
           : `${events.length} events`;
   }
   return { kind: "mcp", servers, events, statuses, dropped, summary: mcpSummary(servers, label) };
+}
+
+/** True for the routed scribe plan-review chip, which the plan chat keeps visible. */
+export function isScribeReviewNotice(notice: ChatNotice): notice is McpNoticeDetails {
+  return (
+    notice.kind === "mcp" &&
+    notice.events.length > 0 &&
+    notice.events.every((event) => event.server === "scribe" && event.name === "review.annotation")
+  );
 }
 
 /** Longest memory body a chip keeps; the rest stays on disk only. */

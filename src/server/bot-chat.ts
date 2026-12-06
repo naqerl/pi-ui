@@ -17,11 +17,13 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import type { ActivityItem, BotSummary, ChatMessage } from "../shared/types.js";
 import { withConversationIdentity } from "./billion-context.js";
-import { botChatPaths, botConversationIdentity } from "./bot-defaults.js";
+import { botChatPaths, botConversationIdentity, botSkillId, botWorkspace } from "./bot-defaults.js";
 import { BotError } from "./bot-error.js";
 import { createBotToolGuard } from "./bot-guard.js";
-import { botTools } from "./bot-tools.js";
+import { loadBotSkill } from "./bot-skill.js";
+import { type BotMemory, botTools } from "./bot-tools.js";
 import type { BotDefinition, BotStore } from "./bots.js";
+import { buildSnapshot, composeInstructions } from "./memory/snapshot.js";
 import { buildTranscript, readTranscriptEntries, SESSION_CONTEXT } from "./session.js";
 import { taskAgentHarnessSettings } from "./task-agent.js";
 import type { TaskBridge } from "./task-tools.js";
@@ -43,12 +45,30 @@ export interface BotChatManagerOptions {
   readonly tasks: TaskBridge;
   readonly models: ModelRuntime;
   readonly model?: Model<Api>;
+  /** The MCP runtime's shim; its installed tools are snapshotted at each session open. */
+  readonly mcp?: { readonly tools: readonly ToolRegistration[] };
+  /** The shared memory tree and snapshot; without it the bot has no memory tools. */
+  readonly memory?: BotMemory;
   /** Called when a bot's working state or newest message changes. */
   readonly onChange?: () => void;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+/** Framing prompt, then the method read from disk, then the memory snapshot. */
+async function composeBotInstructions(
+  systemPrompt: string,
+  skill: string | undefined,
+  memory: BotMemory | undefined,
+): Promise<string> {
+  const base =
+    skill === undefined || skill.length === 0
+      ? systemPrompt
+      : composeInstructions(systemPrompt, skill);
+  if (memory === undefined) return base;
+  return composeInstructions(base, await buildSnapshot(memory.store, "first_turn"));
 }
 
 /** The newest non-empty row, so one blank error row cannot hide the last real message. */
@@ -97,14 +117,29 @@ class BotChatSession {
   private lastMessage: string | null;
   private chain: Promise<unknown> = Promise.resolve();
 
+  private stale = false;
+
   constructor(
     private readonly bot: BotDefinition,
     private readonly harness: Harness,
     private readonly conversation: Conversation,
     private readonly onChange: (summary: BotSummary) => void,
+    private readonly compose: () => Promise<string>,
     lastMessage: string | null = null,
   ) {
     this.lastMessage = lastMessage;
+  }
+
+  /** A memory write changed the snapshot; the next send must recompose first. */
+  markStale(): void {
+    this.stale = true;
+  }
+
+  private async refreshInstructions(): Promise<void> {
+    if (!this.stale) return;
+    const instructions = await this.compose();
+    await this.conversation.configure({ instructions }, SESSION_CONTEXT);
+    this.stale = false;
   }
 
   async snapshot(): Promise<BotChatSnapshot> {
@@ -153,6 +188,7 @@ class BotChatSession {
     const identity = botConversationIdentity(this.bot.id);
     let submission: Submission;
     try {
+      await this.refreshInstructions();
       submission = await withConversationIdentity(identity, () =>
         this.conversation.submit(
           { type: "input", content: message, whenBusy: "followUp" },
@@ -193,6 +229,13 @@ class BotChatSession {
 
   async close(): Promise<void> {
     await this.harness.close(SESSION_CONTEXT).catch(() => undefined);
+  }
+
+  /** Clear this bot's durable conversation, keeping the harness and its tool registry. */
+  async reset(): Promise<BotChatSnapshot> {
+    await this.conversation.reset(undefined, SESSION_CONTEXT);
+    this.error = undefined;
+    return this.snapshot();
   }
 }
 
@@ -275,6 +318,11 @@ export class BotChatManager {
 
   async send(botId: string, text: string): Promise<BotChatSnapshot> {
     return (await this.session(botId)).send(text);
+  }
+
+  /** Clear one bot's conversation; no other bot and not the main chat is touched. */
+  async reset(botId: string): Promise<BotChatSnapshot> {
+    return (await this.session(botId)).reset();
   }
 
   /** Drop a stale prompt/model/tool config; the next request reopens the same transcript. */
@@ -363,11 +411,39 @@ export class BotChatManager {
   private async open(bot: BotDefinition): Promise<BotChatSession> {
     const paths = botChatPaths(this.options.dataDir, bot.id);
     await mkdir(paths.dir, { recursive: true });
+    const workspace = botWorkspace(this.options.dataDir, bot.id);
+    await mkdir(workspace, { recursive: true });
     const storage = await openNodeSqliteStorage(paths.databasePath);
     const registry = createRegistry<ToolRegistration>();
-    const tools = botTools(this.options.tasks);
+    // One snapshot per open: a definition PATCH reconfigures the session, and a
+    // browser server configured later is picked up by the next open. The skill is
+    // read once here too, so an edit lands on the next session, not mid-turn.
+    const mcpTools = this.options.mcp?.tools ?? [];
+    const skillId = botSkillId(bot.id);
+    const skill = skillId === undefined ? undefined : await loadBotSkill(skillId);
+    const memory = this.options.memory;
+    const compose = () => composeBotInstructions(bot.systemPrompt, skill, memory);
+    const instructions = await compose();
+    let session: BotChatSession | undefined;
+    const tools = botTools({
+      tasks: this.options.tasks,
+      workspace,
+      mcpTools,
+      ...(memory === undefined
+        ? {}
+        : {
+            memory: {
+              ...memory,
+              onWrite: (record) => {
+                memory.snapshot?.notePlanWrite(record);
+                memory.snapshot?.invalidate();
+                session?.markStale();
+              },
+            },
+          }),
+    });
     registry.install(defineExtension({ name: "bot-tools", tools }));
-    registry.install(createBotToolGuard(bot));
+    registry.install(createBotToolGuard(bot, { workspace, mcpTools }));
     const resolved = this.modelOf(bot);
     const model: ModelRef | undefined =
       resolved === undefined ? undefined : { provider: resolved.provider, modelId: resolved.id };
@@ -376,7 +452,7 @@ export class BotChatManager {
       {
         models: this.options.models as unknown as Parameters<typeof HarnessImpl.open>[1]["models"],
         registry,
-        env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? this.options.cwd }),
+        env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? workspace }),
         settings: taskAgentHarnessSettings(process.env, resolved?.contextWindow),
         onReport: (report) => console.error(`[bots] harness report (${report.kind})`, report.error),
       },
@@ -393,8 +469,8 @@ export class BotChatManager {
           {
             ownership: { kind: "ownerless" },
             agent: {
-              cwd: this.options.cwd,
-              instructions: bot.systemPrompt,
+              cwd: workspace,
+              instructions,
               ...(model === undefined ? {} : { model }),
               tools,
             },
@@ -405,23 +481,25 @@ export class BotChatManager {
       } else {
         await conversation.configure(
           {
-            cwd: this.options.cwd,
-            instructions: bot.systemPrompt,
+            cwd: workspace,
+            instructions,
             ...(model === undefined ? {} : { model }),
             tools,
           },
           SESSION_CONTEXT,
         );
       }
-      return new BotChatSession(
+      session = new BotChatSession(
         bot,
         harness,
         conversation,
         (summary) => {
           this.remember(summary);
         },
+        compose,
         this.known.get(bot.id)?.lastMessage ?? null,
       );
+      return session;
     } catch (error) {
       await harness.close(SESSION_CONTEXT).catch(() => undefined);
       throw error;

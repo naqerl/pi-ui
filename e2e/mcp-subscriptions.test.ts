@@ -3207,3 +3207,26 @@ test("a declared stream the server no longer knows is dropped instead of retried
     await runtime.close();
   }
 });
+
+test("a reload refreshes every session registry, and a closed session's registry stops", async (t) => {
+  const dir = await tempDir(t);
+  const runtime = await startMcpRuntime({ dataDir: dir });
+  t.after(() => runtime.close());
+  const counts = new Map<string, number>();
+  const fake = (id: string) => ({
+    install: () => counts.set(id, (counts.get(id) ?? 0) + 1),
+  });
+  const plan = fake("plan");
+  const chat = fake("chat");
+  runtime.install(plan as never);
+  runtime.install(chat as never);
+  counts.clear();
+  const reload = runtime as unknown as { reinstallRegistries(): void };
+  reload.reinstallRegistries();
+  assert.equal(counts.get("plan"), 1);
+  assert.equal(counts.get("chat"), 1);
+  runtime.uninstall(plan as never);
+  reload.reinstallRegistries();
+  assert.equal(counts.get("plan"), 1, "a closed session is no longer refreshed");
+  assert.equal(counts.get("chat"), 2);
+});

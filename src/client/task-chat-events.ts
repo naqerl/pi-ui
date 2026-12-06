@@ -3,11 +3,18 @@ import type { TaskChatFrame } from "../shared/types";
 type Handler = (frame: TaskChatFrame) => void;
 /** The main stream's liveness payload, forwarded to a task shim that has no stream of its own. */
 type LivenessHandler = (data: unknown) => void;
+export interface StreamHealthSignal {
+  healthy: boolean;
+  at: number;
+}
+type HealthHandler = (health: StreamHealthSignal) => void;
 
 const handlers = new Set<Handler>();
 const livenessHandlers = new Set<LivenessHandler>();
+const healthHandlers = new Set<HealthHandler>();
 /** The newest heartbeat, replayed to a pane that mounts between two of them. */
 let lastLiveness: unknown;
+let lastHealth: StreamHealthSignal | undefined;
 
 /**
  * Subscribe to plan-conversation frames relayed by the main stream. `taskId` filters
@@ -42,4 +49,17 @@ export function subscribeTaskChatLiveness(handler: LivenessHandler): () => void 
 export function publishTaskChatLiveness(data: unknown): void {
   lastLiveness = data;
   for (const handler of livenessHandlers) handler(data);
+}
+
+export function subscribeStreamHealth(handler: HealthHandler): () => void {
+  healthHandlers.add(handler);
+  if (lastHealth !== undefined) handler(lastHealth);
+  return () => {
+    healthHandlers.delete(handler);
+  };
+}
+
+export function publishStreamHealth(health: StreamHealthSignal): void {
+  lastHealth = health;
+  for (const handler of healthHandlers) handler(health);
 }

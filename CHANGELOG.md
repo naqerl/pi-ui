@@ -1,9 +1,43 @@
+## 1.17.0
+
+### Added
+
+- The plan session can hand its finished plan to a review service. A `scribe`
+  entry in `mcp.json` (e.g. `https://scribe.naqerl.com/mcp`) is exposed to the plan
+  session only, beside `mcp_events`: the prompt submits the plan with `review_submit`,
+  records the returned `topic_id` in the task body, declares `review.annotation` for
+  that topic so the subscription lives in `subscriptions.json`, and revises the same
+  topic with `review_replace` after reading the annotated PDF. pi-ui imports nothing
+  from the service; `docs/mcp.md` documents the entry.
+- The Storyteller is the second shipped bot: a writing coach that interviews first, keeps `fragments.md` in the operator's words and grows `draft.md` one block at a time in `DATA_DIR/bots/storyteller/workspace`. Its method is `skills/storyteller/SKILL.md`, read at session open, and its allowance is `read`, `write`, `edit`, `bash`, the five memory tools and the browser server's tools; the ledger and proposal tools stay refused by name.
+- Bots can read and write memory. A bot's long-term memory write goes through the plan agent's write path, invalidates the shared snapshot and is recomposed into the bot's instructions before its next turn, so a voice rule reaches the main chat too.
+- `bots.json` moves to `version: 3`: the store applies migrations in order, adding the Storyteller on an older file once, preserving every edited definition and leaving a current store's deleted Storyteller deleted. `docs/bots.md` documents the files, memory, shell, skill copy and reset.
+
+### Changed
+
+- Ctrl+O and Ctrl+Tab open the task that was open before this one, while Ctrl+I and Ctrl+Shift+Tab move back toward the newest; both directions wrap, and the remembered position lasts until an open by hand or closing the detail instead of expiring on a timer.
+- The Job hunter is a job finder: its shipped definition reads pages and repositories, verifies a role is still open and eligible, and answers with a ranked shortlist; it never applies, submits a form, logs in or proposes work. Its allowance is `read`, `bash`, `write` and `edit` plus the `browser` MCP server's tools under their real MCP names (`browser__browser_navigate`), derived where the bot is served so `bots.json` keeps the four stored names; `BOT_TOOL_CATALOG` gains the shell and file tools, and the guard adds `BotPathNotAllowedError` (`path-not-allowed`) for a path outside the bot's workspace. `docs/bots.md` is the new page.
+- A `job-hunter` entry that is exactly the old triage default is migrated on load: the job-finder prompt and allowance replace it, `createdAt` is kept, `updatedAt` is bumped and the document is written whole. An operator-edited entry is left byte-identical with one log line.
+- `POST /api/bots/:id/chat/reset` clears one bot's durable conversation and answers with the fresh snapshot, touching no other bot and not the main chat.
+
+## 1.16.0
+
+### Added
+
+- Right-click or long-press any message for a menu: Reply puts a quoted bar in the composer and sends the excerpt above your text as a blockquote, and Copy writes the message to the clipboard with an `execCommand` fallback for a non-secure origin. The menu opens on a 500 ms hold (cancelled by 10 px of movement), on right-click, or from the keyboard's ContextMenu / Shift+F10 key, and a sent reply renders its leading quoted lines as a blockquote. (4mss)
+
+### Changed
+
+- A planned body is now a seven-section specification: the intent quartet `## Problem`, `## Rationale`, `## Solution` and `## Goal` opens it, and `## Requirements`, `## Scenarios` and `## Architecture` carry the detail. The quartet is mandatory, including for a one-line chore, and Problem, Rationale and Solution stay one line each. (c6zc)
+
 ## 1.15.0
 
 ### Added
 
 - Every dashboard widget opens full screen from a maximize control in its card header. The overlay covers the viewport under one thin header with a single minimize control, the body scrolls, a sparkline fills the height it is given, and the overlay closes on minimize, Escape or the browser's back button. Card geometry (`chart.height`, spans and saved grid slots) is untouched. (fullscreen)
 - Bots are first class: a durable bot store keeps each bot's name, system prompt, tool allowance and its own billion-context conversation, its chat runs on the same core as the plan chat, the dashboard lists every bot and opens its chat from the card, and the Job hunter bot ships as a declared definition that proposes tasks instead of creating them. (bfya, nkm4)
+
+
 
 ### Fixed
 

@@ -26,6 +26,7 @@ import {
   hook,
   type LiveState,
   type ModelRef,
+  type Registry,
   type Submission,
   type ToolExecutionResult,
   type ToolHookCall,
@@ -41,9 +42,15 @@ import {
   isProviderLoopGuard,
   rephraseLoopGuardMessage,
 } from "../shared/loop-guard.js";
+import { isScribeReviewNotice, scribeReviewTopic } from "../shared/notices.js";
 import { parseProjectToken, projectsOf, sameProject } from "../shared/project.js";
 import { parseTaskQuestions, taskQuestionAnswerPayload } from "../shared/questions.js";
-import { PENDING_QUEUE_ORDER, QUEUE_ENTRY_KIND, queuedNoticeIcon } from "../shared/queue.js";
+import {
+  isQueuedNotice,
+  PENDING_QUEUE_ORDER,
+  QUEUE_ENTRY_KIND,
+  queuedNoticeIcon,
+} from "../shared/queue.js";
 import { runErrorFromUnanswered } from "../shared/run-error.js";
 import { steerDropReason } from "../shared/steers.js";
 import {
@@ -84,6 +91,7 @@ import {
   appendAssistantError,
   buildTranscript,
   JOB_NOTICE_ENTRY_KIND,
+  MCP_NOTICE_ENTRY_KIND,
   readTranscriptEntries,
   readTranscriptEntry,
   SESSION_CONTEXT,
@@ -434,6 +442,8 @@ export interface TaskAgentSession {
   dismissQuestions?(setId: string): Promise<void>;
   /** Deliver a finished background job's notice to this plan conversation. */
   submitJobNotice?(text: string): Promise<void>;
+  /** Deliver a routed MCP notice, such as a scribe plan review, to this plan conversation. */
+  submitMcpNotice?(text: string): Promise<void>;
 }
 
 /** The memory tree and the chat snapshot cache; plan sessions keep their own cache. */
@@ -458,6 +468,11 @@ export interface TaskAgentManagerOptions {
   readonly memory?: TaskAgentMemory;
   /** Background jobs shared with the chat, so a handed-off plan command reports back. */
   readonly jobs?: JobManager;
+  /** The shared MCP runtime, so the plan session can call the scribe review tools and mcp_events. */
+  readonly mcp?: {
+    install(registry: Registry<ToolRegistration>): void;
+    uninstall?(registry: Registry<ToolRegistration>): void;
+  };
   /** Tests inject a fake session instead of opening a durable harness. */
   readonly openSession?: (taskId: string, manager: TaskAgentManager) => Promise<TaskAgentSession>;
   /** Forward session frames onto the main /api/stream so the browser can reuse that EventSource. */
@@ -498,6 +513,89 @@ export function selectTaskAgentMemoryTools<T extends { name: string }>(tools: re
     (tool) =>
       TASK_AGENT_MEMORY_TOOL_SET.has(tool.name) && !TASK_AGENT_FORBIDDEN_TOOL_SET.has(tool.name),
   );
+}
+
+/**
+ * The plan session also gets the scribe server's review tools and the event tool.
+ * Every other MCP server stays out, so installing web or hub tools cannot leak in.
+ */
+export function selectPlanMcpTools<T extends { name: string }>(tools: readonly T[]): T[] {
+  return tools.filter((tool) => tool.name === "mcp_events" || tool.name.startsWith("scribe__"));
+}
+
+/** The whole plan tool list: the allow-listed plan tools plus the scribe review loop. */
+export function selectPlanTools<T extends { name: string }>(tools: readonly T[]): T[] {
+  return [...selectTaskAgentTools(tools), ...selectPlanMcpTools(tools)];
+}
+
+/** The newest timestamp a task carries, so a claim can prefer the most recently updated row. */
+function taskUpdatedAt(task: Task): number {
+  const stamps = [
+    task.createdAt,
+    task.lastWorkedAt,
+    task.workingSince,
+    task.releasedAt,
+    task.reopenedAt,
+    task.completedAt,
+    task.proposedAt,
+  ];
+  let newest = 0;
+  for (const stamp of stamps) {
+    if (typeof stamp !== "string") continue;
+    const parsed = Date.parse(stamp);
+    if (Number.isFinite(parsed) && parsed > newest) newest = parsed;
+  }
+  return newest;
+}
+
+/**
+ * The task whose body claims a scribe review topic (`topic_id=<id>`), so a
+ * review notice can reach the plan session that owns it. A task still planning
+ * wins, then the most recently updated claimant; no match keeps today's chat path.
+ */
+export function planReviewTask(tasks: readonly Task[], topicId: string): Task | undefined {
+  const escaped = topicId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const claim = new RegExp(`(?:^|[^A-Za-z0-9_-])topic_id=${escaped}(?![A-Za-z0-9_-])`);
+  const claiming = tasks.filter((task) => typeof task.body === "string" && claim.test(task.body));
+  if (claiming.length === 0) return undefined;
+  const planning = (task: Task) => task.planning === true || task.status === "planning";
+  return [...claiming].sort((a, b) => {
+    const planned = Number(planning(b)) - Number(planning(a));
+    if (planned !== 0) return planned;
+    const updated = taskUpdatedAt(b) - taskUpdatedAt(a);
+    if (updated !== 0) return updated;
+    return b.createdAt.localeCompare(a.createdAt);
+  })[0];
+}
+
+/** One outbox item offered to the plan-review route. */
+export interface PlanReviewDelivery {
+  readonly text: string;
+  readonly texts?: readonly string[];
+}
+
+/**
+ * Route a scribe review item to the plan session that claims its topic. Every
+ * part must resolve to that one claimed topic; false leaves the item on the
+ * caller's ordinary chat path, byte for byte.
+ */
+export async function deliverPlanReviewNotice(
+  item: PlanReviewDelivery,
+  tasks: readonly Task[],
+  submit: (taskId: string, text: string) => Promise<boolean>,
+): Promise<boolean> {
+  const texts = item.texts !== undefined && item.texts.length > 0 ? item.texts : [item.text];
+  const topics = texts.map(scribeReviewTopic);
+  const topic = topics[0];
+  if (topic === null || topic === undefined || topics.some((value) => value !== topic)) {
+    return false;
+  }
+  const task = planReviewTask(tasks, topic);
+  if (task === undefined) return false;
+  for (const text of texts) {
+    if (!(await submit(task.id, text))) return false;
+  }
+  return true;
 }
 
 export interface PlanPromptFingerprintOptions {
@@ -683,15 +781,32 @@ export function derivePlanningTaskIds(
 
 /**
  * Visible chat rows: user and assistant text, plus system notes. A machine notice is
- * shown only when it is a system row, so the plan chat renders answer/dismiss chips
- * without turning user notices into bubbles. Never tool-call lists.
+ * shown only when it is a system row or the routed scribe review chip, which the plan
+ * lane promotes to that one system chip so it never becomes a user bubble. Never
+ * tool-call lists.
  */
+function isScribeReviewRow(message: ChatMessage): boolean {
+  return (
+    message.notice !== undefined &&
+    !isQueuedNotice(message.notice) &&
+    isScribeReviewNotice(message.notice)
+  );
+}
+
 export function visibleTaskAgentMessages(messages: readonly ChatMessage[]): ChatMessage[] {
   return messages
     .filter((message) => {
-      if (message.notice !== undefined && message.role !== "system") return false;
+      if (message.notice !== undefined && message.role !== "system") {
+        return isScribeReviewRow(message);
+      }
       return message.role === "user" || message.role === "assistant" || message.role === "system";
     })
+    .map(
+      (message): ChatMessage =>
+        message.role !== "system" && isScribeReviewRow(message)
+          ? { ...message, role: "system" }
+          : message,
+    )
     .map(rephraseLoopGuardMessage);
 }
 
@@ -755,6 +870,8 @@ export interface TaskAgentInstructionOptions {
   readonly attachmentCount?: number;
   /** False when the plan model cannot take image blocks. */
   readonly imagesInContext?: boolean;
+  /** False when the plan session was not offered the scribe review tools. */
+  readonly scribeEnabled?: boolean;
 }
 
 function taskAttachmentsPrompt(
@@ -943,6 +1060,24 @@ Skills:
 - Memory is disabled for this server, so no memory block was injected and no memory tools are installed. Do not claim to have read or written memory.
 - Skills are listed in the prompt above with absolute paths such as /home/pi/.agents/skills/<name>/SKILL.md and the project's /path/to/repo/.agents/skills/<name>/SKILL.md. Read a skill's SKILL.md before following it. The main chat authors skills (skills-meta), so a skill can be newer than that list: when the work looks skill-shaped, ls or grep the skills directories instead of assuming the list is complete.
 - Project guidance lives in the repository's AGENTS.md.`;
+  const scribeInk =
+    options.imagesInContext === false
+      ? "- This plan model cannot view images. Rasterise the page's pdf_url with pdftoppm or mutool before reading it; with neither, say you could not read the ink and ask the operator to paste the notes. Never claim to have read ink you could not open."
+      : "- Prefer each page's crop_url with read. If it cannot be fetched, rasterise pdf_url with pdftoppm or mutool; with neither, say you could not read the ink and ask the operator to paste the notes. Never claim to have read ink you could not open.";
+  const scribePolicy =
+    options.scribeEnabled === true
+      ? `- **Plan review on the Scribe.** Submit the finished plan with the scribe review_submit tool (scribe__review_submit) and record the returned topic_id in this task's body with edit_task, so a later session can continue the same topic.
+- Subscribe to review.annotation with mcp_events as {server: "scribe", name: "review.annotation", arguments: {topic_id}}. That writes the declaration to subscriptions.json, so the stream survives a restart.
+- A plan review arrives as an MCP notice from scribe review.annotation. Its annotation carries topic_id, revision, pages, per-page crop_url and intent; when intent is missing, treat it as revise, the service default. Act on each annotation once, never twice.
+${scribeInk}
+- revise: Read the ink, rewrite the seven-section body with edit_task, then submit it with the scribe review_replace tool (scribe__review_replace) to the next revision of the same topic_id. Post one chat line per note: what it said and which section it changed, or that it could not be read plus its crop_url. Resolve the annotation once with scribe__review_resolve (review_resolve) {kind: "revision", revision: n} plus a one-line note.
+- implement: Change no plan revision. Call propose_task once. Put each implementable note verbatim as one acceptance criterion under ## Requirements in the operator's form \`From annotation <id> page <n> (<heading>): <what the note asks>\`. Name the source topic_id and revision in the draft, and say those criteria must survive the draft's own planning. Tell the operator the draft id. Resolve the annotation once with scribe__review_resolve (review_resolve) {kind: "task", task_id: <draft id>} plus a one-line note.
+- approve: Rewrite nothing. State the approval in chat with its revision and annotation id, and leave the task's approval state to the operator. Never call scribe__review_resolve for approve: the service's kinds are only revision and task, and revision would claim a fold that never happened. Only take approve from an empty batch; never infer it from silence.
+- A question, joke or aside is not an instruction: quote it in chat as not treated as an instruction, and do not turn it into a revision, a criterion or a resolve.
+- A note whose ink cannot be read, or that crosses printed text, is reported with its page heading and crop_url and blocks nothing: the other notes still act. No OCR and no guessed reading.
+- Exactly once: after acting, call scribe__review_resolve once per annotation with the matching kind and a one-line note. An annotation that already carries resolved (check scribe__review_get {what: "annotations"}) gets one chat line and no action, even when rediscovered under a fresh event id; a re-delivery under the same event id is dropped by the outbox.
+`
+      : "";
   return `${base}
 
 You are a planning agent for a single task in pi-ui (id: ${task.id}).
@@ -971,8 +1106,15 @@ ${look}- You have additional tools, edit_task, propose_task, task_list, task_vie
 - Never re-ask an answered question. If a set was dismissed, decide it yourself.
 - Do not change the task's status. The operator owns that.
 - Do not list or narrate your tool calls in the task body.
-${nameDraft}- Write the body as a specification in four \`##\` sections, in this order: \`## Goal\`, \`## Requirements\`,
-  \`## Scenarios\`, \`## Architecture\`.
+${scribePolicy}${nameDraft}- Write the body as a specification in seven \`##\` sections, in this order: \`## Problem\`,
+  \`## Rationale\`, \`## Solution\`, \`## Goal\`, \`## Requirements\`, \`## Scenarios\`,
+  \`## Architecture\`.
+- **Problem** — one line, up to three at most: what is wrong today and who feels it, in the
+  operator's words; no file paths, step lists, code or diffs.
+- **Rationale** — one line, up to three at most: why this approach beats the obvious alternative
+  and what it costs; no file paths, step lists, code or diffs.
+- **Solution** — one line, up to three at most: the change in plain terms, the shape of it, not its
+  implementation; no file paths, step lists, code or diffs.
 - **Goal** — one sentence: the outcome the operator has when the work lands; no preamble, background,
   file names or steps. If it needs two sentences, it is two tasks.
 - **Requirements** — a numbered list of invariants, not steps: guarantees the operator can check, each
@@ -988,7 +1130,8 @@ ${nameDraft}- Write the body as a specification in four \`##\` sections, in this
   a picture saves a paragraph. No rewritten code, no whole files, no diff.
 - Do not invent requirements, scenarios, architecture or acceptance criteria the operator never implied;
   anything undecided goes to ask_questions. Keep the body under ~8,000 characters (the cap is 20,000);
-  never paste logs, whole files or a diff. A one-line chore still gets all four headings.
+  never paste logs, whole files or a diff. A one-line chore still gets all seven headings, with the
+  intent quartet one line each.
 
 Current task:
 - id: ${task.id}
@@ -1343,6 +1486,7 @@ export class DurableTaskAgentSession implements TaskAgentSession {
     private readonly onRunError?: (input: RunErrorPushInput) => void | Promise<void>,
     private readonly markerStore?: RunMarkerStore,
     private readonly imagesSupported = true,
+    private readonly onClose?: () => void,
   ) {}
 
   private readonly mediaRef = (data: string, mimeType: string) =>
@@ -2121,10 +2265,34 @@ export class DurableTaskAgentSession implements TaskAgentSession {
 
   /** Delivers a finished job's notice as a queued message in this plan conversation. */
   async submitJobNotice(text: string): Promise<void> {
+    await this.submitPlanNotice(text, JOB_NOTICE_ENTRY_KIND, "Background job");
+  }
+
+  /** Delivers a routed MCP notice, such as a scribe plan review, as one plan chip. */
+  async submitMcpNotice(text: string): Promise<void> {
+    await this.submitPlanNotice(text, MCP_NOTICE_ENTRY_KIND, "Plan review", true);
+  }
+
+  private async submitPlanNotice(
+    text: string,
+    kind: string,
+    label: string,
+    mcp = false,
+  ): Promise<void> {
     if (this.closed) throw new TaskAgentError("Task agent has been closed", 409);
     const startsRun = this.runState !== "running" && this.queued.size === 0;
     const key = randomUUID();
     const createdAt = new Date().toISOString();
+    const data = mcp
+      ? {
+          noticeId: key,
+          key,
+          text,
+          at: createdAt,
+          createdAt,
+          ...(startsRun ? {} : { queueKey: key }),
+        }
+      : { text, createdAt, ...(startsRun ? {} : { queueKey: key }) };
     const submission = await this.identity(() =>
       this.conversation.submit(
         {
@@ -2132,10 +2300,7 @@ export class DurableTaskAgentSession implements TaskAgentSession {
           content: text,
           whenBusy: "followUp",
           requestId: `queue:${key}`,
-          entry: {
-            kind: JOB_NOTICE_ENTRY_KIND,
-            data: { text, createdAt, ...(startsRun ? {} : { queueKey: key }) },
-          },
+          entry: { kind, data },
         },
         SESSION_CONTEXT,
       ),
@@ -2154,11 +2319,7 @@ export class DurableTaskAgentSession implements TaskAgentSession {
         text,
         createdAt,
         key,
-        notice: {
-          kind: JOB_NOTICE_ENTRY_KIND,
-          label: "Background job",
-          glyph: queuedNoticeIcon(JOB_NOTICE_ENTRY_KIND),
-        },
+        notice: { kind, label, glyph: queuedNoticeIcon(kind) },
       });
     }
     this.markQueueChanged();
@@ -2266,6 +2427,7 @@ export class DurableTaskAgentSession implements TaskAgentSession {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.onClose?.();
     this.stopRequested = true;
     this.shuttingDown = true;
     void this.watch?.stop();
@@ -2285,6 +2447,7 @@ export class DurableTaskAgentSession implements TaskAgentSession {
   async shutdown(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.onClose?.();
     this.stopRequested = true;
     this.shuttingDown = true;
     void this.watch?.stop();
@@ -2430,6 +2593,16 @@ export class TaskAgentManager {
       return false;
     }
     await session.submitJobNotice(text);
+    return true;
+  }
+
+  /** Deliver a routed MCP notice to a live plan session; never opens a closed pane. */
+  async submitMcpNotice(taskId: string, text: string): Promise<boolean> {
+    const session = this.sessions.get(taskId);
+    if (session === undefined || session.closed || session.submitMcpNotice === undefined) {
+      return false;
+    }
+    await session.submitMcpNotice(text);
     return true;
   }
 
@@ -2829,15 +3002,6 @@ export class TaskAgentManager {
     if (memoryTools.length > 0) {
       registry.install(defineExtension({ name: "task-agent-memory-tools", tools: memoryTools }));
     }
-    const tools = selectTaskAgentTools(
-      registry
-        .snapshot()
-        .tools()
-        .map(({ tool }) => tool),
-    );
-    // The guard can only name tools the plan model is actually offered; the registry
-    // also holds job and memory tools that `selectTaskAgentTools` filters out.
-    repetitionGuard.setAvailable(tools.map((tool) => tool.name));
     const model: ModelRef | undefined =
       this.options.model === undefined
         ? undefined
@@ -2854,69 +3018,96 @@ export class TaskAgentManager {
       },
       SESSION_CONTEXT,
     );
-    const imagesInContext = this.planAcceptsImages();
-    const instructions = taskAgentInstructions(await this.resolveMemoryBase(true), task, {
-      memoryEnabled: this.planMemory() !== undefined,
-      attachmentCount: task.attachments?.length ?? 0,
-      imagesInContext,
-    });
-    const savedId = await readConversationId(currentPath);
-    let conversation: Conversation | undefined;
-    if (savedId !== undefined) {
-      conversation = (await harness.conversation(savedId, SESSION_CONTEXT)) ?? undefined;
-    }
-    if (conversation === undefined) {
-      conversation = await harness.createConversation(
-        {
-          ownership: { kind: "ownerless" },
-          agent: {
+    try {
+      this.options.mcp?.install(registry);
+      const available = registry
+        .snapshot()
+        .tools()
+        .map(({ tool }) => tool);
+      const tools = selectPlanTools(available);
+      const scribeEnabled = tools.some((tool) => tool.name.startsWith("scribe__"));
+      if (scribeEnabled) this.planScribe.add(taskId);
+      else this.planScribe.delete(taskId);
+      // The guard can only name tools the plan model is actually offered; the registry
+      // also holds job and memory tools that `selectTaskAgentTools` filters out.
+      repetitionGuard.setAvailable(tools.map((tool) => tool.name));
+      const imagesInContext = this.planAcceptsImages();
+      const instructions = taskAgentInstructions(await this.resolveMemoryBase(true), task, {
+        memoryEnabled: this.planMemory() !== undefined,
+        attachmentCount: task.attachments?.length ?? 0,
+        imagesInContext,
+        scribeEnabled,
+      });
+      const savedId = await readConversationId(currentPath);
+      let conversation: Conversation | undefined;
+      if (savedId !== undefined) {
+        conversation = (await harness.conversation(savedId, SESSION_CONTEXT)) ?? undefined;
+      }
+      if (conversation === undefined) {
+        conversation = await harness.createConversation(
+          {
+            ownership: { kind: "ownerless" },
+            agent: {
+              cwd: this.options.cwd,
+              instructions,
+              ...(model === undefined ? {} : { model }),
+              tools,
+              modelTools: tools,
+            },
+          },
+          SESSION_CONTEXT,
+        );
+        await writeConversationId(currentPath, conversation.id);
+      } else {
+        await conversation.configure(
+          {
             cwd: this.options.cwd,
             instructions,
             ...(model === undefined ? {} : { model }),
             tools,
+            modelTools: tools,
           },
-        },
-        SESSION_CONTEXT,
-      );
-      await writeConversationId(currentPath, conversation.id);
-    } else {
-      await conversation.configure(
-        {
-          cwd: this.options.cwd,
-          instructions,
-          ...(model === undefined ? {} : { model }),
-          tools,
-        },
-        SESSION_CONTEXT,
-      );
-    }
-    if (this.options.media !== undefined) {
-      try {
-        await syncTaskAttachments(conversation, task, this.options.media, imagesInContext);
-      } catch (error) {
-        console.error(`[task-agent] could not seed attachments for ${taskId}`, error);
+          SESSION_CONTEXT,
+        );
       }
+      if (this.options.media !== undefined) {
+        try {
+          await syncTaskAttachments(conversation, task, this.options.media, imagesInContext);
+        } catch (error) {
+          console.error(`[task-agent] could not seed attachments for ${taskId}`, error);
+        }
+      }
+      const session = new DurableTaskAgentSession(
+        taskId,
+        harness,
+        conversation,
+        questions,
+        this.options.onRunState,
+        this.options.relay === undefined
+          ? undefined
+          : (frame) => this.options.relay?.(taskId, frame),
+        this.options.media,
+        (finishedTaskId) => {
+          void this.planTurnNotifier.notifyTurn(finishedTaskId);
+        },
+        async (input) => {
+          await this.runErrorNotifier.deliver(input);
+        },
+        markerStore,
+        imagesInContext,
+        () => {
+          this.planScribe.delete(taskId);
+          this.options.mcp?.uninstall?.(registry);
+        },
+      );
+      session.attachRepetitionGuard(repetitionGuard);
+      await session.start();
+      return session;
+    } catch (error) {
+      this.planScribe.delete(taskId);
+      this.options.mcp?.uninstall?.(registry);
+      throw error;
     }
-    const session = new DurableTaskAgentSession(
-      taskId,
-      harness,
-      conversation,
-      questions,
-      this.options.onRunState,
-      this.options.relay === undefined ? undefined : (frame) => this.options.relay?.(taskId, frame),
-      this.options.media,
-      (finishedTaskId) => {
-        void this.planTurnNotifier.notifyTurn(finishedTaskId);
-      },
-      async (input) => {
-        await this.runErrorNotifier.deliver(input);
-      },
-      markerStore,
-      imagesInContext,
-    );
-    session.attachRepetitionGuard(repetitionGuard);
-    await session.start();
-    return session;
   }
 
   /** The plan agent's propose_task, with this manager as the submitter of the new draft's run. */
@@ -2931,6 +3122,8 @@ export class TaskAgentManager {
     });
   }
 
+  /** Tasks whose plan session was offered the scribe tools, for instruction refreshes. */
+  private readonly planScribe = new Set<string>();
   /** The plan keeps its own snapshot cache for instructions while tools share the chat's cache. */
   private readonly planSnapshot = new SnapshotCache();
 
@@ -3000,6 +3193,7 @@ export class TaskAgentManager {
           memoryEnabled: this.planMemory() !== undefined,
           attachmentCount: task.attachments?.length ?? 0,
           imagesInContext: this.planAcceptsImages(),
+          scribeEnabled: this.planScribe.has(taskId),
         }),
       );
     } catch (error) {

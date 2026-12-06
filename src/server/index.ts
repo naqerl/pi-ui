@@ -29,7 +29,9 @@ import type {
 import { installBillionContextInline } from "./billion-context.js";
 import { botInputFromBody, botPatchFromBody } from "./bot-body.js";
 import { BotChatManager } from "./bot-chat.js";
+import { botAllowedTools } from "./bot-defaults.js";
 import { BotError } from "./bot-error.js";
+import type { BotDefinition } from "./bots.js";
 import { BotStore } from "./bots.js";
 import {
   ChatService,
@@ -41,6 +43,7 @@ import { DashboardError, DashboardManager } from "./dashboard.js";
 import { DelegateManager } from "./delegates.js";
 import type { DiagramBridge } from "./diagram-tools.js";
 import { DiagramStore } from "./diagrams.js";
+import { armStreamFault, consumeStreamFault } from "./e2e-stream-fault.js";
 import { JobError, JobManager, jobNotice } from "./jobs.js";
 import { McpEventFeed } from "./mcp-events.js";
 import { McpIntake, McpOutbox } from "./mcp-outbox.js";
@@ -75,7 +78,12 @@ import { retryBudgetMs } from "./retry.js";
 import { type DurableSessionOptions, openDurableSession, SESSION_CONTEXT } from "./session.js";
 import { StreamHub } from "./stream-hub.js";
 import { TaskActivityTracker } from "./task-activity.js";
-import { createPlanPromptBuilder, TaskAgentError, TaskAgentManager } from "./task-agent.js";
+import {
+  createPlanPromptBuilder,
+  deliverPlanReviewNotice,
+  TaskAgentError,
+  TaskAgentManager,
+} from "./task-agent.js";
 import { createPlanDraft, type TaskBridge } from "./task-tools.js";
 import { TaskError, TaskStore, taskDurationStats, taskReopenStats } from "./tasks.js";
 import { liveDataDirInTestError } from "./test-mode.js";
@@ -198,6 +206,7 @@ const delegates = new DelegateManager({
   models: catalog.runtime,
   model: catalog.model,
   jobs,
+  bili,
 });
 await delegates.load();
 const memory = new MemoryStore(resolve(dataDir, "memory"));
@@ -211,7 +220,9 @@ Draw a diagram into the chat with draw_diagram (Mermaid source) and revise it la
 
 Long-running shell commands (builds, test suites, servers) can run in the background with job_start; list them with job_list, read their output with job_output (like read, by job id and 1-indexed line offset), and stop one with job_cancel. When a job ends on its own you receive a message with its exit status and last output, so you do not need to poll.
 
-For local work that is not a zeroshot job (config, files, host commands), hand it to a sub-agent with acp_delegate. Put the whole brief in the prompt; the sub-agent cannot see this chat. The call returns a run id and the work continues after it. End your turn. A chip arrives when that turn finishes. To give the same sub-agent a follow-up, call acp_delegate_continue with that run id. Do not start a second sub-agent to continue the first, and do not poll or wait. acp_delegate_cancel stops the current turn and leaves the session in place.
+You are the operator's chat, not the worker. Answer a question, a lookup or a short explanation directly in a line or two. Hand anything that edits files, runs a build, test or host command, or would outlive a short exchange to acp_delegate in the same turn, naming what finished looks like in its deliverable. Never wait, poll or redo a sub-agent's work by hand.
+
+acp_delegate takes context "inherit" (the default) or "brief". "inherit" starts the sub-agent from this chat's own conversation up to the operator's last request, so the prompt can be one line; "brief" starts blind, so its prompt must be a self-contained brief: goal, deliverable, where, done when, report. The call returns a run id and the work continues after it. End your turn. A chip arrives when that turn finishes. To give the same sub-agent a follow-up, call acp_delegate_continue with that run id; it keeps the mode and does not re-inherit. Do not start a second sub-agent to continue the first, and do not poll or wait. acp_delegate_cancel stops the current turn and leaves the session in place. A sub-agent whose report opens with BLOCKED: is handing a question back; relay it in one line instead of re-deriving the situation.
 
 The dashboard page (the Stats tab, left of chat) is yours to arrange for the user: dashboard_get shows it, dashboard_upsert adds or changes a widget (built-in pi-ui stats, a poll script that fetches JSON, or data you push with dashboard_push), dashboard_remove deletes one and dashboard_layout places them. Widgets only display data. Poll scripts read secrets from env; never put a token in a widget.`;
 async function buildChatBaseInstructions(): Promise<string> {
@@ -443,6 +454,7 @@ const taskAgents = new TaskAgentManager({
   models: catalog.runtime,
   model: catalog.model,
   media,
+  mcp: boot.mcp,
   store: taskStore,
   publish: (ledger) => {
     taskBridge.publish(ledger);
@@ -478,6 +490,8 @@ const botChats = new BotChatManager({
   bots,
   tasks: taskBridge,
   models: catalog.runtime,
+  mcp: boot.mcp.shim,
+  memory: { store: memory, snapshot: memorySnapshot },
   ...(catalog.model === undefined ? {} : { model: catalog.model }),
   onChange: () => dashboard.broadcast(),
 });
@@ -572,13 +586,18 @@ jobs.setQuietNotifier((job, tail) => {
     console.error(`[pi] background job ${job.id} notice failed`, error);
   });
 });
+delegates.setContextSource(() => chat.delegateContext());
 delegates.setNotifier((text) => chat.submitDelegateNotice(text));
 delegates.restartInterrupted();
 await delegates.flushBootNotices();
 delegates.onChange(() => hub.broadcast({ event: "delegates", data: delegates.list() }));
-const mcpOutbox = new McpOutbox(resolve(dataDir, "mcp-outbox.json"), (item) =>
-  chat.submitMcpDelivery(item),
-);
+const mcpOutbox = new McpOutbox(resolve(dataDir, "mcp-outbox.json"), async (item) => {
+  const routed = await deliverPlanReviewNotice(item, taskStore.ledger().tasks, (taskId, text) =>
+    taskAgents.submitMcpNotice(taskId, text),
+  );
+  if (routed) return;
+  await chat.submitMcpDelivery(item);
+});
 await mcpOutbox.load();
 forgetMcpGeneration = (stableId) => {
   void mcpOutbox.forgetStable(stableId).catch((error: unknown) => {
@@ -753,6 +772,21 @@ if (e2ePushSinkEnabled()) {
   app.delete("/api/push/sink", clear);
   app.get("/api/test/push", (c) => c.json(sink()));
   app.delete("/api/test/push", clear);
+  app.post("/api/e2e/stream/fail", async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      body = undefined;
+    }
+    const count =
+      typeof body === "object" && body !== null && "count" in body && typeof body.count === "number"
+        ? body.count
+        : 0;
+    const armed = armStreamFault(count);
+    hub.closeAll();
+    return c.json({ ok: true, count: armed });
+  });
 }
 
 app.get("/api/themes", async (c) => c.json((await resolveTheme(themeFile)).themes));
@@ -1010,6 +1044,11 @@ function botFailure(c: Context, error: unknown) {
   if (error instanceof BotError) return c.text(error.message, error.status as 400);
   console.error("[pi] bots failed", error);
   return c.text("Could not update the bot", 500);
+}
+
+/** A bot as the API serves it: the stored names plus the browser server's live tools. */
+function botView(bot: BotDefinition) {
+  return { ...bot, tools: botAllowedTools(bot, boot.mcp.shim.tools) };
 }
 
 app.post("/api/tasks", async (c) => {
@@ -1414,7 +1453,7 @@ app.post("/api/tasks/:id/chat/error/dismiss", async (c) => {
   }
 });
 
-app.get("/api/bots", (c) => c.json({ bots: bots.list() }));
+app.get("/api/bots", (c) => c.json({ bots: bots.list().map(botView) }));
 
 app.post("/api/bots", async (c) => {
   let body: unknown;
@@ -1424,7 +1463,7 @@ app.post("/api/bots", async (c) => {
     return c.text("Expected a JSON body", 400);
   }
   try {
-    return c.json(await bots.create(botInputFromBody(body)), 201);
+    return c.json(botView(await bots.create(botInputFromBody(body))), 201);
   } catch (error) {
     return botFailure(c, error);
   }
@@ -1432,7 +1471,7 @@ app.post("/api/bots", async (c) => {
 
 app.get("/api/bots/:id", (c) => {
   const bot = bots.get(c.req.param("id"));
-  return bot === undefined ? c.text("Unknown bot", 404) : c.json(bot);
+  return bot === undefined ? c.text("Unknown bot", 404) : c.json(botView(bot));
 });
 
 app.patch("/api/bots/:id", async (c) => {
@@ -1445,7 +1484,7 @@ app.patch("/api/bots/:id", async (c) => {
   try {
     const bot = await bots.update(c.req.param("id"), botPatchFromBody(body));
     await botChats.reconfigure(bot.id);
-    return c.json(bot);
+    return c.json(botView(bot));
   } catch (error) {
     return botFailure(c, error);
   }
@@ -1472,6 +1511,14 @@ app.post("/api/bots/:id/chat", async (c) => {
       : "";
   try {
     return c.json(await botChats.send(c.req.param("id"), text), 202);
+  } catch (error) {
+    return botFailure(c, error);
+  }
+});
+
+app.post("/api/bots/:id/chat/reset", async (c) => {
+  try {
+    return c.json(await botChats.reset(c.req.param("id")));
   } catch (error) {
     return botFailure(c, error);
   }
@@ -1635,6 +1682,7 @@ app.post("/api/stop", async (c) => {
 });
 
 app.get("/api/stream", (c) => {
+  if (consumeStreamFault()) return c.text("stream unavailable", 503);
   // State changes are written as they happen. A buffering reverse proxy would otherwise
   // hold a small frame until the next heartbeat, so tell it not to buffer this stream.
   c.header("X-Accel-Buffering", "no");
@@ -1651,6 +1699,7 @@ app.get("/api/stream", (c) => {
     const client = {
       send: (frame: { event: string; data: unknown }) =>
         enqueue(() => stream.writeSSE({ event: frame.event, data: JSON.stringify(frame.data) })),
+      close: () => stream.abort(),
     };
     hub.add(client);
 

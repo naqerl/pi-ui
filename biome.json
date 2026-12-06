@@ -30,6 +30,11 @@
       "trailingCommas": "all"
     }
   },
+  "markdown": {
+    "parser": {
+      "frontmatter": true
+    }
+  },
   "css": {
     "parser": {
       "tailwindDirectives": true

@@ -5,6 +5,7 @@ import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
   AssistantEntry,
   CompactionEntry,
+  type ContextView,
   type Conversation,
   ConversationBusy,
   type ConversationView,
@@ -723,6 +724,7 @@ export class ChatService {
   private foldedBytes = 0;
   private headMarkerId: number | undefined;
   private adoptedHead: number | undefined;
+  private adoptedBiliId: string | undefined;
   private contextTokens = 0;
   private contextUsageEntryId = -1;
   private readonly clientMessages = new Map<string, ChatMessage>();
@@ -984,6 +986,7 @@ export class ChatService {
       }
       try {
         await this.handleView(call.value);
+        this.clearRunError("ConnectionError");
       } catch (error) {
         console.error("[pi] view handling failed", error);
       }
@@ -998,6 +1001,7 @@ export class ChatService {
         const stream = await this.watchConversation();
         this.stream = stream;
         await this.handleEvent(this.resetView(stream.value));
+        this.clearRunError("ConnectionError");
         this.listenToView(stream);
         this.watchStreamEnd(stream);
         console.log("[pi] conversation view reattached");
@@ -1501,6 +1505,14 @@ export class ChatService {
     return older.items.length === 0 ? undefined : firstKept;
   }
 
+  async delegateContext(): Promise<ContextView> {
+    return this.conversation.context(SESSION_CONTEXT);
+  }
+
+  biliIdentity(): string | undefined {
+    return this.adoptedBiliId ?? this.bili.currentConversationId();
+  }
+
   private adoptBiliIdentity(headMarkerId: number): void {
     if (this.adoptedHead === headMarkerId) return;
     const durableId = String(this.conversation.id);
@@ -1515,6 +1527,7 @@ export class ChatService {
       void this.bili.registerIdentity(biliId);
     }
     this.adoptedHead = headMarkerId;
+    this.adoptedBiliId = biliId;
     console.log(`[pi] billion-context conversation ${biliId}`);
   }
 

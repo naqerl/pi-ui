@@ -159,6 +159,10 @@ export type DelegateRunStatus =
 /** How the sub-agent's last turn ended. The session itself stays idle so it can be continued. */
 export type DelegateTurnOutcome = "completed" | "failed" | "cancelled";
 
+export type DelegateContextMode = "inherit" | "brief";
+
+export type DelegateEngineState = "forked" | "replayed" | "degraded" | "cold";
+
 export interface DelegateTokenUsage {
   input: number;
   output: number;
@@ -172,6 +176,12 @@ export interface DelegateRunView {
   agent: string;
   task: string;
   taskFirstLine: string;
+  deliverable?: string;
+  context: DelegateContextMode;
+  engine?: DelegateEngineState;
+  engineReason?: string;
+  inheritedEntries?: number;
+  inheritedCharacters?: number;
   cwd: string;
   status: DelegateRunStatus;
   queuedAt: string;

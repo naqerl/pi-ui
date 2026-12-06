@@ -2,7 +2,15 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { BotInput, BotPatch } from "./bot-body.js";
-import { type BotSeed, DEFAULT_BOTS, isBotToolName } from "./bot-defaults.js";
+import {
+  type BotSeed,
+  DEFAULT_BOTS,
+  isBotToolName,
+  JOB_HUNTER_PROMPT,
+  JOB_HUNTER_TOOLS,
+  LEGACY_JOB_HUNTER_PROMPT,
+  LEGACY_JOB_HUNTER_TOOLS,
+} from "./bot-defaults.js";
 import { BotError, DuplicateBotIdError, UnknownBotError } from "./bot-error.js";
 
 export interface BotDefinition {
@@ -29,6 +37,8 @@ export interface BotStoreOptions {
 const BOT_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const NAME_MAX = 80;
 const PROMPT_MAX = 100_000;
+/** The document version this release writes after every migration has run. */
+export const STORE_VERSION = 3;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -38,8 +48,19 @@ function clone(bot: BotDefinition): BotDefinition {
   return { ...bot, tools: [...bot.tools] };
 }
 
+function sameTools(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((name, index) => name === right[index]);
+}
+
 function errorCode(error: unknown): string | undefined {
   return isRecord(error) && typeof error.code === "string" ? error.code : undefined;
+}
+
+/** A document without a usable version is the first released shape. */
+function documentVersion(value: unknown): number {
+  if (!isRecord(value)) return 1;
+  const version = value.version;
+  return typeof version === "number" && Number.isSafeInteger(version) && version > 0 ? version : 1;
 }
 
 /**
@@ -117,6 +138,19 @@ function normalizeModel(value: string | null | undefined): string | undefined {
   if (value === undefined || value === null) return undefined;
   const model = value.trim();
   return model.length === 0 ? undefined : model;
+}
+
+function seedDefinition(seed: BotSeed, stamp: string): BotDefinition {
+  const model = normalizeModel(seed.model);
+  return {
+    id: normalizeId(seed.id),
+    name: normalizeName(seed.name),
+    systemPrompt: normalizePrompt(seed.systemPrompt),
+    tools: normalizeTools(seed.tools),
+    ...(model === undefined ? {} : { model }),
+    createdAt: stamp,
+    updatedAt: stamp,
+  };
 }
 
 interface NormalizedInput {
@@ -220,18 +254,7 @@ export class BotStore {
         return;
       }
       const stamp = this.stamp();
-      this.bots = this.seed.map((seed) => {
-        const model = normalizeModel(seed.model);
-        return {
-          id: normalizeId(seed.id),
-          name: normalizeName(seed.name),
-          systemPrompt: normalizePrompt(seed.systemPrompt),
-          tools: normalizeTools(seed.tools),
-          ...(model === undefined ? {} : { model }),
-          createdAt: stamp,
-          updatedAt: stamp,
-        };
-      });
+      this.bots = this.seed.map((seed) => seedDefinition(seed, stamp));
       await this.persist(this.bots);
       return;
     }
@@ -244,7 +267,7 @@ export class BotStore {
       return;
     }
     const items = isRecord(parsed) && Array.isArray(parsed.bots) ? parsed.bots : [];
-    const bots: BotDefinition[] = [];
+    let bots: BotDefinition[] = [];
     for (const item of items) {
       const bot = readStoredDefinition(item);
       if (bot === undefined) {
@@ -257,7 +280,82 @@ export class BotStore {
       }
       bots.push(bot);
     }
+    const version = documentVersion(parsed);
+    // A file older than the store runs every missing migration in order, then is
+    // written once. A current file is never migrated, so a deleted seed stays gone.
+    let changed = version < STORE_VERSION;
+    for (const migration of this.migrations()) {
+      if (version >= migration.version) continue;
+      const migrated = migration.apply(bots);
+      bots = migrated.bots;
+      changed = changed || migrated.changed;
+    }
     this.bots = bots;
+    if (changed) await this.persist(this.bots);
+  }
+
+  private migrations(): readonly {
+    readonly version: number;
+    readonly apply: (bots: readonly BotDefinition[]) => {
+      readonly bots: BotDefinition[];
+      readonly changed: boolean;
+    };
+  }[] {
+    return [
+      { version: 2, apply: (bots) => this.migrateLegacyJobHunter(bots) },
+      { version: 3, apply: (bots) => this.migrateStoryteller(bots) },
+    ];
+  }
+
+  /**
+   * An install that still carries the triage definition is upgraded in place;
+   * one the operator edited is left byte-identical and reported once.
+   */
+  private migrateLegacyJobHunter(bots: readonly BotDefinition[]): {
+    bots: BotDefinition[];
+    changed: boolean;
+  } {
+    const index = bots.findIndex((bot) => bot.id === "job-hunter");
+    if (index < 0) return { bots: [...bots], changed: false };
+    const current = bots[index] as BotDefinition;
+    const legacy =
+      current.systemPrompt === LEGACY_JOB_HUNTER_PROMPT &&
+      sameTools(current.tools, LEGACY_JOB_HUNTER_TOOLS);
+    if (legacy) {
+      const next = [...bots];
+      next[index] = {
+        ...current,
+        systemPrompt: JOB_HUNTER_PROMPT,
+        tools: [...JOB_HUNTER_TOOLS],
+        createdAt: current.createdAt,
+        updatedAt: this.stamp(),
+      };
+      console.info("[pi] bots.json: replaced the legacy job-hunter definition");
+      return { bots: next, changed: true };
+    }
+    if (current.systemPrompt !== JOB_HUNTER_PROMPT || !sameTools(current.tools, JOB_HUNTER_TOOLS)) {
+      console.info(
+        "[pi] bots.json: job-hunter differs from the shipped definition; left unchanged",
+      );
+    }
+    return { bots: [...bots], changed: false };
+  }
+
+  /** Add the Storyteller once, when an install crosses version 3. */
+  private migrateStoryteller(bots: readonly BotDefinition[]): {
+    bots: BotDefinition[];
+    changed: boolean;
+  } {
+    if (bots.some((bot) => bot.id === "storyteller")) {
+      return { bots: [...bots], changed: false };
+    }
+    const seed =
+      this.seed.find((item) => item.id === "storyteller") ??
+      DEFAULT_BOTS.find((item) => item.id === "storyteller");
+    if (seed === undefined) return { bots: [...bots], changed: false };
+    const stamp = this.stamp();
+    console.info("[pi] bots.json: added the storyteller definition");
+    return { bots: [...bots, seedDefinition(seed, stamp)], changed: true };
   }
 
   list(): BotDefinition[] {
@@ -340,7 +438,7 @@ export class BotStore {
 
   private persist(bots: readonly BotDefinition[]): Promise<void> {
     const text = `${JSON.stringify(
-      { version: 1, bots: bots.map((bot) => ({ ...bot, tools: [...bot.tools] })) },
+      { version: STORE_VERSION, bots: bots.map((bot) => ({ ...bot, tools: [...bot.tools] })) },
       null,
       2,
     )}\n`;

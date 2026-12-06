@@ -20,6 +20,7 @@ import { RunMarkerStore } from "../src/server/run-marker.js";
 import {
   buildTranscript,
   JOB_NOTICE_ENTRY_KIND,
+  MCP_NOTICE_ENTRY_KIND,
   SESSION_CONTEXT,
   TASK_ATTACHMENTS_ENTRY_KIND,
 } from "../src/server/session.js";
@@ -33,6 +34,9 @@ import {
   isTaskAgentToolName,
   openingTaskPatch,
   planPromptFingerprint,
+  planReviewTask,
+  selectPlanMcpTools,
+  selectPlanTools,
   selectTaskAgentMemoryTools,
   selectTaskAgentTools,
   syncTaskAttachments,
@@ -47,10 +51,17 @@ import {
   visibleTaskAgentMessages,
 } from "../src/server/task-agent.js";
 import { TaskStore } from "../src/server/tasks.js";
+import { scribeReviewTopic } from "../src/shared/notices.js";
 import { mergeQueuedNotices } from "../src/shared/queue.js";
 import { runErrorFromUnanswered, runErrorMatchesDismissal } from "../src/shared/run-error.js";
 import { DEFAULT_NEW_TASK_TITLE } from "../src/shared/tasks.js";
-import type { ChatMessage, RunState, StreamRunState, TaskLedger } from "../src/shared/types.js";
+import type {
+  ChatMessage,
+  RunState,
+  StreamRunState,
+  Task,
+  TaskLedger,
+} from "../src/shared/types.js";
 
 let directory = "";
 let store: TaskStore;
@@ -167,6 +178,329 @@ test("task agents may only call bash, read, edit_task, the task-ledger tools, th
   assert.equal(isTaskAgentToolName("memory_status"), true);
   assert.equal(isTaskAgentToolName("memory_write"), true);
   assert.equal(isTaskAgentToolName("memory_dream"), false);
+});
+
+test("the plan session adds the scribe review tools and mcp_events, never another MCP server", () => {
+  const mcp = [
+    { name: "scribe__review_submit" },
+    { name: "scribe__review_replace" },
+    { name: "scribe__review_get" },
+    { name: "scribe__review_resolve" },
+    { name: "mcp_events" },
+    { name: "web__search" },
+    { name: "hub__search" },
+  ];
+  assert.deepEqual(
+    selectPlanMcpTools(mcp).map((tool) => tool.name),
+    [
+      "scribe__review_submit",
+      "scribe__review_replace",
+      "scribe__review_get",
+      "scribe__review_resolve",
+      "mcp_events",
+    ],
+  );
+  assert.deepEqual(
+    selectPlanTools([{ name: "read" }, ...mcp, { name: "edit_task" }]).map((tool) => tool.name),
+    [
+      "read",
+      "edit_task",
+      "scribe__review_submit",
+      "scribe__review_replace",
+      "scribe__review_get",
+      "scribe__review_resolve",
+      "mcp_events",
+    ],
+  );
+});
+
+test("a plan session offers the scribe tools and mcp_events, not another server's", async () => {
+  const task = (await store.create("Plan with the scribe", null)).tasks.find(
+    (item) => item.title === "Plan with the scribe",
+  );
+  assert.ok(task);
+  const tool = (name: string) => ({
+    name,
+    description: name,
+    parameters: {},
+    deferred: true,
+    execute: async () => ({}),
+  });
+  const uninstalled: unknown[] = [];
+  const manager = new TaskAgentManager({
+    dataDir: join(directory, "plan-scribe-sessions"),
+    cwd: directory,
+    models: createModels() as never,
+    model: { provider: "e2e", id: "text-only", input: ["text"] } as never,
+    store,
+    publish: () => undefined,
+    baseInstructions: "base",
+    mcp: {
+      install(registry) {
+        registry.install({
+          name: "fake-mcp",
+          tools: [
+            tool("scribe__review_submit"),
+            tool("scribe__review_replace"),
+            tool("scribe__review_get"),
+            tool("scribe__review_resolve"),
+            tool("mcp_events"),
+            tool("hub__search"),
+          ],
+        } as never);
+      },
+      uninstall(registry) {
+        uninstalled.push(registry);
+      },
+    },
+  });
+  try {
+    const session = await manager.ensure(task.id);
+    const conversation = (
+      session as unknown as {
+        conversation: {
+          agent: (context: never) => Promise<{ tools: readonly { name: string }[] }>;
+        };
+      }
+    ).conversation;
+    const names = (await conversation.agent(SESSION_CONTEXT as never)).tools.map(
+      (entry) => entry.name,
+    );
+    assert.ok(names.includes("scribe__review_submit"));
+    assert.ok(names.includes("scribe__review_replace"));
+    assert.ok(names.includes("scribe__review_get"));
+    assert.ok(names.includes("scribe__review_resolve"));
+    assert.ok(names.includes("mcp_events"));
+    assert.equal(names.includes("hub__search"), false);
+  } finally {
+    await manager.close();
+  }
+  assert.equal(uninstalled.length, 1, "closing the plan session releases its MCP registry");
+});
+
+test("the plan prompt carries the scribe review loop", () => {
+  const plain = taskAgentInstructions("BASE", {
+    id: "scribe1",
+    title: "Review the plan on the Scribe",
+    project: "pi-ui",
+    body: "",
+  });
+  assert.equal(plain.includes("scribe__review_submit"), false, "no scribe tool, no scribe block");
+  const prompt = taskAgentInstructions(
+    "BASE",
+    { id: "scribe1", title: "Review the plan on the Scribe", project: "pi-ui", body: "" },
+    { scribeEnabled: true },
+  );
+  assert.match(prompt, /scribe__review_submit/);
+  assert.match(prompt, /record the returned topic_id/);
+  assert.match(prompt, /review\.annotation/);
+  assert.match(prompt, /subscriptions\.json/);
+  assert.match(prompt, /pdf_url/);
+  assert.match(prompt, /pdftoppm or mutool/);
+  assert.match(prompt, /edit_task/);
+  assert.match(prompt, /scribe__review_replace/);
+  assert.match(prompt, /Never claim to have read ink/);
+  assert.match(prompt, /ask the operator/);
+  assert.match(prompt, /when intent is missing, treat it as revise/);
+  assert.match(prompt, /review_resolve\) \{kind: "revision", revision: n\}/);
+  assert.match(prompt, /review_resolve\) \{kind: "task", task_id/);
+  assert.match(prompt, /Never call scribe__review_resolve for approve/);
+  assert.match(prompt, /already carries resolved/);
+  assert.match(prompt, /crop_url/);
+  assert.match(prompt, /From annotation <id> page <n> \(<heading>\): <what the note asks>/);
+  const textOnly = taskAgentInstructions(
+    "BASE",
+    { id: "scribe1", title: "Review the plan on the Scribe", project: "pi-ui", body: "" },
+    { scribeEnabled: true, imagesInContext: false },
+  );
+  assert.match(textOnly, /cannot view images/);
+  assert.match(textOnly, /pdftoppm or mutool/);
+  assert.match(textOnly, /ask the operator to paste the notes/);
+});
+
+test("a review notice claims only one topic and prefers a planning task", () => {
+  const claimed = (id: string, status: Task["status"], body: string, createdAt: string) =>
+    ({
+      id,
+      title: id,
+      status,
+      parentId: null,
+      blockedBy: [],
+      createdAt,
+      completedAt: null,
+      completion: null,
+      body,
+    }) as Task;
+  const older = claimed("old", "open", "Plan body with topic_id=t_claim done.", "2026-01-01");
+  const planned = claimed("plan", "planning", "topic_id=t_claim", "2025-01-01");
+  const other = claimed("other", "open", "topic_id=t_other", "2027-01-01");
+  assert.equal(planReviewTask([older, planned, other], "t_claim")?.id, "plan");
+  assert.equal(planReviewTask([older, other], "t_claim")?.id, "old");
+  assert.equal(planReviewTask([older], "t_cla"), undefined, "a prefix does not claim");
+  assert.equal(planReviewTask([older], "t_claim_more"), undefined);
+  assert.equal(planReviewTask([other], "t_claim"), undefined);
+});
+
+test("a scribe review notice resolves its topic from topic_id or the pdf_url path", () => {
+  const notice = (data: Record<string, unknown>, eventId = "a") =>
+    `${"MCP event data follows."}\n${JSON.stringify({
+      events: [
+        {
+          server: "scribe",
+          event: { eventId, name: "review.annotation", data },
+        },
+      ],
+    })}`;
+  assert.equal(scribeReviewTopic(notice({ topic_id: "t_one", intent: "revise" })), "t_one");
+  assert.equal(
+    scribeReviewTopic(notice({ pdf_url: "https://scribe.example/topics/t_two/plan.pdf" })),
+    "t_two",
+  );
+  assert.equal(scribeReviewTopic(notice({ pdf_url: "https://scribe.example/plan.pdf" })), null);
+  const twoTopics = `${"MCP event data follows."}\n${JSON.stringify({
+    events: [
+      { server: "scribe", event: { name: "review.annotation", data: { topic_id: "t_one" } } },
+      { server: "scribe", event: { name: "review.annotation", data: { topic_id: "t_two" } } },
+    ],
+  })}`;
+  assert.equal(scribeReviewTopic(twoTopics), null, "one batch cannot claim two topics");
+  assert.equal(
+    scribeReviewTopic(
+      `${"MCP event data follows."}\n${JSON.stringify({
+        events: [{ server: "hub", event: { name: "review.annotation", data: { topic_id: "t" } } }],
+      })}`,
+    ),
+    null,
+  );
+});
+
+test("a routed review notice reaches the claiming plan session and keeps its payload", async () => {
+  let opened = 0;
+  const sessions = new Map<string, FakeSession>();
+  const manager = new TaskAgentManager({
+    dataDir: directory,
+    cwd: directory,
+    models: {} as never,
+    model: undefined,
+    store,
+    publish: () => undefined,
+    baseInstructions: "base",
+    openSession: async (taskId) => {
+      opened += 1;
+      const session = new FakeSession(taskId);
+      sessions.set(taskId, session);
+      return session;
+    },
+  });
+  const task = (
+    await store.create("Owns a scribe topic", null, [], undefined, "Plan with topic_id=t_route")
+  ).tasks.find((item) => item.title === "Owns a scribe topic");
+  assert.ok(task);
+  const envelope = (eventId: string, intent: string | undefined) =>
+    `${"MCP event data follows."}\n${JSON.stringify({
+      events: [
+        {
+          server: "scribe",
+          event: {
+            eventId,
+            name: "review.annotation",
+            data: {
+              topic_id: "t_route",
+              revision: 2,
+              pages: [{ page: 3, heading: "Requirements", crop_url: "https://x/crop.png" }],
+              ...(intent === undefined ? {} : { intent }),
+            },
+          },
+        },
+      ],
+    })}`;
+  const revise = envelope("e-revise", "revise");
+  const implement = envelope("e-implement", "implement");
+  try {
+    assert.equal(await manager.submitMcpNotice(task.id, revise), false, "no live plan pane");
+    assert.equal(opened, 0, "a routed notice never opens a closed plan pane");
+    await manager.ensure(task.id);
+    const session = sessions.get(task.id);
+    assert.ok(session);
+    assert.equal(await manager.submitMcpNotice(task.id, revise), true);
+    assert.equal(await manager.submitMcpNotice(task.id, implement), true);
+    assert.deepEqual(
+      session.mcpNotices.map((text) => scribeReviewTopic(text)),
+      ["t_route", "t_route"],
+    );
+    assert.match(session.mcpNotices[0] ?? "", /"intent":"revise"/);
+    assert.match(session.mcpNotices[1] ?? "", /"pages":\[\{/);
+    assert.match(session.mcpNotices[1] ?? "", /"intent":"implement"/);
+  } finally {
+    await manager.remove(task.id);
+    await store.remove(task.id);
+    await manager.close();
+  }
+});
+
+test("a routed scribe review is one system chip through the shared builder and snapshot", async () => {
+  const text = `${"MCP event data follows."}\n${JSON.stringify({
+    events: [
+      {
+        server: "scribe",
+        event: {
+          eventId: "chip-1",
+          name: "review.annotation",
+          data: {
+            topic_id: "t_chip",
+            revision: 3,
+            intent: "implement",
+            pages: [{ page: 2, heading: "Problem", crop_url: "https://x/2.png" }],
+          },
+        },
+      },
+    ],
+  })}`;
+  const entry = {
+    id: 1,
+    conversationId: 1,
+    kind: MCP_NOTICE_ENTRY_KIND,
+    data: {
+      noticeId: "review-chip",
+      key: "review-chip",
+      text,
+      at: "2026-01-01T00:00:00.000Z",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    },
+  } as unknown as EntryRecord;
+  const built = buildTranscript([entry]);
+  assert.equal(built.messages.length, 1);
+  assert.equal(built.messages[0]?.role, "system");
+  const builtNotice = built.messages[0]?.notice;
+  if (builtNotice === undefined || builtNotice.kind !== "mcp" || !("summary" in builtNotice)) {
+    throw new Error("the routed review is not an MCP notice");
+  }
+  assert.equal(builtNotice.summary, "Plan review");
+  assert.equal(
+    built.messages.some((message) => message.role === "user"),
+    false,
+  );
+  assert.equal(built.activity.length, 0);
+
+  const conversation = new HeldPlanConversation([entry]);
+  const session = new DurableTaskAgentSession("taskreview", {} as never, conversation as never);
+  const snapshot = await session.snapshot();
+  assert.equal(snapshot.messages.length, 1);
+  assert.equal(snapshot.messages[0]?.role, "system");
+  const snapshotNotice = snapshot.messages[0]?.notice;
+  if (
+    snapshotNotice === undefined ||
+    snapshotNotice.kind !== "mcp" ||
+    !("summary" in snapshotNotice)
+  ) {
+    throw new Error("the snapshot dropped the review chip");
+  }
+  assert.equal(snapshotNotice.summary, "Plan review");
+  assert.equal(
+    snapshot.messages.filter((message) => message.role === "user").length,
+    0,
+    "the routed review is a chip, never a user bubble",
+  );
 });
 
 test("a plan job notice never opens a session, and reaches a live one", async () => {
@@ -864,13 +1198,24 @@ test("the plan prompt fixes the body shape, Gherkin and architecture rules", () 
     project: "pi-ui",
     body: "Plan it.",
   });
-  const headings = ["## Goal", "## Requirements", "## Scenarios", "## Architecture"];
+  const headings = [
+    "## Problem",
+    "## Rationale",
+    "## Solution",
+    "## Goal",
+    "## Requirements",
+    "## Scenarios",
+    "## Architecture",
+  ];
   for (const heading of headings) assert.match(prompt, new RegExp(heading));
   const order = headings.map((heading) => prompt.indexOf(heading));
   assert.deepEqual(
     order,
     [...order].sort((a, b) => a - b),
   );
+  for (const section of ["Problem", "Rationale", "Solution"]) {
+    assert.match(prompt, new RegExp(`\\*\\*${section}\\*\\*[^\\n]*one line`));
+  }
   assert.match(prompt, /one sentence/);
   assert.match(prompt, /\*\.feature/);
   assert.match(prompt, /gherkin/);
@@ -883,7 +1228,7 @@ test("the plan prompt fixes the body shape, Gherkin and architecture rules", () 
     prompt.indexOf("Current task:"),
   );
   assert.ok(shape.length > 0, "the body-shape block is missing");
-  assert.ok(shape.length <= 2_000, `the body-shape block costs ${shape.length} characters`);
+  assert.ok(shape.length <= 2_600, `the body-shape block costs ${shape.length} characters`);
 });
 
 test("the plan prompt asks for a name only while the draft is a proposal placeholder", () => {
@@ -1036,7 +1381,9 @@ test("the planning agent's propose_task creates a planning draft and starts its 
       return session;
     },
   });
-  const prompt = `Follow up the ledger ${Date.now()}`;
+  const criterion =
+    "From annotation a1 page 3 (Requirements): Keep the ledger cursor stable across a restart.";
+  const prompt = `Follow up the ledger ${Date.now()}\n\n## Requirements\n\n1. ${criterion}`;
   const result = await manager
     .proposeTool()
     .execute({ prompt, project: "pi-ui" } as never, {} as never, {} as never);
@@ -1049,6 +1396,7 @@ test("the planning agent's propose_task creates a planning draft and starts its 
   assert.equal(draft.title, `Proposed ${draft.id}`);
   assert.equal(draft.status, "planning");
   assert.equal(draft.body, prompt);
+  assert.match(draft.body, /^1\. From annotation a1 page 3 \(Requirements\): /m);
   assert.equal(draft.project, "pi-ui");
   assert.equal(draft.createdBy, "agent");
   assert.equal(draft.rationale, undefined);
@@ -1150,6 +1498,7 @@ class FakeSession implements TaskAgentSession {
   attachments: string[][] = [];
   instructions: string[] = [];
   jobNotices: string[] = [];
+  mcpNotices: string[] = [];
   readonly hub = new StreamHub();
   run: RunState = "idle";
 
@@ -1189,6 +1538,10 @@ class FakeSession implements TaskAgentSession {
 
   async submitJobNotice(text: string) {
     this.jobNotices.push(text);
+  }
+
+  async submitMcpNotice(text: string) {
+    this.mcpNotices.push(text);
   }
 
   async stop() {

@@ -9,7 +9,12 @@ import type {
   SubmitMessageResponse,
   UsageSummary,
 } from "../shared/types";
-import { subscribeTaskChatEvents, subscribeTaskChatLiveness } from "./task-chat-events";
+import {
+  type StreamHealthSignal,
+  subscribeStreamHealth,
+  subscribeTaskChatEvents,
+  subscribeTaskChatLiveness,
+} from "./task-chat-events";
 import type { ChatTransport, QueueMutation, TransportSendResult } from "./use-chat";
 import { useChat } from "./use-chat";
 
@@ -86,6 +91,18 @@ function createTaskStream(taskId: string): EventSource {
     const event = { type, data: JSON.stringify(data) } as MessageEvent<string>;
     for (const listener of listeners.get(type)?.values() ?? []) listener(event);
   };
+  const applyHealth = (health: StreamHealthSignal) => {
+    if (closed) return;
+    if (health.healthy) {
+      if ((shim as { readyState: number }).readyState === 1) return;
+      (shim as { readyState: number }).readyState = 1;
+      shim.onopen?.call(shim, new Event("open"));
+      return;
+    }
+    if ((shim as { readyState: number }).readyState === 2) return;
+    (shim as { readyState: number }).readyState = 2;
+    shim.onerror?.call(shim, new Event("error"));
+  };
   const shim = {
     CONNECTING: 0,
     OPEN: 1,
@@ -117,6 +134,7 @@ function createTaskStream(taskId: string): EventSource {
       closed = true;
       stopFrames();
       stopLiveness();
+      stopHealth();
       (shim as { readyState: number }).readyState = 2;
     },
   } as unknown as EventSource;
@@ -127,6 +145,7 @@ function createTaskStream(taskId: string): EventSource {
   // `useChat` has registered its listener on the opening microtask.
   let opening = true;
   let firstLiveness: unknown;
+  let firstHealth: StreamHealthSignal | undefined;
   const stopLiveness = subscribeTaskChatLiveness((data) => {
     if (opening) {
       firstLiveness = data;
@@ -134,12 +153,20 @@ function createTaskStream(taskId: string): EventSource {
     }
     if (!closed) dispatch("liveness", data);
   });
+  const stopHealth = subscribeStreamHealth((health) => {
+    if (opening) {
+      firstHealth = health;
+      return;
+    }
+    applyHealth(health);
+  });
   queueMicrotask(() => {
     if (closed) return;
     opening = false;
     (shim as { readyState: number }).readyState = 1;
     shim.onopen?.call(shim, new Event("open"));
     if (firstLiveness !== undefined) dispatch("liveness", firstLiveness);
+    if (firstHealth !== undefined) applyHealth(firstHealth);
   });
   return shim;
 }
@@ -263,7 +290,7 @@ function createTaskTransport(taskId: string): ChatTransport {
 export function useTaskChat(taskId: string, closed: boolean) {
   const [error, setError] = useState<string | null>(null);
   const transport = useMemo(() => createTaskTransport(taskId), [taskId]);
-  const chat = useChat({ transport, publishLiveness: false });
+  const chat = useChat({ transport, publishLiveness: false, superviseStream: false });
   const { dismissRunError } = chat;
 
   const send = useCallback(
