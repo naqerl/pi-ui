@@ -206,6 +206,7 @@ const delegates = new DelegateManager({
   models: catalog.runtime,
   model: catalog.model,
   jobs,
+  bili,
 });
 await delegates.load();
 const memory = new MemoryStore(resolve(dataDir, "memory"));
@@ -219,7 +220,9 @@ Draw a diagram into the chat with draw_diagram (Mermaid source) and revise it la
 
 Long-running shell commands (builds, test suites, servers) can run in the background with job_start; list them with job_list, read their output with job_output (like read, by job id and 1-indexed line offset), and stop one with job_cancel. When a job ends on its own you receive a message with its exit status and last output, so you do not need to poll.
 
-For local work that is not a zeroshot job (config, files, host commands), hand it to a sub-agent with acp_delegate. Put the whole brief in the prompt; the sub-agent cannot see this chat. The call returns a run id and the work continues after it. End your turn. A chip arrives when that turn finishes. To give the same sub-agent a follow-up, call acp_delegate_continue with that run id. Do not start a second sub-agent to continue the first, and do not poll or wait. acp_delegate_cancel stops the current turn and leaves the session in place.
+You are the operator's chat, not the worker. Answer a question, a lookup or a short explanation directly in a line or two. Hand anything that edits files, runs a build, test or host command, or would outlive a short exchange to acp_delegate in the same turn, naming what finished looks like in its deliverable. Never wait, poll or redo a sub-agent's work by hand.
+
+acp_delegate takes context "inherit" (the default) or "brief". "inherit" starts the sub-agent from this chat's own conversation up to the operator's last request, so the prompt can be one line; "brief" starts blind, so its prompt must be a self-contained brief: goal, deliverable, where, done when, report. The call returns a run id and the work continues after it. End your turn. A chip arrives when that turn finishes. To give the same sub-agent a follow-up, call acp_delegate_continue with that run id; it keeps the mode and does not re-inherit. Do not start a second sub-agent to continue the first, and do not poll or wait. acp_delegate_cancel stops the current turn and leaves the session in place. A sub-agent whose report opens with BLOCKED: is handing a question back; relay it in one line instead of re-deriving the situation.
 
 The dashboard page (the Stats tab, left of chat) is yours to arrange for the user: dashboard_get shows it, dashboard_upsert adds or changes a widget (built-in pi-ui stats, a poll script that fetches JSON, or data you push with dashboard_push), dashboard_remove deletes one and dashboard_layout places them. Widgets only display data. Poll scripts read secrets from env; never put a token in a widget.`;
 async function buildChatBaseInstructions(): Promise<string> {
@@ -583,6 +586,7 @@ jobs.setQuietNotifier((job, tail) => {
     console.error(`[pi] background job ${job.id} notice failed`, error);
   });
 });
+delegates.setContextSource(() => chat.delegateContext());
 delegates.setNotifier((text) => chat.submitDelegateNotice(text));
 delegates.restartInterrupted();
 await delegates.flushBootNotices();

@@ -18,10 +18,20 @@ function failure(error: unknown): ToolExecutionResult {
   );
 }
 
+function inheritedLine(run: Awaited<ReturnType<DelegateManager["start"]>>): string {
+  if (run.context === "brief") {
+    return "Context: brief (blind start, no inherited entries, no engine tools).";
+  }
+  const engine = run.engine ?? "cold";
+  const reason = run.engineReason === undefined ? "" : ` (${run.engineReason})`;
+  return `Context: inherit (${run.inheritedEntries ?? 0} entries, ${run.inheritedCharacters ?? 0} characters; engine ${engine}${reason}).`;
+}
+
 function started(run: Awaited<ReturnType<DelegateManager["start"]>>): string {
   return [
     `Sub-agent \`${run.id}\` is ${run.status}.`,
-    `Prompt: ${run.taskFirstLine}`,
+    `${run.deliverable === undefined ? `Prompt: ${run.taskFirstLine}` : `Deliverable: ${run.deliverable}`}`,
+    inheritedLine(run),
     `Result: ${run.resultPath}`,
     `Activity: ${run.activityPath}`,
     "It keeps running after this call. End your turn. A chip arrives when it finishes. Do not poll or wait.",
@@ -36,17 +46,33 @@ export function createAcpDelegateTools(manager: DelegateManager): ToolRegistrati
   return [
     defineTool({
       name: "acp_delegate",
-      description: `Hand local work that is not a zeroshot job (config, files, host commands) to a sub-agent and return immediately.
+      description: `Hand work that is not a zeroshot job to a sub-agent and return immediately. Route edits, builds, tests, host commands and anything longer than a short exchange here instead of doing it in this chat.
 
-The sub-agent cannot see this chat, so put every path, goal, and constraint in the prompt. It has read, bash, edit, write, job_list, job_output, and job_cancel. ${TIMED_BASH_DESCRIPTION}
+With context "inherit" (the default) the sub-agent starts from this chat's own conversation up to the operator's last request, so it already knows the goal and the paths that were read. With context "brief" it starts blind, and the prompt must be a self-contained brief: goal, deliverable, where, done when, report.
 
-The call returns a run id. The work continues after it, for as long as the turn takes. End your turn. A chip arrives when the turn finishes. Do not poll and do not wait. Extra prompts queue when ${MAX_CONCURRENT_DELEGATES} sub-agents are already running.
+The sub-agent has read, bash, edit, write, job_list, job_output, and job_cancel. ${TIMED_BASH_DESCRIPTION}
+
+The call returns a run id and reports how much context was inherited and whether the engine conversation was forked. The work continues after it. End your turn. A chip arrives when the turn finishes. Do not poll and do not wait. Extra prompts queue when ${MAX_CONCURRENT_DELEGATES} sub-agents are already running.
 
 To give the same sub-agent a follow-up, call acp_delegate_continue with the run id. Do not start a second sub-agent to continue the first.`,
       parameters: Type.Object({
         prompt: Type.String({
-          description: "The whole brief. Must be non-empty. The sub-agent cannot see this chat.",
+          description:
+            "The request. With inherit it can be one line because the sub-agent sees this chat. With brief it is the whole self-contained brief. Must be non-empty.",
         }),
+        context: Type.Optional(
+          Type.String({
+            enum: ["inherit", "brief"],
+            description:
+              "inherit (default) starts from this chat's conversation up to the operator's last request; brief starts blind.",
+          }),
+        ),
+        deliverable: Type.Optional(
+          Type.String({
+            description:
+              "One line describing what finished looks like. Shown in the chip and the subagent sheet.",
+          }),
+        ),
         cwd: Type.Optional(
           Type.String({
             description: "Working directory for the sub-agent. Default: the project directory.",
@@ -57,6 +83,10 @@ To give the same sub-agent a follow-up, call acp_delegate_continue with the run 
         try {
           const run = await manager.start({
             prompt: args.prompt,
+            ...(args.context === "brief" || args.context === "inherit"
+              ? { context: args.context }
+              : {}),
+            ...(args.deliverable === undefined ? {} : { deliverable: args.deliverable }),
             ...(args.cwd === undefined ? {} : { cwd: args.cwd }),
           });
           return text(started(run));
