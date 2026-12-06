@@ -1,5 +1,6 @@
 local api = require("api")
 local document = require("document")
+local framelog = require("framelog")
 local render = require("render")
 local screens = require("screens")
 local Device = require("device")
@@ -260,11 +261,17 @@ function Client:init()
     self.timers = {}
     self.lines = {}
     self.plots = {}
+    self.aborted = false
     self.chart_buffers = self.plugin.chart_buffers
     self.chart_order = self.plugin.chart_order
     self.api = api.new { base_url = self.plugin.settings.base_url }
     self.font_size = self.plugin.settings.font_size
     self.chart_height = self.plugin.settings.chart_height
+    local logger_loaded, logger = pcall(require, "logger")
+    self.framelog = framelog.new {
+        path = DataStorage:getDataDir() .. "/pi-plugin.log",
+        logger = logger_loaded and logger or nil,
+    }
     self.controller = screens.create {
         api = self.api,
         paint = function(lines, paint_options)
@@ -293,6 +300,13 @@ function Client:init()
             UIManager:unschedule(callback)
         end,
         timers = self.timers,
+        log = self.framelog,
+        now = function()
+            return self.framelog:now()
+        end,
+        on_fatal = function()
+            self:abort()
+        end,
         interval = self.plugin.settings.poll_interval,
         width = Screen:getWidth(),
         wrap_width = math.floor(Screen:getWidth() / math.max(self.font_size, 1)),
@@ -332,8 +346,23 @@ function Client:update()
     if self.text_widget ~= nil then
         self.text_widget:free()
     end
-    local text_height = math.max(self.dimen.h - 2 * Size.padding.large - chart_total,
-        self.font_size * 3)
+    if self.header_widget ~= nil then
+        self.header_widget:free()
+    end
+    local header_height = math.floor(self.font_size * 1.4)
+    self.header_height = header_height
+    local screen_name = self.controller and self.controller.name or "pi"
+    self.header_text = "back · pi · " .. tostring(screen_name)
+    self.header_widget = TextBoxWidget:new {
+        text = self.header_text,
+        face = Font:getFace("cfont", self.font_size),
+        width = self.dimen.w - 2 * Size.padding.large,
+        height = header_height,
+    }
+    local text_height = math.max(
+        self.dimen.h - 2 * Size.padding.large - chart_total - header_height,
+        self.font_size * 3
+    )
     self.text_widget = TextBoxWidget:new {
         text = table.concat(self.lines, "\n"),
         face = Font:getFace("cfont", self.font_size),
@@ -342,6 +371,7 @@ function Client:update()
     }
     local VerticalGroup = require("ui/widget/verticalgroup")
     local group = VerticalGroup:new { align = "left" }
+    group[#group + 1] = self.header_widget
     group[#group + 1] = self.text_widget
     for _, key in ipairs(self.chart_order) do
         if key:sub(1, #prefix) == prefix then
@@ -404,6 +434,7 @@ function Client:paintChart(plot, options)
     end
     self.chart_buffers[key] = { buffer = buffer, title = plot.title, height = height }
     self:update()
+    return buffer
 end
 
 function Client:refreshDirty(mode, region)
@@ -458,7 +489,7 @@ function Client:open_document(task)
     return { ok = true, no_refresh = true }
 end
 
-function Client:runAction(action)
+function Client.runActionInner(self, action)
     if action.id == "open_task" then
         self.plugin:showInput("Task id (4 characters)", "", function(value)
             if value == nil or value == "" then
@@ -492,7 +523,7 @@ function Client:runAction(action)
     self.controller:act(action.id)
 end
 
-function Client:showQuestionActions()
+function Client.showQuestionActionsInner(self)
     local task
     local data = self.controller.data
     local tasks = type(data) == "table" and data.tasks or nil
@@ -513,7 +544,7 @@ function Client:showQuestionActions()
     self:collectAnswers(task, 1, {})
 end
 
-function Client:collectAnswers(task, index, selections)
+function Client.collectAnswersInner(self, task, index, selections)
     local question = (task.questions.questions or {})[index]
     if question == nil then
         local answers, problem = screens.build_answers(task.questions, selections)
@@ -543,7 +574,7 @@ function Client:collectAnswers(task, index, selections)
         and selections[question.id].values or {})
 end
 
-function Client:showChoiceDialog(task, index, selections, selected)
+function Client.showChoiceDialogInner(self, task, index, selections, selected)
     local question = (task.questions.questions or {})[index]
     local ButtonDialog = require("ui/widget/buttondialog")
     local chosen = {}
@@ -625,7 +656,7 @@ function Client:taskRefActions()
     return actions
 end
 
-function Client:showActions()
+function Client.showActionsInner(self)
     local actions = self.controller:actions()
     local ButtonDialog = require("ui/widget/buttondialog")
     local dialog
@@ -676,12 +707,95 @@ function Client:onPageUp()
     end
 end
 
-function Client:onTap()
+function Client.onTapInner(self, _arg, ges)
+    local position = type(ges) == "table" and ges.pos or nil
+    if position ~= nil and tonumber(position.y) ~= nil
+        and position.y <= (self.header_height or 0) then
+        self:goBack()
+        return true
+    end
     self:showActions()
+    return true
+end
+
+function Client.onBackInner(self)
+    return self:goBack()
+end
+
+function Client.goBackInner(self)
+    if self.controller:back() then
+        return true
+    end
+    UIManager:close(self)
+    return true
+end
+
+local function guarded_call(client, handler, ...)
+    local called, first, second = pcall(handler, client, ...)
+    if not called then
+        return client.controller:abort(first)
+    end
+    return first, second
+end
+
+function Client:runAction(action)
+    return guarded_call(self, Client.runActionInner, action)
+end
+
+function Client:showQuestionActions()
+    return guarded_call(self, Client.showQuestionActionsInner)
+end
+
+function Client:collectAnswers(task, index, selections)
+    return guarded_call(self, Client.collectAnswersInner, task, index, selections)
+end
+
+function Client:showChoiceDialog(task, index, selections, selected)
+    return guarded_call(self, Client.showChoiceDialogInner, task, index, selections, selected)
+end
+
+function Client:showActions()
+    return guarded_call(self, Client.showActionsInner)
+end
+
+function Client:onTap(arg, ges)
+    return guarded_call(self, Client.onTapInner, arg, ges)
+end
+
+function Client:onBack()
+    return guarded_call(self, Client.onBackInner)
+end
+
+function Client:goBack()
+    return guarded_call(self, Client.goBackInner)
+end
+
+function Client:abort()
+    if self.aborted then
+        return
+    end
+    self.aborted = true
+    if self.plugin ~= nil then
+        self.plugin.client = nil
+    end
+    UIManager:close(self)
+    InfoMessage:new { text = "pi closed after an error" }:show()
 end
 
 function Client:onCloseWidget()
     self.controller:close()
+    self.api:close()
+    if self.text_widget ~= nil then
+        self.text_widget:free()
+        self.text_widget = nil
+    end
+    if self.header_widget ~= nil then
+        self.header_widget:free()
+        self.header_widget = nil
+    end
+    if self.framelog ~= nil then
+        self.framelog:close()
+    end
     self.plugin.client = nil
     UIManager:setDirty(nil, "full")
 end

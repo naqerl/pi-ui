@@ -290,5 +290,148 @@ return {
                 h.eq(plugin.client.controller.name, "activity")
             end,
         },
+        {
+            name = "a stalled transport paints a timeout and the client stays usable",
+            run = function()
+                h.transport = function(options)
+                    h.transport_options = options
+                    return nil, "timeout"
+                end
+                local plugin = new_plugin()
+                plugin:openClient("home")
+                local client = plugin.client
+                h.truthy(client, "the client was not created")
+                h.eq(client.controller.error, "timeout")
+                h.contains(client.controller.lines, "error: timeout")
+                h.eq(h.transport_options.timeout, require("api").REQUEST_TIMEOUT)
+                h.transport = h.default_transport
+                h.active_server:route("GET", "/api/state", { data = h.snapshot() })
+                h.truthy(client:open("home"))
+                h.not_contains(client.controller.lines, "error: timeout")
+            end,
+        },
+        {
+            name = "a raising render closes the client, unwinds the stack and names the screen",
+            run = function()
+                local server = h.active_server
+                server:route("GET", "/api/state", { data = h.snapshot() })
+                local plugin = new_plugin()
+                plugin:openClient("home")
+                local client = plugin.client
+                client.controller.registry.broken = {
+                    title = "broken",
+                    fetch = function(api_client)
+                        return api_client:state()
+                    end,
+                    render = function()
+                        error("render exploded")
+                    end,
+                    live = function()
+                        return false
+                    end,
+                    actions = function()
+                        return {}
+                    end,
+                }
+                h.truthy(#client.controller.stack >= 0)
+                local opened = client:open("broken")
+                h.eq(opened, false)
+                h.eq(plugin.client, nil)
+                h.eq(#h.ui_closed, 1)
+                h.eq(h.ui_closed[1], client)
+                h.truthy(client.controller.closed, "the controller did not close")
+                h.eq(#client.controller.stack, 0)
+                h.eq(#client.controller.timers, 0)
+                h.contains(h.log_lines, "pi abort screen=broken")
+            end,
+        },
+        {
+            name = "the header names the screen and its band goes back to the reader",
+            run = function()
+                local server = h.active_server
+                server:route("GET", "/api/state", { data = h.snapshot() })
+                local plugin = new_plugin()
+                plugin:openClient("home")
+                local client = plugin.client
+                h.eq(client.header_text, "back · pi · home")
+                h.eq(client[1][1], client.header_widget)
+                h.truthy(client:open("chat"))
+                h.eq(client.header_text, "back · pi · chat")
+                h.truthy(client:onTap(nil, { pos = { x = 4, y = 1 } }))
+                h.eq(client.controller.name, "home")
+                h.eq(client.header_text, "back · pi · home")
+                h.truthy(client:onBack())
+                h.eq(#h.ui_closed, 1)
+                h.eq(h.ui_closed[1], client)
+            end,
+        },
+        {
+            name = "three chat frames leave exactly three frame lines",
+            run = function()
+                local server = h.active_server
+                local snapshot = h.snapshot()
+                server:route("GET", "/api/state", function()
+                    return h.json.encode(snapshot), 200
+                end)
+                local plugin = new_plugin()
+                plugin:openClient("chat")
+                local client = plugin.client
+                snapshot.messages[1].text = "frame two"
+                client.controller:refresh()
+                snapshot.messages[1].text = "frame three"
+                client.controller:refresh()
+                local frames = {}
+                for _, line in ipairs(h.log_lines) do
+                    if line:find("^pi frame ") ~= nil then
+                        frames[#frames + 1] = line
+                    end
+                end
+                h.eq(#frames, 3)
+                h.truthy(frames[3]:match("^pi frame screen=chat n=3 paint_ms=%d+ payload_bytes=%d+ at=%d+$"))
+            end,
+        },
+        {
+            name = "closing the client empties the poll and its callback makes no request",
+            run = function()
+                local server = h.active_server
+                server:route("GET", "/api/state", { data = h.snapshot() })
+                local plugin = new_plugin()
+                plugin:openClient("chat")
+                local client = plugin.client
+                h.eq(#client.timers, 1)
+                h.eq(#h.scheduled, 1)
+                local callback = h.scheduled[1].callback
+                local requests = #server.requests
+                client:onCloseWidget()
+                h.eq(plugin.client, nil)
+                h.eq(#client.timers, 0)
+                h.eq(#client.controller.timers, 0)
+                h.eq(#h.scheduled, 0)
+                callback()
+                h.eq(#server.requests, requests)
+            end,
+        },
+        {
+            name = "a raising action on a tap closes the client and empties the stack",
+            run = function()
+                local server = h.active_server
+                server:route("GET", "/api/state", { data = h.snapshot() })
+                local plugin = new_plugin()
+                plugin:openClient("home")
+                local client = plugin.client
+                h.truthy(client:open("chat"))
+                h.truthy(#client.controller.stack >= 1, "the back stack was not populated")
+                client.controller.actions = function()
+                    error("actions exploded")
+                end
+                client:onTap(nil, { pos = { x = 4, y = 40 } })
+                h.eq(plugin.client, nil)
+                h.eq(#h.ui_closed, 1)
+                h.eq(h.ui_closed[1], client)
+                h.eq(#client.controller.stack, 0)
+                h.eq(#client.controller.timers, 0)
+                h.contains(h.log_lines, "pi abort screen=chat")
+            end,
+        },
     },
 }

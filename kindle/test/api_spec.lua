@@ -196,5 +196,48 @@ return {
                 h.eq(shallow.level, 0)
             end,
         },
+        {
+            name = "a request is bounded in time and keeps the transport timeout untouched",
+            run = function()
+                local server = h.active_server
+                server:route("GET", "/api/state", { data = { run = "idle" } })
+                local transport = require("socket.http")
+                local transport_timeout = transport.TIMEOUT
+                h.eq(api.CONNECT_TIMEOUT, 5)
+                h.eq(api.REQUEST_TIMEOUT, 15)
+                h.eq(api.MAX_RESPONSE_BYTES, 4 * 1024 * 1024)
+                local result = client():state()
+                h.truthy(result.ok, tostring(result.error))
+                local options = h.transport_options
+                h.eq(options.timeout, api.REQUEST_TIMEOUT)
+                h.eq(type(options.create), "function")
+                local connection = options.create()
+                h.truthy(connection, "the connect factory returned no socket")
+                h.eq(connection.timeout, api.CONNECT_TIMEOUT)
+                h.eq(transport.TIMEOUT, transport_timeout)
+            end,
+        },
+        {
+            name = "a transport timeout becomes timeout and an oversized body is refused",
+            run = function()
+                h.transport = function(options)
+                    h.transport_options = options
+                    return nil, "timeout"
+                end
+                local stalled = client():state()
+                h.eq(stalled.ok, false)
+                h.eq(stalled.error, "timeout")
+                h.eq(h.transport_options.timeout, api.REQUEST_TIMEOUT)
+                h.transport = h.default_transport
+                local server = h.active_server
+                server:route("GET", "/api/state", {
+                    body = string.rep("x", api.MAX_RESPONSE_BYTES + 1),
+                })
+                local oversized = client():state()
+                h.eq(oversized.ok, false)
+                h.eq(oversized.error, "response too large")
+                h.eq(#server.requests, 1)
+            end,
+        },
     },
 }

@@ -1,4 +1,5 @@
 local api_module = require("api")
+local chart_module = require("chart")
 local render = require("render")
 
 local screens = {}
@@ -803,6 +804,11 @@ function screens.create(options)
         schedule = settings.schedule or function() end,
         unschedule = settings.unschedule or function() end,
         timers = settings.timers or {},
+        log = settings.log,
+        now = settings.now or function()
+            return os.time()
+        end,
+        on_fatal = settings.on_fatal or function() end,
         interval = tonumber(settings.interval) or screens.STATE_POLL_SECONDS,
         width = settings.width,
         wrap_width = tonumber(settings.wrap_width) or settings.width,
@@ -810,6 +816,10 @@ function screens.create(options)
         chart_height = tonumber(settings.chart_height) or 120,
         line_height = tonumber(settings.line_height) or 20,
         registry = settings.registry or screens.registry,
+        stack = {},
+        frame_count = 0,
+        chart_payload = {},
+        aborted = false,
     }
     self.paint_count = 0
     self.chart_paint_count = 0
@@ -819,13 +829,13 @@ end
 
 function controller:stop_timer()
     if self.timers == nil then
-        self.timers = {}
         return
     end
-    for _, callback in ipairs(self.timers) do
+    for index = #self.timers, 1, -1 do
+        local callback = self.timers[index]
+        self.timers[index] = nil
         self.unschedule(callback)
     end
-    self.timers = {}
 end
 
 function controller:arm()
@@ -837,15 +847,16 @@ function controller:arm()
         self:stop_timer()
         return
     end
-    if self.timers == nil then
-        self.timers = {}
-    end
     if #self.timers > 0 then
         return
     end
     local callback
     callback = function()
-        self.timers = {}
+        for index = #self.timers, 1, -1 do
+            if self.timers[index] == callback then
+                table.remove(self.timers, index)
+            end
+        end
         self.unschedule(callback)
         if self.closed then
             return
@@ -858,11 +869,16 @@ end
 
 function controller:paint_result(rendered, mode, region)
     self.paint_count = self.paint_count + 1
-    self.paint(rendered.lines, {
+    self.frame_count = self.frame_count + 1
+    local started = self.now()
+    local painted, paint_error = pcall(self.paint, rendered.lines, {
         mode = mode,
         region = region,
         title = self.screen and self.screen.title or "",
     })
+    if not painted then
+        return self:abort(paint_error)
+    end
     local next_digests = {}
     local plot_keys = {}
     local chart_painted = false
@@ -877,11 +893,36 @@ function controller:paint_result(rendered, mode, region)
             self.chart_paint_count = self.chart_paint_count + 1
             chart_painted = true
             plot.screen_key = key
-            self.paint_chart(plot, {
+            local chart_called, buffer = pcall(self.paint_chart, plot, {
                 mode = mode,
                 width = self.width,
                 height = self.chart_height,
             })
+            if not chart_called then
+                return self:abort(buffer)
+            end
+            local measured = chart_module.payload_bytes(buffer)
+            if measured == 0 then
+                measured = chart_module.payload_bytes({
+                    width = self.width,
+                    height = self.chart_height,
+                })
+            end
+            self.chart_payload[key] = measured
+        elseif self.chart_payload[key] == nil then
+            self.chart_payload[key] = chart_module.payload_bytes({
+                width = self.width,
+                height = self.chart_height,
+            })
+        end
+    end
+    local live_keys = {}
+    for _, key in ipairs(plot_keys) do
+        live_keys[key] = true
+    end
+    for key in pairs(self.chart_payload) do
+        if not live_keys[key] then
+            self.chart_payload[key] = nil
         end
     end
     for key, digest in pairs(next_digests) do
@@ -935,15 +976,33 @@ function controller:paint_result(rendered, mode, region)
     self.chart_band = current_band
     self.chart_plot_count = #(rendered.plots or {})
     self.chart_total_height = total_chart_height
-    self.set_dirty(mode, region)
+    local dirtied, dirty_error = pcall(self.set_dirty, mode, region)
+    if not dirtied then
+        return self:abort(dirty_error)
+    end
+    local payload_bytes = #table.concat(rendered.lines or {}, "\n")
+    for _, key in ipairs(plot_keys) do
+        payload_bytes = payload_bytes + (self.chart_payload[key] or 0)
+    end
+    if self.log ~= nil then
+        pcall(self.log.frame, self.log, self.name, self.frame_count, started, payload_bytes)
+    end
+    return true
 end
 
 function controller:open(name, params)
+    return self:open_screen(name, params, true)
+end
+
+function controller:open_screen(name, params, push)
     local screen = self.registry[name]
     if screen == nil then
         return false, "Unknown screen"
     end
     self:stop_timer()
+    if push and self.name ~= nil then
+        self.stack[#self.stack + 1] = { name = self.name, params = self.params }
+    end
     self.closed = false
     self.name = name
     self.params = params or {}
@@ -953,20 +1012,34 @@ function controller:open(name, params)
     self.lines = {}
     self.plots = {}
     self.digest = nil
-    local result = screen.fetch(self.api, self.params)
+    local fetched, result = pcall(screen.fetch, self.api, self.params)
+    if not fetched then
+        return self:abort(result)
+    end
+    if type(result) ~= "table" then
+        return self:abort("Screen fetch returned no result")
+    end
     if not result.ok then
         self.error = result.error or "Request failed"
         self.lines = { screen.title or name, "", "error: " .. tostring(self.error) }
-        self:paint_result({ lines = self.lines, plots = {} }, "full", nil)
+        if not self:paint_result({ lines = self.lines, plots = {} }, "full", nil) then
+            return false, "client closed"
+        end
         self:arm()
         return false, self.error
     end
     self.data = result.data
-    local rendered = normalize(screen.render(self.data, self.wrap_width, self.params))
+    local rendered_ok, rendered = pcall(screen.render, self.data, self.wrap_width, self.params)
+    if not rendered_ok then
+        return self:abort(rendered)
+    end
+    rendered = normalize(rendered)
     self.lines = rendered.lines
     self.plots = rendered.plots
     self.digest = screens.screen_digest(rendered, self.chart_height)
-    self:paint_result(rendered, "full", nil)
+    if not self:paint_result(rendered, "full", nil) then
+        return false, "client closed"
+    end
     self:arm()
     return true
 end
@@ -975,15 +1048,23 @@ function controller:refresh()
     if self.screen == nil then
         return false
     end
-    local result = self.screen.fetch(self.api, self.params)
+    local fetched, result = pcall(self.screen.fetch, self.api, self.params)
+    if not fetched then
+        return self:abort(result)
+    end
+    if type(result) ~= "table" then
+        return self:abort("Screen fetch returned no result")
+    end
     if not result.ok then
         local message = result.error or "Request failed"
         if self.error ~= message then
             local previous = self.lines
             self.error = message
             self.lines = append_error(previous, message)
-            self:paint_result({ lines = self.lines, plots = self.plots }, "partial",
-                screens.diff_region(previous, self.lines, self.line_height, self.width))
+            if not self:paint_result({ lines = self.lines, plots = self.plots }, "partial",
+                screens.diff_region(previous, self.lines, self.line_height, self.width)) then
+                return false, "client closed"
+            end
         end
         self:stop_timer()
         return false
@@ -992,14 +1073,20 @@ function controller:refresh()
     local previous_error = self.error
     self.error = nil
     self.data = result.data
-    local rendered = normalize(self.screen.render(self.data, self.wrap_width, self.params))
+    local rendered_ok, rendered = pcall(self.screen.render, self.data, self.wrap_width, self.params)
+    if not rendered_ok then
+        return self:abort(rendered)
+    end
+    rendered = normalize(rendered)
     local digest = screens.screen_digest(rendered, self.chart_height)
     if digest ~= self.digest or previous_error ~= nil then
         self.lines = rendered.lines
         self.plots = rendered.plots
         self.digest = digest
-        self:paint_result(rendered, "partial",
-            screens.diff_region(previous_lines, self.lines, self.line_height, self.width))
+        if not self:paint_result(rendered, "partial",
+            screens.diff_region(previous_lines, self.lines, self.line_height, self.width)) then
+            return false, "client closed"
+        end
     end
     self:arm()
     return true
@@ -1012,7 +1099,7 @@ function controller:actions()
     return self.screen.actions(self.data, self.params)
 end
 
-function controller:act(action_id, arg)
+local function run_action(self, action_id, arg)
     if self.screen == nil then
         return false, "No screen"
     end
@@ -1039,8 +1126,10 @@ function controller:act(action_id, arg)
             local previous = self.lines
             self.error = message
             self.lines = append_error(previous, message)
-            self:paint_result({ lines = self.lines, plots = self.plots }, "partial",
-                screens.diff_region(previous, self.lines, self.line_height, self.width))
+            if not self:paint_result({ lines = self.lines, plots = self.plots }, "partial",
+                screens.diff_region(previous, self.lines, self.line_height, self.width)) then
+                return false, "client closed"
+            end
         end
         return false, message
     end
@@ -1050,12 +1139,18 @@ function controller:act(action_id, arg)
     if result.replace and result.data ~= nil then
         local previous = self.lines
         self.data = result.data
-        local rendered = normalize(self.screen.render(self.data, self.wrap_width, self.params))
+        local rendered_ok, rendered = pcall(self.screen.render, self.data, self.wrap_width, self.params)
+        if not rendered_ok then
+            return self:abort(rendered)
+        end
+        rendered = normalize(rendered)
         self.lines = rendered.lines
         self.plots = rendered.plots
         self.digest = screens.screen_digest(rendered, self.chart_height)
-        self:paint_result(rendered, "partial",
-            screens.diff_region(previous, self.lines, self.line_height, self.width))
+        if not self:paint_result(rendered, "partial",
+            screens.diff_region(previous, self.lines, self.line_height, self.width)) then
+            return false, "client closed"
+        end
         self:arm()
         return true
     end
@@ -1065,9 +1160,43 @@ function controller:act(action_id, arg)
     return self:refresh()
 end
 
+function controller:act(action_id, arg)
+    local called, ok, problem = pcall(run_action, self, action_id, arg)
+    if not called then
+        return self:abort(ok)
+    end
+    return ok, problem
+end
+
+function controller:back()
+    local previous = table.remove(self.stack, #self.stack)
+    if previous == nil then
+        return false
+    end
+    return self:open_screen(previous.name, previous.params, false)
+end
+
+function controller:abort(message)
+    if self.aborted then
+        return false, "client closed"
+    end
+    self.aborted = true
+    local screen = self.name or "unknown"
+    if self.log ~= nil then
+        pcall(self.log.abort_line, self.log, screen)
+    end
+    self:close()
+    pcall(self.on_fatal, screen, message)
+    return false, "client closed"
+end
+
 function controller:close()
     self.closed = true
     self:stop_timer()
+    for index = #self.stack, 1, -1 do
+        self.stack[index] = nil
+    end
+    self.chart_payload = {}
     self.name = nil
     self.params = nil
     self.screen = nil

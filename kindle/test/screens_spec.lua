@@ -529,5 +529,52 @@ return {
                 h.eq(opened, "abcd234567")
             end,
         },
+        {
+            name = "one paint result writes exactly one frame line with its payload",
+            run = function()
+                local framelog = require("framelog")
+                local lines = {}
+                local path = h.data_dir .. "/frame-one.log"
+                os.remove(path)
+                local log = framelog.new {
+                    path = path,
+                    logger = {
+                        info = function(line)
+                            lines[#lines + 1] = line
+                        end,
+                    },
+                }
+                log.now = function()
+                    return 1700000000123
+                end
+                local server = h.active_server
+                local snapshot = h.snapshot()
+                route_all(server, snapshot, h.dashboard(), h.diagram())
+                local controller = h.controller(server, {
+                    log = log,
+                    now = function()
+                        return 1700000000000
+                    end,
+                })
+                controller:open("chat")
+                h.eq(#lines, 1)
+                h.truthy(lines[1]:match("^pi frame screen=chat n=1 paint_ms=123 payload_bytes=%d+ at=1700000000$"))
+                local bytes = tonumber(lines[1]:match("payload_bytes=(%d+)"))
+                h.truthy(bytes > 0, "the frame line carries no payload")
+                controller:refresh()
+                h.eq(#lines, 1)
+                snapshot.messages[1].text = "a changed frame"
+                controller:refresh()
+                h.eq(#lines, 2, "one changed frame must write one line")
+                h.truthy(lines[2]:match("^pi frame screen=chat n=2 "))
+                log:close()
+                local file = io.open(path, "r")
+                h.truthy(file, "the frame log file was not written")
+                local contents = file:read("*a")
+                file:close()
+                h.eq(contents, table.concat(lines, "\n") .. "\n")
+                os.remove(path)
+            end,
+        },
     },
 }
