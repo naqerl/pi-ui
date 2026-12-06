@@ -50,7 +50,7 @@ async function stopSubscription(browser: Page, name: string) {
         )?.status,
       { timeout: 20_000 },
     )
-    .toBe("cancelled");
+    .toBeUndefined();
 }
 
 /** The highest activity order a completed tool_search already has. */
@@ -229,7 +229,7 @@ describe("MCP events against one shared app", { serial: true }, () => {
     const prefix = `burst-${tag}`;
     const ids = [1, 2, 3].map((index) => `${prefix}-${index}`);
     const release = join(tmpdir(), `pi-ui-mcp-burst-${tag}`);
-    const wait = `for i in $(seq 600); do [ -e '${release}' ] && break; sleep 0.1; done; echo released`;
+
     try {
       await send([
         {
@@ -241,7 +241,7 @@ describe("MCP events against one shared app", { serial: true }, () => {
             arguments: { prefix },
           },
         },
-        { name: "bash", arguments: { command: wait } },
+        { name: "e2e_hold", arguments: { path: release } },
       ]);
 
       await expect

@@ -123,8 +123,7 @@ test("a repeated client id and a restored marker never replay a delivered messag
     await app.open(`${first.url}/`);
     await expect(screen.getByRole("button", { name: "Send" })).toBeVisible({ timeout: 30_000 });
 
-    const wait = `for i in $(seq 600); do [ -e '${release}' ] && break; sleep 0.1; done; echo released`;
-    const calls = [{ name: "bash", arguments: { command: wait } }];
+    const calls = [{ name: "e2e_hold", arguments: { path: release } }];
     const composer = screen.getByRole("textbox", "Message");
     await composer.fill(`TOOLCALLS ${JSON.stringify(calls)}`);
     await screen.getByRole("button", { name: "Send" }).tap();

@@ -475,9 +475,7 @@ test("the plan chat renders the same activity surface as the chat page", {
   timeout: 300_000,
 }, async ({ app, browser, screen }) => {
   await browser.setViewport({ width: 1280, height: 900 });
-  const prompt = `TOOLCALLS ${JSON.stringify([
-    { name: "bash", arguments: { command: "printf plan-activity" } },
-  ])}`;
+  const prompt = `TOOLCALLS ${JSON.stringify([{ name: "task_list", arguments: {} }])}`;
 
   await app.open("/");
   const composer = screen.getByRole("textbox", "Message");
@@ -516,7 +514,7 @@ test("the plan chat renders the same activity surface as the chat page", {
   if (plan === null) return;
 
   expect(plan).toEqual(chat);
-  expect(plan.rows).toEqual([{ name: "bash", summary: expect.any(String) }]);
+  expect(plan.rows).toEqual([{ name: "task_list", summary: expect.any(String) }]);
   expect(plan.expands).toBe(true);
   expect(plan.collapses).toBe(true);
 

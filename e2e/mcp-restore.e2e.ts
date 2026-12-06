@@ -280,9 +280,7 @@ describe("durable restore against one shared browser", { serial: true }, () => {
     await browser.unrouteAll();
   });
 
-  test("a restored subscription the server rejects is cancelled and never polled again", async ({
-    app,
-  }) => {
+  test("a restored subscription the server rejects is reported and retried", async ({ app }) => {
     const spawned = await startRestoreApp();
     try {
       await app.open(`${spawned.url}/`);
@@ -305,7 +303,7 @@ describe("durable restore against one shared browser", { serial: true }, () => {
           { timeout: 60_000 },
         )
         .toEqual({
-          gone: "cancelled",
+          gone: "error",
           old: null,
           live: "active",
           paged: "active",

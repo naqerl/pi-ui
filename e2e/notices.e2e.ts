@@ -60,16 +60,19 @@ describe("notice policy against one shared app", { serial: true }, () => {
     await browser.unrouteAll();
   });
 
-  test("a finished job shows a chat chip and its activity row", async ({
-    app,
-    browser,
-    screen,
-  }) => {
+  test("a finished job shows a chat chip and its activity row", async ({ app, browser }) => {
     await browser.setViewport({ width: 390, height: 844 });
     await app.open("/");
     const marker = `notice-output-${Date.now()}`;
-    await screen.getByRole("textbox", "Message").fill(`JOBSTART sleep 1; echo ${marker}; exit 4`);
-    await screen.getByRole("button", "Send").tap();
+    const status = await browser.evaluate(async (command) => {
+      const response = await fetch("/api/e2e/jobs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ command }),
+      });
+      return response.status;
+    }, `sleep 1; echo ${marker}; exit 4`);
+    expect(status).toBe(201);
 
     await app.open("/activity");
     await expect

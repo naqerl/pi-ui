@@ -31,6 +31,18 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Cache Lua linters
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pi-ui/lua-tools
+          key: lua-tools-${{ hashFiles('scripts/check-lua.mjs') }}
+
+      - name: Install pinned Lua linters
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.1 unzip
+          node scripts/check-lua.mjs --install
+
       - name: Lint
         run: npm run lint
 

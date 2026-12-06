@@ -32,6 +32,20 @@ describe("chat message lifecycle against one shared app", { serial: true }, () =
     await resetSharedChat(browser);
   });
 
+  test("the chat prompt carries the operator preamble and no coding assistant prompt", async ({
+    app,
+    browser,
+  }) => {
+    await app.open("/");
+    const instructions = await browser.evaluate(async () => {
+      const response = await fetch("/api/state", { cache: "no-store" });
+      const state = (await response.json()) as { instructions?: string };
+      return state.instructions ?? "";
+    });
+    expect(instructions).toContain("You are the operator's chat in pi-ui");
+    expect(instructions).not.toContain("coding assistant");
+  });
+
   test("resets the composer to one line with the caret at the start after send", async ({
     app,
     browser,

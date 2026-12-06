@@ -49,6 +49,8 @@ export interface McpSubscriptionRecord {
   readonly lastError?: string;
   /** ISO time of `lastError`. */
   readonly lastErrorAt?: string;
+  readonly nextRetryAt?: string;
+  readonly attempts?: number;
   /** Consecutive automatic recovery attempts that failed. */
   readonly recoveryFailures?: number;
   /** The last re-subscribe is still waiting for its first heartbeat/event. */
@@ -239,6 +241,14 @@ function normalizeRecord(value: unknown): McpSubscriptionRecord | null {
       : {}),
     ...(typeof value.lastErrorAt === "string" && value.lastErrorAt.length > 0
       ? { lastErrorAt: value.lastErrorAt }
+      : {}),
+    ...(typeof value.nextRetryAt === "string" && value.nextRetryAt.length > 0
+      ? { nextRetryAt: value.nextRetryAt }
+      : {}),
+    ...(typeof value.attempts === "number" &&
+    Number.isSafeInteger(value.attempts) &&
+    value.attempts >= 0
+      ? { attempts: value.attempts }
       : {}),
     ...(typeof value.recoveryFailures === "number" &&
     Number.isSafeInteger(value.recoveryFailures) &&
@@ -445,6 +455,8 @@ function mergeRecord(
       ? {}
       : { lastError: latest.lastError ?? existing.lastError ?? incoming.lastError }),
     lastErrorAt: latest.lastErrorAt ?? existing.lastErrorAt ?? incoming.lastErrorAt,
+    nextRetryAt: latest.nextRetryAt ?? existing.nextRetryAt ?? incoming.nextRetryAt,
+    attempts: latest.attempts ?? existing.attempts ?? incoming.attempts,
     recoveryFailures:
       latest.recoveryFailures ?? existing.recoveryFailures ?? incoming.recoveryFailures,
     recoveryPending: latest.recoveryPending ?? existing.recoveryPending ?? incoming.recoveryPending,
@@ -579,20 +591,30 @@ export class McpSubscriptionRegistry {
    * longer persisted as enabled, so the next boot does not subscribe again.
    * Repeating it is harmless and returns the same cancelled record.
    */
-  async cancel(stableId: string): Promise<McpSubscriptionRecord | null> {
+  async cancel(stableId: string, reason?: string): Promise<McpSubscriptionRecord | null> {
     await this.load();
     let found: McpSubscriptionRecord | undefined;
     for (const [key, record] of this.records) {
       if (recordStableId(record) !== stableId) continue;
-      const cancelled: McpSubscriptionRecord =
-        record.status === "cancelled" && record.enabled === false
+      const at = new Date(this.now()).toISOString();
+      const keep =
+        reason === undefined
           ? record
           : {
               ...record,
+              lastError: reason,
+              lastErrorAt: at,
+              endReason: reason,
+            };
+      const cancelled: McpSubscriptionRecord =
+        keep.status === "cancelled" && keep.enabled === false
+          ? keep
+          : {
+              ...keep,
               stableId: recordStableId(record),
               enabled: false,
               status: "cancelled",
-              updatedAt: new Date(this.now()).toISOString(),
+              updatedAt: at,
             };
       if (cancelled !== record) {
         this.records.set(key, cancelled);

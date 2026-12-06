@@ -7,6 +7,20 @@ exchange goes to `acp_delegate` in the same turn. The chat names the
 deliverable, ends its turn, and never waits for or redoes the sub-agent's work.
 One chip arrives when the turn finishes.
 
+## What the chat cannot do
+
+The chat has no `read`, `write`, `edit`, `bash` or `job_start` tool. It cannot
+open a file, run a command, build, test or inspect the host, and there is no
+fallback that restores those tools. It answers from its own conversation, the
+memory tree, the task ledger and the dashboard, keeps those surfaces up to date,
+and hands a file, a command or a host to a sub-agent with `acp_delegate`. Plan
+runs, sub-agents and bots keep their own tool allowances.
+
+Because the chat declares no `read` or `bash`, the coding agent drops its skills
+block by construction. The chat cannot open a `SKILL.md`; it names the skill in
+the delegate prompt, and the sub-agent's prompt lists the skills with absolute
+paths and can read them.
+
 ## Two context modes
 
 `acp_delegate` takes `context: "inherit" | "brief"`. The default is `inherit`.

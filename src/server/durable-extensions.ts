@@ -127,6 +127,13 @@ export class DurableExtensionShim implements DurableExtensionApi {
   private noticeEnricher:
     | ((notice: ExtensionNotice) => ExtensionNotice | Promise<ExtensionNotice>)
     | undefined;
+  private toolResultFilter:
+    | ((
+        name: string,
+        params: unknown,
+        result: AgentToolResult,
+      ) => AgentToolResult | Promise<AgentToolResult>)
+    | undefined;
   private closed = false;
   private readonly earlyMessages: EarlyExtensionMessage[] = [];
 
@@ -141,6 +148,18 @@ export class DurableExtensionShim implements DurableExtensionApi {
       queued.deliver = this.observeNotice(queued.message);
       queued.observed = true;
     }
+  }
+
+  setToolResultFilter(
+    filter:
+      | ((
+          name: string,
+          params: unknown,
+          result: AgentToolResult,
+        ) => AgentToolResult | Promise<AgentToolResult>)
+      | undefined,
+  ): void {
+    this.toolResultFilter = filter;
   }
 
   /** Add runtime-only metadata to a tool notice before it reaches the feed. */
@@ -205,10 +224,14 @@ export class DurableExtensionShim implements DurableExtensionApi {
           }
           this.observer?.(notice);
         }
+        const filtered =
+          this.toolResultFilter === undefined
+            ? result
+            : await this.toolResultFilter(tool.name, args, result);
         return {
-          output: result.content,
-          details: result.details as unknown as ToolExecutionResult["details"],
-          ...(result.isError === true ? { isError: true } : {}),
+          output: filtered.content,
+          details: filtered.details as unknown as ToolExecutionResult["details"],
+          ...(filtered.isError === true ? { isError: true } : {}),
         };
       },
     });

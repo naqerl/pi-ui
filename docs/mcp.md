@@ -91,10 +91,11 @@ declaration skips the probe entirely: there is no stored position, so there is
 no history to call a gap. For a cached cursor, pi-ui asks the server whether it
 still belongs to a live subscription with an `events/poll` probe; a server that
 does not implement the probe is checked through `events/list`. A `NotFound`
-(`-32023`) or unknown stream marks the cache row `cancelled`, logs
-`mcp: dropped restored subscription …`, and never retries it in this process —
-but the declaration stays in `subscriptions.json` and is retried after a
-reload or restart. If the cursor probe would replay a backlog whose first event
+(`-32023`) or unknown stream records `lastError` on the declaration's cache row,
+logs `mcp: dropped restored subscription …`, and reports the declaration as an
+error row. The declaration stays in `subscriptions.json` and the supervisor
+keeps retrying it on the one ladder; a missing cache row or a quarantined
+`cancelled` row never excuses a declared stream from boot reconciliation. If the cursor probe would replay a backlog whose first event
 predates this process by more than a 15-minute grace window, the restore
 subscribes with `cursor: null` and records one gap (`from`, `missedSince` from
 `lastEventAt`, and `at`) instead of replaying it. The gap reaches chat as a
@@ -176,11 +177,27 @@ and reopened from its persisted cursor. The row reads `recovering` while that
 unsubscribe + subscribe runs. A successful re-open stays `active`, but its
 recovery is not confirmed until the first heartbeat or pushed event; without
 one the next silence window counts as a failed recovery. Two failed recoveries
-mark it `dead`, stop timer retries for that row and leave the reason visible.
-`state` is one of `active`, `stalled`, `recovering`, `dead` or `cancelled` on
-every subscription. The MCP status card and the events page paint `stalled`
-and `dead` rows in the warning colour and show `lastError` or
-`lastReconnectReason`, so a quiet stream cannot look healthy.
+mark it `dead` and leave the reason visible; the supervisor still reports and
+retries a declared stream rather than stopping. `state` is one of `active`,
+`stalled`, `recovering`, `dead` or `cancelled` on every subscription. The MCP
+status card and the events page paint `stalled` and `dead` rows in the warning
+colour and show `lastError` or `lastReconnectReason`, so a quiet stream cannot
+look healthy.
+
+A declared stream is always either live or visibly failed. Both `mcp_events
+{action:"list"}` and `/api/state` build `mcpEvents.subscriptions[]` from the same
+projection: exactly one row per declaration, carrying `stableId`, `server`,
+`name`, `arguments`, and either the adapter's live row or a synthetic row with
+`status` (`error` or `dead`), `lastError`, `lastErrorAt`, `nextRetryAt` and
+`attempts`. A declaration whose server is missing from `mcp.json` reports
+`lastError: "server not configured"`. Deleting the declaration removes its row;
+the off switch stays an off switch. A failed restore, a refused subscribe or a
+terminal stream writes those fields into the stream's own cache record before
+the next retry, so a restart still reports the last failure and when it was
+seen. Reopens use one ladder, 5/10/20/40/60 s and then a steady 60 s until the
+stream is live; `dead` is a report, not a reason to stop trying. The cache stays
+version 1 and the new fields are additive; the declaration file's schema does
+not change.
 
 For a test or a small deployment the defaults can be shortened with
 `PI_MCP_WATCHDOG_INTERVAL_MS`, `PI_MCP_HEARTBEAT_INTERVAL_MS` (the stall limit

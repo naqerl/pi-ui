@@ -43,6 +43,7 @@ import { DashboardError, DashboardManager } from "./dashboard.js";
 import { DelegateManager } from "./delegates.js";
 import type { DiagramBridge } from "./diagram-tools.js";
 import { DiagramStore } from "./diagrams.js";
+import { createE2eHoldTool } from "./e2e-hold-tool.js";
 import { armStreamFault, consumeStreamFault } from "./e2e-stream-fault.js";
 import { JobError, JobManager, jobNotice } from "./jobs.js";
 import { McpEventFeed } from "./mcp-events.js";
@@ -214,19 +215,20 @@ await memory.ensure();
 const memorySnapshot = new SnapshotCache();
 const memoryWrites: { current?: (record: MemoryWriteRecord) => void | Promise<void> } = {};
 const memoryBlock = await memorySnapshot.get(memory, "first_turn");
-const CHAT_EXTRA_INSTRUCTIONS = `Tasks are a shared todo ledger on the tasks page. You can list them with task_list, mark one done with task_done (with evidence a reviewer can check), reopen a done task with task_reopen when the operator says it is still wrong, edit a title, body or project with task_edit, state or clear a task's "Depends on" list with task_depends, and create a blocker for one with task_block. Every task needs human approval: write down work you think is worth doing with propose_task, which takes the prompt for the work and starts the plan agent on a planning draft, and a human approves that draft from the tasks page when its body is ready. There is no rationale or flag to pass. Existing proposals are not tasks and do not appear in task_list; use task_proposals to read them. A task may only start after every task it depends on is implemented and marked done; task_working refuses a pending dependency, and a dependency cycle is refused. A task with an open subtask cannot be marked done. You cannot add a task that blocks nothing or delete one. Keep the task you are doing in the working state with task_working: while exactly one task is working, the tools you call are measured against its time and cost. If no task or several tasks are working, calls are not charged to any task. When the work is parked — queued, scheduled or waiting on another task — or when a working claim turns out to be wrong, release it with task_release and a reason; never use a release as a way to stop tracking real work. A released task is open again and no longer counts as working.
+const OPERATOR_PREAMBLE = `You are the operator's chat in pi-ui, not a coding agent. The read, write, edit, bash and job_start tools are deliberately absent: you cannot open a file, run a command, build, test or inspect the host. Work is not yours to do. Answer from this conversation, the memory tree, the task ledger and the dashboard; a file, a command or a host belongs to a sub-agent. Hand anything that needs one to acp_delegate in the same turn and end your turn.`;
+const CHAT_EXTRA_INSTRUCTIONS = `The absent workspace tools are deliberate, not an outage: this chat has no read, write, edit, bash or job_start. Do not look for a shortcut into the host. Tasks are a shared todo ledger on the tasks page. You can list them with task_list, mark one done with task_done (with evidence a reviewer can check), reopen a done task with task_reopen when the operator says it is still wrong, edit a title, body or project with task_edit, state or clear a task's "Depends on" list with task_depends, and create a blocker for one with task_block. Every task needs human approval: write down work you think is worth doing with propose_task, which takes the prompt for the work and starts the plan agent on a planning draft, and a human approves that draft from the tasks page when its body is ready. There is no rationale or flag to pass. Existing proposals are not tasks and do not appear in task_list; use task_proposals to read them. A task may only start after every task it depends on is implemented and marked done; task_working refuses a pending dependency, and a dependency cycle is refused. A task with an open subtask cannot be marked done. You cannot add a task that blocks nothing or delete one. Keep the task you are doing in the working state with task_working: while exactly one task is working, the tools you call are measured against its time and cost. If no task or several tasks are working, calls are not charged to any task. When the work is parked — queued, scheduled or waiting on another task — or when a working claim turns out to be wrong, release it with task_release and a reason; never use a release as a way to stop tracking real work. A released task is open again and no longer counts as working.
 
 Draw a diagram into the chat with draw_diagram (Mermaid source) and revise it later with replace_diagram and the id from the first result. If a diagram fails to parse, fix it in place with edit_diagram and the id it already has instead of redrawing the whole body. The drawing is part of your reply; do not repeat its source in your text.
 
-Long-running shell commands (builds, test suites, servers) can run in the background with job_start; list them with job_list, read their output with job_output (like read, by job id and 1-indexed line offset), and stop one with job_cancel. When a job ends on its own you receive a message with its exit status and last output, so you do not need to poll.
+A background job a sub-agent or plan run started stays visible here: list them with job_list, read their output with job_output (like read, by job id and 1-indexed line offset), and stop one with job_cancel. When a job ends on its own you receive a message with its exit status and last output, so you do not need to poll.
 
-You are the operator's chat, not the worker. Answer a question, a lookup or a short explanation directly in a line or two. Hand anything that edits files, runs a build, test or host command, or would outlive a short exchange to acp_delegate in the same turn, naming what finished looks like in its deliverable. Never wait, poll or redo a sub-agent's work by hand.
+You are the operator's chat, not the worker. Answer from this conversation, the memory tree, the task ledger and the dashboard; a file, a command or a host belongs to a sub-agent. Hand anything that edits files, runs a build, test or host command, or would outlive a short exchange to acp_delegate in the same turn, naming what finished looks like in its deliverable. Never wait, poll or redo a sub-agent's work by hand.
 
 acp_delegate takes context "inherit" (the default) or "brief". "inherit" starts the sub-agent from this chat's own conversation up to the operator's last request, so the prompt can be one line; "brief" starts blind, so its prompt must be a self-contained brief: goal, deliverable, where, done when, report. The call returns a run id and the work continues after it. End your turn. A chip arrives when that turn finishes. To give the same sub-agent a follow-up, call acp_delegate_continue with that run id; it keeps the mode and does not re-inherit. Do not start a second sub-agent to continue the first, and do not poll or wait. acp_delegate_cancel stops the current turn and leaves the session in place. A sub-agent whose report opens with BLOCKED: is handing a question back; relay it in one line instead of re-deriving the situation.
 
 The dashboard page (the Stats tab, left of chat) is yours to arrange for the user: dashboard_get shows it, dashboard_upsert adds or changes a widget (built-in pi-ui stats, a poll script that fetches JSON, or data you push with dashboard_push), dashboard_remove deletes one and dashboard_layout places them. Widgets only display data. Poll scripts read secrets from env; never put a token in a widget.`;
 async function buildChatBaseInstructions(): Promise<string> {
-  return `${await buildPiSystemPrompt(cwd, catalog.runtime)}\n\n${CHAT_EXTRA_INSTRUCTIONS}`;
+  return `${await buildPiSystemPrompt(cwd, catalog.runtime, [], OPERATOR_PREAMBLE)}\n\n${CHAT_EXTRA_INSTRUCTIONS}`;
 }
 let baseInstructions = await buildChatBaseInstructions();
 let instructions = composeInstructions(baseInstructions, memoryBlock);
@@ -236,6 +238,8 @@ const planBase = createPlanPromptBuilder({
   buildBase: () => buildPiSystemPrompt(cwd, catalog.runtime, ["read", "bash"]),
   memory: { store: memory, snapshot: memorySnapshot },
 });
+const e2eEnabled = process.env.PI_E2E_DATA_DIR !== undefined;
+const e2eHoldTools = e2eEnabled ? [createE2eHoldTool()] : [];
 const boot = await openDurableSession({
   cwd,
   models: catalog.runtime as unknown as DurableSessionOptions["models"],
@@ -257,6 +261,7 @@ const boot = await openDurableSession({
   },
   diagrams: diagramBridge,
   operator: operatorBridge,
+  ...(e2eHoldTools.length === 0 ? {} : { extraChatTools: e2eHoldTools }),
   reload: {
     prompt: async () => {
       const base = await buildChatBaseInstructions();
@@ -302,7 +307,7 @@ memoryCheckpoints = new SnapshotController(
   instructions,
 );
 /** The browser suite may read the live instructions and drive a memory checkpoint. */
-const e2eMemoryHook = process.env.PI_E2E_DATA_DIR !== undefined;
+const e2eMemoryHook = e2eEnabled;
 const hub = new StreamHub();
 // Tool calls arrive in bursts; one refresh per half second keeps the tasks page live enough.
 let activityTimer: NodeJS.Timeout | undefined;
@@ -357,6 +362,12 @@ const events = new McpEventFeed(boot.mcp.subscriptionRegistry, {
   startedAt: boot.mcp.startedAt,
 });
 await events.hydrate();
+events.setDeclaredRows(
+  (rows) =>
+    boot.mcp.declaredSubscriptionRows(
+      rows as unknown as Record<string, unknown>[],
+    ) as unknown as typeof rows,
+);
 boot.mcp.setLiveIdLookup((stableId) => events.adapterIdsForStableId(stableId));
 boot.mcp.setLiveIdCancel((stableId) => {
   events.cancel(stableId);
@@ -786,6 +797,31 @@ if (e2ePushSinkEnabled()) {
     const armed = armStreamFault(count);
     hub.closeAll();
     return c.json({ ok: true, count: armed });
+  });
+  app.post("/api/e2e/jobs", async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.text("Expected a JSON body", 400);
+    }
+    const command =
+      typeof body === "object" && body !== null && "command" in body
+        ? typeof body.command === "string"
+          ? body.command
+          : ""
+        : "";
+    if (command.trim().length === 0) return c.text("command is required", 400);
+    const name =
+      typeof body === "object" && body !== null && "name" in body && typeof body.name === "string"
+        ? body.name
+        : undefined;
+    try {
+      return c.json(jobs.start(name === undefined ? { command } : { command, name }), 201);
+    } catch (error) {
+      if (error instanceof JobError) return c.text(error.message, 409);
+      throw error;
+    }
   });
 }
 
@@ -1871,10 +1907,6 @@ const server = serve({ fetch: app.fetch, port }, (info) => {
     );
   }
   const toolParts = [
-    "read",
-    "bash",
-    "edit",
-    "write",
     ...boot.taskTools,
     ...boot.jobTools,
     ...boot.delegateTools,

@@ -18,8 +18,7 @@ describe("queued follow-ups against one shared app", { serial: true }, () => {
     await app.open("/");
     const tag = Date.now();
     const release = join(tmpdir(), `pi-ui-chat-queue-${tag}-${randomUUID()}`);
-    const wait = `for i in $(seq 600); do [ -e '${release}' ] && break; sleep 0.1; done; echo released`;
-    const calls = [{ name: "bash", arguments: { command: wait } }];
+    const calls = [{ name: "e2e_hold", arguments: { path: release } }];
     const composer = screen.getByRole("textbox", "Message");
     await composer.fill(`TOOLCALLS ${JSON.stringify(calls)}`);
     await screen.getByRole("button", "Send").tap();

@@ -23,6 +23,7 @@ export async function buildPiSystemPrompt(
   cwd: string,
   modelRuntime: ModelRuntime,
   tools: readonly string[] = TOOLS,
+  preamble?: string,
 ): Promise<string> {
   const agentDir = getAgentDir();
   const resourceLoader = new DefaultResourceLoader({
@@ -32,6 +33,12 @@ export async function buildPiSystemPrompt(
     // codemode are loaded into this prompt-building session.
     noExtensions: true,
     disabledBuiltinExtensions: ["mcp", "codemode", "tool_search"],
+    ...(preamble === undefined
+      ? {}
+      : {
+          systemPromptOverride: (base: string | undefined): string =>
+            base === undefined || base.trim().length === 0 ? preamble : `${preamble}\n\n${base}`,
+        }),
   });
   await resourceLoader.reload();
 

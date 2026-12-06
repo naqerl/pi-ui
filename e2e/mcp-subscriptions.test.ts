@@ -2884,7 +2884,7 @@ function notifyStatus(
   });
 }
 
-test("a cut declared stream reopens at its recorded cursor without replay", async (t) => {
+test("a cut declared stream goes active, error with a next retry, then active without replay", async (t) => {
   const dataDir = await tempDir(t);
   await withAgentConfig(t, {
     mcpServers: {
@@ -2900,6 +2900,9 @@ test("a cut declared stream reopens at its recorded cursor without replay", asyn
   runtime.setObserver((notice) => feed.ingest(notice));
   const stableId = deriveStableId("stub", "stub-cut", {});
   try {
+    const activeBefore = (await declaredRows(runtime)).find((row) => row.stableId === stableId);
+    assert.ok(activeBefore);
+    assert.equal(activeBefore.status, "active");
     // Two real events land and the cursor is committed before the stream cut.
     await waitFor(
       () => feed.findByStableId(stableId)?.cursor === "cut:2",
@@ -2914,6 +2917,17 @@ test("a cut declared stream reopens at its recorded cursor without replay", asyn
     assert.ok(first);
     assert.ok(first.id);
     assert.equal(feed.state.events.filter((event) => event.id.startsWith("cut-")).length, 2);
+
+    await waitFor(
+      () =>
+        runtime.subscriptionRegistry?.findByStableId(stableId)?.lastError === "stub cut finished",
+      "the cut to be recorded as the last error",
+    );
+    const errored = (await declaredRows(runtime)).find((row) => row.stableId === stableId);
+    assert.ok(errored);
+    assert.ok(["error", "dead"].includes(String(errored.status)));
+    assert.equal(errored.lastError, "stub cut finished");
+    assert.ok(Date.parse(String(errored.nextRetryAt)) > Date.parse(String(errored.lastErrorAt)));
 
     // The fixture's notifications/events/terminated is the only trigger: the
     // runtime must turn that terminal status into a reopen at cut:2.
@@ -2934,6 +2948,13 @@ test("a cut declared stream reopens at its recorded cursor without replay", asyn
     await waitFor(
       () => feed.findByStableId(stableId)?.cursor === "cut:3",
       "cut:3 delivered from the reopened stream",
+    );
+    await waitFor(
+      async () =>
+        (await declaredRows(runtime)).some(
+          (row) => row.stableId === stableId && row.status === "active",
+        ),
+      "the recovered stream to report active again",
     );
 
     const ids = feed.state.events
@@ -3035,13 +3056,33 @@ test("a declared stream that exhausts its supervised retry budget stays stalled"
     assert.match(stalled[0] ?? "", /temporary stream cut/);
     assert.match(stalled[0] ?? "", /since /);
 
-    const afterTerminal = subscribes;
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    assert.equal(subscribes, afterTerminal, "a stalled episode is not retried");
+    assert.ok(saved?.lastErrorAt);
+    assert.ok(saved?.nextRetryAt);
+    const steadyMs = Date.parse(saved.nextRetryAt) - Date.parse(saved.lastErrorAt);
+    assert.ok(steadyMs >= 59_000, "a stalled episode retries on the 60 s steady interval");
+    const supervised = runtime as unknown as {
+      supervision: Map<string, { attempts: number; terminal: boolean; timer?: NodeJS.Timeout }>;
+      supervisionEpoch: number;
+      runSupervisionAttempt(
+        stableId: string,
+        state: { attempts: number; terminal: boolean; timer?: NodeJS.Timeout },
+        epoch: number,
+      ): Promise<void>;
+    };
+    const state = supervised.supervision.get(stableId);
+    assert.ok(state);
+    assert.ok(state.timer);
+    const timerDelay = (state.timer as unknown as { _idleTimeout: number })._idleTimeout;
+    assert.ok(timerDelay >= 59_000, "the next steady retry is actually scheduled");
+    const beforeRetry = subscribes;
+    clearTimeout(state.timer);
+    state.timer = undefined;
+    await supervised.runSupervisionAttempt(stableId, state, supervised.supervisionEpoch);
+    await waitFor(() => subscribes > beforeRetry, "the stalled stream to retry again");
     assert.equal(
       notices.filter((text) => /is stalled/.test(text)).length,
       1,
-      "later supervisor ticks do not repeat the terminal notice",
+      "later retries do not repeat the terminal notice",
     );
   } finally {
     runtime.setObserver(undefined);
@@ -3142,7 +3183,8 @@ test("reload resets a stalled episode and announces one recovery", async (t) => 
   }
 });
 
-test("a declared stream the server no longer knows is dropped instead of retried", async (t) => {
+test("a declared stream the server no longer knows is reported and retried", async (t) => {
+  withFastSupervision(t);
   const dataDir = await tempDir(t);
   await withAgentConfig(t, {
     mcpServers: {
@@ -3195,9 +3237,23 @@ test("a declared stream the server no longer knows is dropped instead of retried
       "the dropped record to be cancelled",
     );
 
-    // Long enough for the next 2 s retry. A dropped identity must not try it.
-    await new Promise((resolve) => setTimeout(resolve, 2_200));
-    assert.equal(subscribes, 1, "a rejected subscription is not retried");
+    await waitFor(
+      () => subscribes > 1,
+      "the dropped declaration to be retried on the supervision ladder",
+    );
+    await waitFor(
+      () =>
+        runtime.subscriptionRegistry?.findByStableId(stableId)?.lastError ===
+        "unknown subscription: expired",
+      "the retried failure to stay durable",
+    );
+    const listed = (await modelEventList(runtime)).details.subscriptions?.find(
+      (row) => row.stableId === stableId,
+    );
+    assert.ok(listed, "a dropped declaration still has a reportable row");
+    assert.ok(["error", "dead"].includes(String(listed.status)));
+    assert.equal(listed.lastError, "unknown subscription: expired");
+    assert.ok(listed.nextRetryAt);
     assert.deepEqual(
       runtime.restoredSubscriptions.filter((record) => record.stableId === stableId),
       [],
@@ -3229,4 +3285,226 @@ test("a reload refreshes every session registry, and a closed session's registry
   reload.reinstallRegistries();
   assert.equal(counts.get("plan"), 1, "a closed session is no longer refreshed");
   assert.equal(counts.get("chat"), 2);
+});
+
+async function modelEventList(
+  runtime: Awaited<ReturnType<typeof startMcpRuntime>>,
+): Promise<{ details: { subscriptions?: Array<Record<string, unknown>> }; text: string }> {
+  const tool = runtime.tools.find((entry) => entry.name === "mcp_events");
+  assert.ok(tool, "the runtime registers the mcp_events tool");
+  const result = await tool.execute(
+    { action: "list" } as never,
+    { callId: "list" } as never,
+    {} as never,
+  );
+  const details = result.details as { subscriptions?: Array<Record<string, unknown>> };
+  const output = Array.isArray(result.output) ? result.output : [];
+  const part = output.find((item) => typeof item === "object" && item !== null && "text" in item) as
+    | { text?: string }
+    | undefined;
+  return { details, text: part?.text ?? "" };
+}
+
+async function declaredRows(
+  runtime: Awaited<ReturnType<typeof startMcpRuntime>>,
+): Promise<Array<Record<string, unknown>>> {
+  const listed = await runtime.shim.callTool("mcp_events", { action: "list" });
+  const details = listed.details as { subscriptions?: Array<Record<string, unknown>> } | undefined;
+  return runtime.declaredSubscriptionRows(details?.subscriptions ?? []);
+}
+
+test("boot reconciliation reports every declaration, including a missing server", async (t) => {
+  await withAgentConfig(t, {
+    mcpServers: {
+      stub: { command: process.execPath, args: [resolve("e2e/stub-mcp.mjs")] },
+    },
+    web: { command: process.execPath, disabled: true },
+  });
+  const dataDir = await tempDir(t);
+  await declareSubscriptions([
+    { server: "stub", name: "stub-single", arguments: {} },
+    { server: "ghost", name: "hub", arguments: {} },
+  ]);
+  const runtime = await startMcpRuntime({ dataDir });
+  const feed = new McpEventFeed(runtime.subscriptionRegistry);
+  await feed.hydrate();
+  feed.setDeclaredRows(
+    (rows) =>
+      runtime.declaredSubscriptionRows(
+        rows as unknown as Record<string, unknown>[],
+      ) as unknown as typeof rows,
+  );
+  runtime.setLiveIdLookup((stableId) => feed.adapterIdsForStableId(stableId));
+  runtime.setLiveIdCancel((stableId) => {
+    feed.cancel(stableId);
+  });
+  runtime.setObserver((notice) => {
+    feed.ingest(notice);
+  });
+  try {
+    const listed = await modelEventList(runtime);
+    const rows = listed.details.subscriptions ?? [];
+    assert.equal(rows.length, 2, "one row per declaration");
+    assert.deepEqual(
+      JSON.parse(listed.text).subscriptions,
+      JSON.parse(JSON.stringify(rows)),
+      "the model-facing JSON text carries the same rows",
+    );
+    const live = rows.find((row) => row.stableId === "stub/stub-single");
+    assert.ok(live);
+    assert.ok(["opening", "active"].includes(String(live.status)));
+    const missing = rows.find((row) => row.stableId === "ghost/hub");
+    assert.ok(missing);
+    assert.equal(missing.status, "error");
+    assert.equal(missing.server, "ghost");
+    assert.equal(missing.name, "hub");
+    assert.deepEqual(missing.arguments, {});
+    assert.equal(missing.lastError, "server not configured");
+    assert.ok(missing.lastErrorAt);
+    assert.ok(missing.nextRetryAt);
+    assert.equal(typeof missing.attempts, "number");
+    assert.equal(
+      rows.filter((row) => !["opening", "active", "reconnecting"].includes(String(row.status)))
+        .length,
+      1,
+      "only the missing server is non-live",
+    );
+
+    assert.ok(
+      feed.state.subscriptions.some((row) => row.stableId === "stub/stub-single"),
+      "the feed and /api/state show the declared live stream",
+    );
+    const agentDir = process.env.PI_CODING_AGENT_DIR;
+    assert.ok(agentDir);
+    assert.equal(await removeSubscriptionConfigEntry(agentDir, "stub/stub-single"), true);
+    await runtime.reload("subscriptions");
+    const afterDelete = await modelEventList(runtime);
+    assert.equal(
+      (afterDelete.details.subscriptions ?? []).some((row) => row.stableId === "stub/stub-single"),
+      false,
+      "a deleted declaration produces no row in the list",
+    );
+    assert.equal(
+      feed.state.subscriptions.some((row) => row.stableId === "stub/stub-single"),
+      false,
+      "a deleted declaration produces no row in /api/state",
+    );
+  } finally {
+    runtime.setObserver(undefined);
+    await runtime.close();
+  }
+});
+
+test("a refused boot subscribe is visible and recovers with one outage and one recovery", async (t) => {
+  withFastSupervision(t);
+  await withAgentConfig(t, {
+    mcpServers: {
+      stub: { command: process.execPath, args: [resolve("e2e/stub-mcp.mjs")] },
+    },
+    web: { command: process.execPath, disabled: true },
+  });
+  const dataDir = await tempDir(t);
+  await declareSubscriptions([{ server: "stub", name: "stub-refuse", arguments: {} }]);
+  const runtime = await startMcpRuntime({ dataDir });
+  const feed = new McpEventFeed(runtime.subscriptionRegistry);
+  await feed.hydrate();
+  const notices: string[] = [];
+  runtime.setObserver((notice) => {
+    feed.ingest(notice);
+  });
+  runtime.setSubmit((text, options) => {
+    if (options.customType === "mcp-recovery" && text.startsWith(MCP_STATUS_HEAD)) {
+      notices.push(text);
+    }
+  });
+  const stableId = deriveStableId("stub", "stub-refuse", {});
+  try {
+    const failed = (await modelEventList(runtime)).details.subscriptions?.find(
+      (row) => row.stableId === stableId,
+    );
+    assert.ok(failed);
+    assert.equal(failed.status, "error");
+    assert.equal(failed.lastError, "stub refuses the first subscribe");
+    assert.ok(Date.parse(String(failed.nextRetryAt)) > Date.parse(String(failed.lastErrorAt)));
+
+    await waitFor(
+      async () =>
+        (await modelEventList(runtime)).details.subscriptions?.some(
+          (row) => row.stableId === stableId && row.status === "active",
+        ) === true,
+      "the refused stream to recover on the retry ladder",
+    );
+    await waitFor(
+      () => notices.some((text) => /is active again/.test(text)),
+      "the recovery notice",
+    );
+    const recovered = (await modelEventList(runtime)).details.subscriptions?.find(
+      (row) => row.stableId === stableId,
+    );
+    assert.ok(recovered);
+    assert.ok(["opening", "active"].includes(String(recovered.status)));
+    assert.equal(notices.filter((text) => /failed:/.test(text)).length, 1);
+    assert.equal(notices.filter((text) => /is active again/.test(text)).length, 1);
+    assert.equal(feed.state.events.filter((event) => event.id === "refuse-1").length, 1);
+    assert.equal(runtime.subscriptionRegistry?.findByStableId(stableId)?.cursor, "refuse:1");
+  } finally {
+    runtime.setObserver(undefined);
+    runtime.setSubmit(undefined);
+    await runtime.close();
+  }
+});
+
+test("a stream that dies after one frame is reported once, never absent", async (t) => {
+  withFastSupervision(t);
+  await withAgentConfig(t, {
+    mcpServers: {
+      stub: { command: process.execPath, args: [resolve("e2e/stub-mcp.mjs")] },
+    },
+    web: { command: process.execPath, disabled: true },
+  });
+  const dataDir = await tempDir(t);
+  await declareSubscriptions([{ server: "stub", name: "stub-die", arguments: {} }]);
+  const runtime = await startMcpRuntime({ dataDir });
+  const feed = new McpEventFeed(runtime.subscriptionRegistry);
+  await feed.hydrate();
+  runtime.setObserver((notice) => {
+    feed.ingest(notice);
+  });
+  const stableId = deriveStableId("stub", "stub-die", {});
+  try {
+    await waitFor(
+      () => feed.state.events.some((event) => event.id === "die-1"),
+      "the one frame the dying stream delivered",
+    );
+    await waitFor(
+      () =>
+        runtime.subscriptionRegistry?.findByStableId(stableId)?.lastError === "stub stream ended",
+      "the recorded death reason",
+    );
+    const listed = (await modelEventList(runtime)).details.subscriptions?.find(
+      (row) => row.stableId === stableId,
+    );
+    assert.ok(listed, "a declared dead stream still has a row");
+    assert.ok(["error", "dead"].includes(String(listed.status)));
+    assert.equal(listed.lastError, "stub stream ended");
+    assert.ok(listed.lastErrorAt);
+    assert.ok(listed.nextRetryAt);
+    assert.ok(Number(listed.attempts) >= 1);
+    assert.equal(feed.state.events.filter((event) => event.id === "die-1").length, 1);
+  } finally {
+    runtime.setObserver(undefined);
+    await runtime.close();
+  }
+
+  const restarted = await startMcpRuntime({ dataDir });
+  try {
+    const listed = (await modelEventList(restarted)).details.subscriptions?.find(
+      (row) => row.stableId === stableId,
+    );
+    assert.ok(listed, "a restart still reports the declared stream");
+    assert.equal(listed.lastError, "stub stream ended");
+    assert.ok(listed.lastErrorAt);
+  } finally {
+    await restarted.close();
+  }
 });

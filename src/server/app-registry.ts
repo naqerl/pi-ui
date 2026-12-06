@@ -5,13 +5,6 @@ import {
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
-import {
-  createBashTool,
-  createEditTool,
-  createReadTool,
-  createWriteTool,
-} from "@earendil-works/pi-durable/tools";
-import { createTimedBashTool } from "./bash-tool.js";
 import { createBiliTools } from "./bili-tools.js";
 import type { BillionContextInline } from "./billion-context.js";
 import type { DashboardManager } from "./dashboard.js";
@@ -71,6 +64,48 @@ export interface AppRegistryOptions {
     readonly prompt?: () => Promise<{ readonly instructions: string; readonly changed: boolean }>;
     readonly models?: () => Promise<ModelCatalogReload>;
   };
+  readonly extraChatTools?: readonly ToolRegistration[];
+}
+
+export const CHAT_EXCLUDED_TOOLS = new Set(["read", "write", "edit", "bash", "job_start"]);
+
+export interface ChatToolGroup {
+  readonly name: string;
+  readonly tools: ToolRegistration[];
+}
+
+export interface ChatToolGroupsOptions {
+  readonly taskTools?: readonly ToolRegistration[];
+  readonly jobTools?: readonly ToolRegistration[];
+  readonly delegateTools?: readonly ToolRegistration[];
+  readonly dashboardTools?: readonly ToolRegistration[];
+  readonly memoryTools?: readonly ToolRegistration[];
+  readonly diagramTools?: readonly ToolRegistration[];
+  readonly operatorTools?: readonly ToolRegistration[];
+  readonly reloadTools?: readonly ToolRegistration[];
+  readonly biliTools?: readonly ToolRegistration[];
+  readonly extraTools?: readonly ToolRegistration[];
+}
+
+export function chatToolGroups(options: ChatToolGroupsOptions): ChatToolGroup[] {
+  const groups: ChatToolGroup[] = [
+    { name: "pi-ui-task-tools", tools: [...(options.taskTools ?? [])] },
+    { name: "pi-ui-job-tools", tools: [...(options.jobTools ?? [])] },
+    { name: "pi-ui-delegate-tools", tools: [...(options.delegateTools ?? [])] },
+    { name: "pi-ui-dashboard-tools", tools: [...(options.dashboardTools ?? [])] },
+    { name: "pi-ui-memory-tools", tools: [...(options.memoryTools ?? [])] },
+    { name: "pi-ui-diagram-tools", tools: [...(options.diagramTools ?? [])] },
+    { name: "pi-ui-operator-tools", tools: [...(options.operatorTools ?? [])] },
+    { name: "pi-ui-reload-tools", tools: [...(options.reloadTools ?? [])] },
+    { name: "pi-ui-billion-context-tools", tools: [...(options.biliTools ?? [])] },
+    { name: "pi-ui-e2e-tools", tools: [...(options.extraTools ?? [])] },
+  ];
+  return groups
+    .map((group) => ({
+      name: group.name,
+      tools: group.tools.filter((tool) => !CHAT_EXCLUDED_TOOLS.has(tool.name)),
+    }))
+    .filter((group) => group.tools.length > 0);
 }
 
 /**
@@ -79,72 +114,25 @@ export interface AppRegistryOptions {
  * argument is still stripped before a tool runs, but no tool advertises it.
  */
 export async function createAppRegistry(options: AppRegistryOptions): Promise<AppRegistryBoot> {
-  // Every tool accepts and strips the legacy task id; see task-attribution.
   const registry = attributeTools(createRegistry());
   const taskTools = createTaskTools(options.tasks);
-  registry.install(
-    defineExtension({
-      name: "pi-ui-coding-tools",
-      tools: [
-        createReadTool(),
-        createWriteTool(),
-        createEditTool(),
-        options.jobs === undefined ? createBashTool() : createTimedBashTool(options.jobs),
-      ],
-    }),
-  );
-  registry.install(
-    defineExtension({
-      name: "pi-ui-task-tools",
-      tools: taskTools,
-    }),
-  );
-  registry.install(createMcpQueueMergeExtension());
-
   const jobTools = options.jobs === undefined ? [] : createJobTools(options.jobs);
-  if (jobTools.length > 0) {
-    registry.install(defineExtension({ name: "pi-ui-job-tools", tools: jobTools }));
-  }
-
   const delegateTools =
     options.delegates === undefined ? [] : createAcpDelegateTools(options.delegates);
-  if (delegateTools.length > 0) {
-    registry.install(defineExtension({ name: "pi-ui-delegate-tools", tools: delegateTools }));
-  }
-
   const dashboardTools =
     options.dashboard === undefined ? [] : createDashboardTools(options.dashboard);
-  if (dashboardTools.length > 0) {
-    registry.install(defineExtension({ name: "pi-ui-dashboard-tools", tools: dashboardTools }));
-  }
-
   const memoryTools =
     options.memory === undefined
       ? []
       : createMemoryTools(options.memory.store, options.memory.snapshot, {
           ...(options.memory.onWrite === undefined ? {} : { onWrite: options.memory.onWrite }),
         });
-  if (memoryTools.length > 0) {
-    registry.install(defineExtension({ name: "pi-ui-memory-tools", tools: memoryTools }));
-  }
-
   const diagramTools = options.diagrams === undefined ? [] : createDiagramTools(options.diagrams);
-  if (diagramTools.length > 0) {
-    registry.install(defineExtension({ name: "pi-ui-diagram-tools", tools: diagramTools }));
-  }
-
   const operatorTools = options.operator === undefined ? [] : createOperatorTools(options.operator);
-  if (operatorTools.length > 0) {
-    registry.install(defineExtension({ name: "pi-ui-operator-tools", tools: operatorTools }));
-  }
 
   const mcp = await startMcpRuntime(
     options.dataDir === undefined ? {} : { dataDir: options.dataDir },
   );
-  // A reload can add servers after boot, so keep the MCP extension installed
-  // even when the catalog starts empty and tool_search ready to expose it.
-  mcp.install(registry);
-  registry.install(createToolSearchExtension());
 
   const reloadTool = createReloadTool({
     mcp: async () => {
@@ -204,29 +192,46 @@ export async function createAppRegistry(options: AppRegistryOptions): Promise<Ap
           },
         }),
   });
-  registry.install(defineExtension({ name: "pi-ui-reload-tools", tools: [reloadTool] }));
 
   const biliTools = await createBiliTools(options.bili);
-  if (biliTools.length > 0) {
-    registry.install(
-      defineExtension({
-        name: "pi-ui-billion-context-tools",
-        tools: biliTools,
-      }),
+
+  const groups = chatToolGroups({
+    taskTools,
+    jobTools,
+    delegateTools,
+    dashboardTools,
+    memoryTools,
+    diagramTools,
+    operatorTools,
+    reloadTools: [reloadTool],
+    biliTools,
+    ...(options.extraChatTools === undefined ? {} : { extraTools: options.extraChatTools }),
+  });
+  const names = (group: string): string[] =>
+    (groups.find((entry) => entry.name === group)?.tools ?? []).map((tool) => tool.name);
+
+  for (const group of groups) registry.install(defineExtension(group));
+  registry.install(createMcpQueueMergeExtension());
+  mcp.install(registry);
+  registry.install(createToolSearchExtension());
+
+  if (options.delegates === undefined) {
+    console.warn(
+      "[pi] no sub-agents are configured; this chat cannot change files or run commands",
     );
   }
 
   return {
     registry,
     mcp,
-    biliTools: biliTools.map((tool) => tool.name),
-    taskTools: taskTools.map((tool) => tool.name),
-    jobTools: jobTools.map((tool) => tool.name),
-    delegateTools: delegateTools.map((tool) => tool.name),
-    dashboardTools: dashboardTools.map((tool) => tool.name),
-    memoryTools: memoryTools.map((tool) => tool.name),
-    diagramTools: diagramTools.map((tool) => tool.name),
-    operatorTools: operatorTools.map((tool) => tool.name),
-    reloadTools: [reloadTool.name],
+    biliTools: names("pi-ui-billion-context-tools"),
+    taskTools: names("pi-ui-task-tools"),
+    jobTools: names("pi-ui-job-tools"),
+    delegateTools: names("pi-ui-delegate-tools"),
+    dashboardTools: names("pi-ui-dashboard-tools"),
+    memoryTools: names("pi-ui-memory-tools"),
+    diagramTools: names("pi-ui-diagram-tools"),
+    operatorTools: names("pi-ui-operator-tools"),
+    reloadTools: names("pi-ui-reload-tools"),
   };
 }
