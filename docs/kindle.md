@@ -58,6 +58,32 @@ one error line, and is not retried automatically.
   into the partial dirty region, so the old sparkline cannot stay on the screen
   as a ghost.
 
+## Request bounds
+
+Every request uses a five second connect timeout, a fifteen second total timeout
+and a four MiB response cap. A response that crosses the cap is refused before it
+can be held whole, and a transport timeout becomes the `error: timeout` line.
+Closing the client closes its API instance, so a late request answers
+`client closed` instead of reaching the network.
+
+## Getting out
+
+Every screen carries its own one-line header, `back · pi · <screen>`, above the
+scrolling text. Tap the header band to go back; the hardware back key does the
+same. Back on the home screen closes the client and returns to the reader. The
+action dialog always has a `Close` row, so an action can be dismissed without
+choosing anything.
+
+## When a frame freezes
+
+A failed fetch, render, paint or tap handler closes the client and leaves the
+reader usable instead of holding the screen. The last line of
+`<KOReader data dir>/pi-plugin.log` names the screen that failed, for example
+`pi abort screen=chat`. Each painted frame appends one line of the form
+`pi frame screen=<name> n=<frame> paint_ms=<int> payload_bytes=<int> at=<epoch>`;
+the newest session survives because the file is truncated at open once it grows
+past 256 KiB.
+
 ### Dashboard widget views
 
 `GET /api/dashboard` carries each widget's resolved view under
@@ -157,7 +183,10 @@ its workspace because the harness stubs produce false `need-check-nil` hits.
 pi-ui. The stub `json` decoder returns KOReader's null sentinel for a JSON null,
 and the plugin normalises every decoded response at ingestion before any screen
 reads it. The repaint assertions are explicit: zero `setDirty` for an unchanged
-digest, one for a changed digest, and an empty timer table after close.
+digest, one for a changed digest, and an empty timer table after close. The
+frame-log cases assert one line per paint, its screen name and payload size;
+the client cases assert that a raising render closes the client and that a
+stalled transport paints `timeout` without closing it.
 
 `node scripts/check-lua.mjs` runs all five commands and then the three fixtures
 in `kindle/test/fixtures/`. The fixture outcome table is part of the gate:

@@ -323,6 +323,10 @@ end
 harness.make_class = make_class
 harness.ui_shown = {}
 harness.ui_dirty = {}
+harness.ui_closed = {}
+harness.log_lines = {}
+harness.scheduled = {}
+harness.transport_options = nil
 harness.data_dir = os.tmpname() .. "-data"
 os.execute("mkdir -p '" .. harness.data_dir .. "'")
 
@@ -374,13 +378,52 @@ local UIManager = {
     show = function(_, widget)
         harness.ui_shown[#harness.ui_shown + 1] = widget
     end,
-    close = function() end,
+    close = function(_, widget)
+        harness.ui_closed[#harness.ui_closed + 1] = widget
+    end,
     setDirty = function(_, widget, mode, region)
         harness.ui_dirty[#harness.ui_dirty + 1] = { widget = widget, mode = mode, region = region }
     end,
-    scheduleIn = function() end,
-    unschedule = function() end,
+    scheduleIn = function(_, seconds, callback)
+        harness.scheduled[#harness.scheduled + 1] = { seconds = seconds, callback = callback }
+    end,
+    unschedule = function(_, callback)
+        for index = #harness.scheduled, 1, -1 do
+            if harness.scheduled[index].callback == callback then
+                table.remove(harness.scheduled, index)
+            end
+        end
+    end,
 }
+
+package.preload["logger"] = function()
+    return {
+        info = function(message)
+            harness.log_lines[#harness.log_lines + 1] = tostring(message)
+        end,
+    }
+end
+
+package.preload["socket"] = function()
+    return {
+        gettime = function()
+            if harness.clock_ms ~= nil then
+                return harness.clock_ms / 1000
+            end
+            harness.default_clock_ms = (harness.default_clock_ms or os.time() * 1000) + 7
+            return harness.default_clock_ms / 1000
+        end,
+        tcp = function()
+            local connection = { timeouts = {} }
+            function connection:settimeout(value)
+                self.timeout = value
+                self.timeouts[#self.timeouts + 1] = value
+            end
+            harness.last_connection = connection
+            return connection
+        end,
+    }
+end
 
 package.preload["ui/widget/container/widgetcontainer"] = function()
     return make_class()
@@ -523,6 +566,7 @@ end
 harness.active_server = harness.server()
 
 local function transport_request(options)
+    harness.transport_options = options
     local body, status, headers = harness.active_server:handle(options)
     if options.sink ~= nil then
         options.sink(body)
@@ -531,12 +575,25 @@ local function transport_request(options)
     return 1, status, headers or {}, "HTTP " .. tostring(status)
 end
 
+harness.transport = transport_request
+harness.default_transport = transport_request
+
 package.preload["socket.http"] = function()
-    return { request = transport_request, TIMEOUT = 10 }
+    return {
+        request = function(options)
+            return harness.transport(options)
+        end,
+        TIMEOUT = 10,
+    }
 end
 
 package.preload["ssl.https"] = function()
-    return { request = transport_request, TIMEOUT = 10 }
+    return {
+        request = function(options)
+            return harness.transport(options)
+        end,
+        TIMEOUT = 10,
+    }
 end
 
 function harness.eq(actual, expected, message)
@@ -801,6 +858,9 @@ function harness.controller(_server, options)
                 end
             end
         end,
+        log = settings.log,
+        now = settings.now,
+        on_fatal = settings.on_fatal,
         interval = settings.interval or 15,
         width = settings.width or 80,
         wrap_width = settings.wrap_width or settings.width or 80,
@@ -829,6 +889,13 @@ function harness.run(specs)
             for _, case in ipairs(spec.cases or {}) do
                 total = total + 1
                 harness.active_server = harness.server()
+                harness.log_lines = {}
+                harness.ui_closed = {}
+                harness.scheduled = {}
+                harness.transport_options = nil
+                harness.transport = harness.default_transport
+                harness.clock_ms = nil
+                harness.default_clock_ms = nil
                 local ok, problem = pcall(case.run)
                 if ok then
                     print("ok   " .. spec_name .. ": " .. case.name)
