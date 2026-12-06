@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 import { accessSync, constants, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -49,6 +50,24 @@ export interface BiliModelMetadata {
   readonly maxOutput?: number;
 }
 
+export interface BiliForkRequest {
+  readonly parentId: string;
+  readonly childId: string;
+  readonly branchPoint?: number;
+}
+
+export type BiliForkState = "forked" | "replayed" | "degraded";
+
+export interface BiliForkResult {
+  readonly state: BiliForkState;
+  readonly reason?: string;
+}
+
+export interface BiliScope {
+  readonly conversationId?: string;
+  readonly model?: BiliModelMetadata;
+}
+
 export interface BiliStatus extends Record<string, unknown> {
   readonly requests?: number;
   readonly contextTokens?: number;
@@ -77,6 +96,7 @@ export interface BillionContextInline {
    */
   setConversationIdentity(conversationId: string | undefined): void;
   registerIdentity(conversationId?: string): Promise<boolean>;
+  forkConversation(request: BiliForkRequest): Promise<BiliForkResult>;
   manifest(signal?: AbortSignal): Promise<readonly BiliToolDefinition[] | undefined>;
   status(conversationId: string, signal?: AbortSignal): Promise<BiliStatus | undefined>;
   callTool(
@@ -99,7 +119,7 @@ let installed: BillionContextInline | undefined;
  * the parent's, or billion-context could compress the child with the parent's
  * state. The in-process delegate wraps its run in this scope.
  */
-const conversationScope = new AsyncLocalStorage<string | typeof NO_IDENTITY>();
+const conversationScope = new AsyncLocalStorage<string | typeof NO_IDENTITY | BiliScope>();
 
 /**
  * The plan lane compacts with pi-durable, so its requests carry no
@@ -113,6 +133,25 @@ const NO_IDENTITY = Symbol("pi-ui.no-conversation-identity");
 export function withConversationIdentity<T>(conversationId: string | undefined, run: () => T): T {
   if (conversationId === undefined || conversationId.length === 0) return run();
   return conversationScope.run(conversationId, run);
+}
+
+export function withBiliScope<T>(scope: BiliScope, run: () => T): T {
+  return conversationScope.run(scope, run);
+}
+
+export function biliScopedIdentity(): string | undefined {
+  return scopedValue()?.conversationId;
+}
+
+export function biliScopedModel(): BiliModelMetadata | undefined {
+  return scopedValue()?.model;
+}
+
+function scopedValue(): BiliScope | undefined {
+  const store = conversationScope.getStore();
+  return store === undefined || typeof store === "string" || typeof store === "symbol"
+    ? undefined
+    : store;
 }
 
 /**
@@ -191,17 +230,22 @@ export async function installBillionContextInline(
     // run", and it must not fall through to the override or `current.json`.
     const scoped = conversationScope.getStore();
     if (scoped === NO_IDENTITY) return undefined;
+    if (typeof scoped === "string") return scoped;
+    if (scoped !== undefined) return scoped.conversationId;
     return (
-      scoped ??
-      overrideConversationId ??
-      readConversationId(options.currentPath) ??
-      fallbackConversationId
+      overrideConversationId ?? readConversationId(options.currentPath) ?? fallbackConversationId
     );
   };
+  const currentModelMetadata = (): BiliModelMetadata => scopedValue()?.model ?? modelMetadata;
 
   const observed: ObservedRequest[] = [];
   const modelMetadata: { model?: string; contextWindow?: number; maxOutput?: number } = {};
-  const wrapped = createIdentityFetch(inlineFetch, currentConversationId, observed, modelMetadata);
+  const wrapped = createIdentityFetch(
+    inlineFetch,
+    currentConversationId,
+    observed,
+    currentModelMetadata,
+  );
 
   // This must remain the outermost fetch replacement. billion-context's own
   // native chain is installed before us; assigning through its accessor would
@@ -287,6 +331,72 @@ export async function installBillionContextInline(
         return undefined;
       }
     },
+    async forkConversation(request: BiliForkRequest): Promise<BiliForkResult> {
+      if (request.parentId === request.childId) {
+        return { state: "degraded", reason: "the parent and child identity are the same" };
+      }
+      try {
+        const snapshotResponse = await wrapped(
+          `${baseUrl()}/__bili/plugin/snapshot?conversationId=${encodeURIComponent(request.parentId)}`,
+          { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+        );
+        const snapshot: unknown = await snapshotResponse.json().catch(() => undefined);
+        if (!snapshotResponse.ok || !isRecord(snapshot) || snapshot.ok !== true) {
+          const code =
+            isRecord(snapshot) && typeof snapshot.code === "string"
+              ? snapshot.code
+              : `HTTP ${snapshotResponse.status}`;
+          return { state: "degraded", reason: code };
+        }
+        const parentRevision = snapshot.parentRevision;
+        const orderedMessages = snapshot.orderedMessages;
+        if (
+          typeof parentRevision !== "string" ||
+          !Array.isArray(orderedMessages) ||
+          orderedMessages.length === 0
+        ) {
+          return { state: "degraded", reason: "SNAPSHOT_UNAVAILABLE" };
+        }
+        const fork = biliForkPrefix(
+          orderedMessages,
+          typeof snapshot.orderHash === "string" ? snapshot.orderHash : undefined,
+          request.branchPoint,
+        );
+        if (fork === undefined) {
+          return { state: "degraded", reason: "BRANCH_POINT_UNAVAILABLE" };
+        }
+        const { prefix, orderHash } = fork;
+        const forkResponse = await wrapped(`${baseUrl()}/__bili/plugin/fork`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            protocolVersion: 2,
+            parentConversationId: request.parentId,
+            childConversationId: request.childId,
+            parentRevision,
+            branchPoint: { messageCount: prefix.length, orderHash },
+            orderedMessages: prefix,
+            idempotencyKey: `fork:${request.childId}`,
+          }),
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+        const result: unknown = await forkResponse.json().catch(() => undefined);
+        if (!forkResponse.ok || !isRecord(result) || result.ok !== true) {
+          const code =
+            isRecord(result) && typeof result.code === "string"
+              ? result.code
+              : `HTTP ${forkResponse.status}`;
+          return { state: "degraded", reason: code };
+        }
+        return { state: result.replayed === true ? "replayed" : "forked" };
+      } catch (error) {
+        const message = errorMessage(error);
+        return {
+          state: "degraded",
+          reason: message.toLowerCase().includes("timeout") ? "timeout" : message,
+        };
+      }
+    },
     async status(conversationId: string, signal?: AbortSignal): Promise<BiliStatus | undefined> {
       try {
         const url = `${baseUrl()}/__bili/plugin/status?conversationId=${encodeURIComponent(conversationId)}`;
@@ -336,6 +446,28 @@ export async function installBillionContextInline(
   return bridge;
 }
 
+export function biliForkPrefix(
+  orderedMessages: readonly unknown[],
+  orderHash: string | undefined,
+  branchPoint?: number,
+): { prefix: readonly unknown[]; orderHash: string } | undefined {
+  if (
+    branchPoint !== undefined &&
+    (!Number.isSafeInteger(branchPoint) || branchPoint <= 0 || branchPoint > orderedMessages.length)
+  ) {
+    return undefined;
+  }
+  const count = branchPoint ?? orderedMessages.length;
+  const prefix = orderedMessages.slice(0, count);
+  return {
+    prefix,
+    orderHash:
+      count === orderedMessages.length && orderHash !== undefined
+        ? orderHash
+        : createHash("sha256").update(JSON.stringify(prefix), "utf8").digest("hex"),
+  };
+}
+
 function createDisabled(hadChain: boolean, currentPath: string): BillionContextInline {
   const noTools = async (): Promise<undefined> => undefined;
   let overrideConversationId: string | undefined;
@@ -357,6 +489,10 @@ function createDisabled(hadChain: boolean, currentPath: string): BillionContextI
         conversationId === undefined || conversationId.length === 0 ? undefined : conversationId;
     },
     registerIdentity: async () => false,
+    forkConversation: async () => ({
+      state: "degraded",
+      reason: "billion-context is disabled",
+    }),
     manifest: noTools,
     status: async () => undefined,
     callTool: async () => {
@@ -416,11 +552,13 @@ export function createIdentityFetch(
   inlineFetch: typeof globalThis.fetch,
   currentConversationId: () => string | undefined,
   observed: ObservedRequest[],
-  modelMetadata: {
-    readonly model?: string;
-    readonly contextWindow?: number;
-    readonly maxOutput?: number;
-  },
+  modelMetadata:
+    | BiliModelMetadata
+    | (() => {
+        readonly model?: string;
+        readonly contextWindow?: number;
+        readonly maxOutput?: number;
+      }),
 ): typeof globalThis.fetch {
   return async function piUiBillionContextFetch(input, init) {
     const url = fetchUrlOf(input);
@@ -441,14 +579,15 @@ export function createIdentityFetch(
     };
     if (conversationId !== undefined) identity["x-bili-plugin-conversation"] = conversationId;
     if (model) {
-      if (modelMetadata.model !== undefined) {
-        identity[PLUGIN_MODEL_HEADER] = modelMetadata.model;
+      const metadata = typeof modelMetadata === "function" ? modelMetadata() : modelMetadata;
+      if (metadata.model !== undefined) {
+        identity[PLUGIN_MODEL_HEADER] = metadata.model;
       }
-      if (modelMetadata.contextWindow !== undefined) {
-        identity[PLUGIN_CONTEXT_WINDOW_HEADER] = String(modelMetadata.contextWindow);
+      if (metadata.contextWindow !== undefined) {
+        identity[PLUGIN_CONTEXT_WINDOW_HEADER] = String(metadata.contextWindow);
       }
-      if (modelMetadata.maxOutput !== undefined) {
-        identity[PLUGIN_MAX_OUTPUT_HEADER] = String(modelMetadata.maxOutput);
+      if (metadata.maxOutput !== undefined) {
+        identity[PLUGIN_MAX_OUTPUT_HEADER] = String(metadata.maxOutput);
       }
     }
 

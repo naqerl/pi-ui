@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
   AssistantEntry,
+  type ContextView,
   type Conversation,
   type ConversationId,
   ConversationIdle,
@@ -21,9 +22,22 @@ import {
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
-import type { DelegateRunStatus, DelegateRunView, DelegateTokenUsage } from "../shared/types.js";
+import type {
+  DelegateContextMode,
+  DelegateEngineState,
+  DelegateRunStatus,
+  DelegateRunView,
+  DelegateTokenUsage,
+} from "../shared/types.js";
 import { createTimedBashTool, TIMED_BASH_DESCRIPTION } from "./bash-tool.js";
-import { withConversationIdentity } from "./billion-context.js";
+import { createBiliTools } from "./bili-tools.js";
+import {
+  type BillionContextInline,
+  biliIdentityForHead,
+  withBiliScope,
+  withConversationIdentity,
+} from "./billion-context.js";
+import { type DelegateSeed, inheritedSeed } from "./delegate-context.js";
 import { createJobTools } from "./job-tools.js";
 import type { JobManager } from "./jobs.js";
 import { buildPiSystemPrompt } from "./pi.js";
@@ -31,6 +45,13 @@ import { retrySettings } from "./retry.js";
 import { JOB_NOTICE_ENTRY_KIND } from "./session.js";
 
 /** Every sub-agent gets the coding tools plus the job tools a handed-off command needs. */
+export async function delegateReadTools(
+  bili: BillionContextInline | undefined,
+): Promise<readonly ToolRegistration[]> {
+  if (bili === undefined) return [];
+  return (await createBiliTools(bili)).filter((tool) => tool.name !== "bili_compress");
+}
+
 export const DELEGATE_TOOLS = [
   "read",
   "bash",
@@ -41,11 +62,19 @@ export const DELEGATE_TOOLS = [
   "job_cancel",
 ] as const;
 
-const DELEGATE_PROMPT = `You are a pi-ui sub-agent doing local work the parent chat handed you: config, files, and host commands.
-You do not see the parent conversation. Everything you need is in the user message.
-Use read, bash, edit, write, job_list, job_output, and job_cancel. Do not ask the operator a question.
+const DELEGATE_PROMPT_BASE = `Use read, bash, edit, write, job_list, job_output, and job_cancel. Do not ask the operator a question.
 ${TIMED_BASH_DESCRIPTION}
-When you are done, write a short report as your final message: what you changed, what you ran, and anything still blocked.`;
+When you are done, write a short report as your final message: what you changed, what you ran, and anything still blocked.
+If you cannot choose between two paths, stop and open your report with BLOCKED: followed by the question, so the parent chat can relay it in one line.`;
+
+export function delegatePrompt(mode: DelegateContextMode): string {
+  const opening =
+    mode === "inherit"
+      ? "You are a pi-ui sub-agent doing local work the parent chat handed you. You start with the chat's own conversation up to the operator's last request, so you already know the request, the paths that were read and the constraints that were agreed."
+      : "You are a pi-ui sub-agent doing local work the parent chat handed you: config, files, and host commands. You do not see the parent conversation. Everything you need is in the user message.";
+  return `${opening}
+${DELEGATE_PROMPT_BASE}`;
+}
 
 /** Told to the chat when a turn was in flight and the process restarted. */
 export const DELEGATE_RESTART_ERROR = "pi-ui restarted before this turn finished.";
@@ -92,6 +121,7 @@ export interface DelegateManagerOptions {
   readonly jobs?: JobManager;
   /** Override the bash foreground window. Defaults to PI_BASH_HANDOFF_MS, then 120 s. */
   readonly handoffMs?: number;
+  readonly bili?: BillionContextInline;
   /** Tests inject this. Production opens a sqlite harness per sub-agent. */
   readonly openSession?: (run: { id: string; cwd: string }) => Promise<DelegateSession>;
 }
@@ -99,6 +129,9 @@ export interface DelegateManagerOptions {
 export interface DelegateStartOptions {
   readonly prompt: string;
   readonly cwd?: string;
+  readonly context?: DelegateContextMode;
+  readonly deliverable?: string;
+  readonly seed?: DelegateSeed;
 }
 
 type TurnOutcome = "completed" | "failed" | "cancelled";
@@ -106,6 +139,13 @@ type TurnOutcome = "completed" | "failed" | "cancelled";
 interface SerializedDelegateRun {
   id: string;
   task: string;
+  deliverable?: string;
+  context?: DelegateContextMode;
+  inheritedEntries?: number;
+  inheritedCharacters?: number;
+  engine?: DelegateEngineState;
+  engineReason?: string;
+  engineChildId?: string;
   cwd: string;
   status: DelegateRunStatus;
   queuedAt: string;
@@ -124,6 +164,7 @@ interface TurnGate {
 }
 
 interface DelegateRun extends SerializedDelegateRun {
+  seed?: DelegateSeed;
   result?: string;
   cancelRequested: boolean;
   /** True while a prompt has been accepted and not yet finished. */
@@ -269,6 +310,7 @@ export class DelegateManager {
   private readonly writes = new Map<string, Promise<void>>();
   private indexWrite: Promise<void> = Promise.resolve();
   private notifier: ((text: string) => void | Promise<void>) | undefined;
+  private contextSource: (() => Promise<ContextView>) | undefined;
   private changeListener: (() => void) | undefined;
   private activeCount = 0;
   private shuttingDown = false;
@@ -329,6 +371,10 @@ export class DelegateManager {
     this.notifier = notifier;
   }
 
+  setContextSource(source: (() => Promise<ContextView>) | undefined): void {
+    this.contextSource = source;
+  }
+
   /** Called whenever a run is queued, starts, or finishes. The dock renders this. */
   onChange(listener: (() => void) | undefined): void {
     this.changeListener = listener;
@@ -370,23 +416,161 @@ export class DelegateManager {
       throw new DelegateError("The sub-agent prompt is empty.");
     }
     const cwd = this.resolveCwd(options.cwd);
+    const context: DelegateContextMode = options.context === "brief" ? "brief" : "inherit";
+    const deliverable =
+      typeof options.deliverable === "string" && options.deliverable.trim().length > 0
+        ? options.deliverable.trim()
+        : undefined;
     const now = new Date().toISOString();
     const id = `del_${Date.now().toString(36)}_${randomUUID().slice(0, 8)}`;
     const run = this.hydrate({
       id,
       task,
+      ...(deliverable === undefined ? {} : { deliverable }),
+      context,
       cwd,
       status: "queued",
       queuedAt: now,
       startedAt: null,
       endedAt: null,
     });
+    if (context === "inherit") {
+      run.seed = options.seed ?? (await this.resolveSeed());
+      this.recordSeed(run);
+      await this.forkInitial(run);
+    } else {
+      run.engine = "cold";
+    }
     run.turnOpen = true;
     this.runs.set(id, run);
     this.queue.push(id);
     this.save();
     this.pump();
     return this.viewOf(run);
+  }
+
+  private async resolveSeed(): Promise<DelegateSeed> {
+    if (this.contextSource === undefined) {
+      return {
+        drafts: [],
+        entries: 0,
+        characters: 0,
+        messages: 0,
+        forkable: true,
+        reason: "The chat context is not available yet.",
+      };
+    }
+    try {
+      return inheritedSeed(await this.contextSource());
+    } catch (error) {
+      return {
+        drafts: [],
+        entries: 0,
+        characters: 0,
+        messages: 0,
+        forkable: true,
+        reason: `The chat context could not be read: ${errorMessage(error)}`,
+      };
+    }
+  }
+
+  private recordSeed(run: DelegateRun): void {
+    if (run.seed === undefined) return;
+    run.inheritedEntries = run.seed.entries;
+    run.inheritedCharacters = run.seed.characters;
+  }
+
+  private delegateCurrentPath(run: Pick<DelegateRun, "id">): string {
+    return join(this.dir, run.id, "current.json");
+  }
+
+  private async forkInitial(run: DelegateRun): Promise<void> {
+    const bili = this.options.bili;
+    if (bili === undefined || !bili.enabled) {
+      run.engine = "cold";
+      run.engineReason = "billion-context is disabled";
+      return;
+    }
+    const seed = run.seed;
+    if (seed === undefined || seed.messages === 0) {
+      run.engine = "cold";
+      run.engineReason = seed?.reason ?? "nothing was inherited";
+      return;
+    }
+    const parentId = bili.currentConversationId();
+    if (parentId === undefined) {
+      run.engine = "cold";
+      run.engineReason = "the chat has no billion-context identity";
+      return;
+    }
+    await mkdir(dirname(this.delegateCurrentPath(run)), { recursive: true });
+    const childId = biliIdentityForHead(this.delegateCurrentPath(run), run.id, "0");
+    run.engineChildId = childId;
+    if (!seed.forkable) {
+      run.engine = "degraded";
+      run.engineReason = seed.reason;
+      return;
+    }
+    try {
+      const result = await bili.forkConversation({
+        parentId,
+        childId,
+        branchPoint: seed.messages,
+      });
+      run.engine = result.state;
+      if (result.reason !== undefined) run.engineReason = result.reason;
+      if (result.state !== "degraded") await bili.registerIdentity(childId);
+    } catch (error) {
+      run.engine = "degraded";
+      run.engineReason = errorMessage(error);
+    }
+  }
+
+  private async prepareEngine(
+    run: DelegateRun,
+    conversation: Conversation,
+  ): Promise<string | undefined> {
+    const bili = this.options.bili;
+    if (run.context !== "inherit" || bili === undefined || !bili.enabled) {
+      run.engine ??= "cold";
+      return undefined;
+    }
+    const view = await conversation.context(BACKGROUND_CONTEXT);
+    const headMarker = view.head?.id ?? 0;
+    const childId = biliIdentityForHead(this.delegateCurrentPath(run), run.id, String(headMarker));
+    if (run.engineChildId === childId) return childId;
+    const parentId = run.engineChildId ?? bili.currentConversationId();
+    if (parentId === undefined) {
+      run.engine = "cold";
+      run.engineReason = "the parent has no billion-context identity";
+      run.engineChildId = childId;
+      this.save();
+      return childId;
+    }
+    const initial = run.engineChildId === undefined;
+    run.engineChildId = childId;
+    if (initial && run.seed?.forkable === false) {
+      run.engine = "degraded";
+      run.engineReason = run.seed.reason;
+      this.save();
+      return childId;
+    }
+    const branchPoint = initial ? run.seed?.messages : undefined;
+    try {
+      const result = await bili.forkConversation({
+        parentId,
+        childId,
+        ...(branchPoint === undefined ? {} : { branchPoint }),
+      });
+      run.engine = result.state;
+      run.engineReason = result.reason;
+      if (result.state !== "degraded") await bili.registerIdentity(childId);
+    } catch (error) {
+      run.engine = "degraded";
+      run.engineReason = errorMessage(error);
+    }
+    this.save();
+    return childId;
   }
 
   /**
@@ -511,14 +695,15 @@ export class DelegateManager {
     // instead of being failed for the parent to continue by hand.
     if (wasLive && this.hasDatabase(raw.id)) {
       const run = this.hydrate({
+        ...raw,
         id: raw.id,
         task: raw.task,
+        context: raw.context ?? "brief",
         cwd: raw.cwd,
         status: "queued",
         queuedAt: raw.queuedAt,
         startedAt: raw.startedAt,
         endedAt: null,
-        ...(raw.usage === undefined ? {} : { usage: raw.usage }),
       });
       run.turnOpen = true;
       run.resumed = true;
@@ -552,6 +737,7 @@ export class DelegateManager {
     if (closed !== (raw.closed === true)) changed = true;
     const run = this.hydrate({
       ...raw,
+      context: raw.context ?? "brief",
       status,
       endedAt: wasLive && raw.endedAt === null ? new Date().toISOString() : raw.endedAt,
       ...(error === undefined ? {} : { error }),
@@ -638,6 +824,10 @@ export class DelegateManager {
       );
       let session = this.sessions.get(run.id);
       if (session === undefined) {
+        if (run.context === "inherit" && run.seed === undefined) {
+          run.seed = await this.resolveSeed();
+          this.recordSeed(run);
+        }
         session = await this.openFor(run);
         this.sessions.set(run.id, session);
       }
@@ -744,7 +934,12 @@ export class DelegateManager {
     const currentPath = join(dir, "current.json");
     const storage = await openNodeSqliteStorage(databasePath);
     const registry = createRegistry<ToolRegistration>();
-    const enabled = new Set<string>(DELEGATE_TOOLS);
+    const inheritedBiliTools =
+      run.context === "inherit" ? await delegateReadTools(this.options.bili) : [];
+    const enabled = new Set<string>([
+      ...DELEGATE_TOOLS,
+      ...inheritedBiliTools.map((tool) => tool.name),
+    ]);
     const coding: ToolRegistration[] = (createCodingTools().tools ?? []).filter(
       (tool) => enabled.has(tool.name) && tool.name !== "bash",
     );
@@ -767,6 +962,11 @@ export class DelegateManager {
       );
     }
     registry.install(defineExtension({ name: "delegate-coding-tools", tools: coding }));
+    if (inheritedBiliTools.length > 0) {
+      registry.install(
+        defineExtension({ name: "delegate-billion-context-tools", tools: inheritedBiliTools }),
+      );
+    }
     const harness = await HarnessImpl.open(
       storage,
       {
@@ -786,7 +986,7 @@ export class DelegateManager {
       },
       BACKGROUND_CONTEXT,
     );
-    const instructions = await this.instructions(run.cwd);
+    const instructions = await this.instructions(run);
     const tools = registry
       .snapshot()
       .tools()
@@ -814,6 +1014,7 @@ export class DelegateManager {
         },
         BACKGROUND_CONTEXT,
       );
+      await this.commitSeed(conversation, run.seed);
       await writeConversationId(currentPath, conversation.id);
     } else {
       await conversation.configure(
@@ -826,16 +1027,42 @@ export class DelegateManager {
         BACKGROUND_CONTEXT,
       );
     }
-    return new DurableDelegateSession(harness, conversation);
+    await this.prepareEngine(run, conversation);
+    const activeModel = this.options.model;
+    return new DurableDelegateSession(
+      harness,
+      conversation,
+      run.context ?? "brief",
+      activeModel === undefined
+        ? undefined
+        : {
+            model: activeModel.id,
+            contextWindow: activeModel.contextWindow,
+            maxOutput: activeModel.maxTokens,
+          },
+      () => this.prepareEngine(run, conversation),
+    );
   }
 
-  private async instructions(cwd: string): Promise<string> {
-    let base = this.promptCache.get(cwd);
+  private async commitSeed(
+    conversation: Conversation,
+    seed: DelegateSeed | undefined,
+  ): Promise<void> {
+    if (seed === undefined || seed.drafts.length === 0) return;
+    await conversation.commit(async (tx) => {
+      for (const draft of seed.drafts) {
+        await tx.appendEntry(conversation.id, draft);
+      }
+    }, BACKGROUND_CONTEXT);
+  }
+
+  private async instructions(run: DelegateRun): Promise<string> {
+    let base = this.promptCache.get(run.cwd);
     if (base === undefined) {
-      base = await buildPiSystemPrompt(cwd, this.options.models, DELEGATE_TOOLS);
-      this.promptCache.set(cwd, base);
+      base = await buildPiSystemPrompt(run.cwd, this.options.models, DELEGATE_TOOLS);
+      this.promptCache.set(run.cwd, base);
     }
-    return `${base}\n\n${DELEGATE_PROMPT}`;
+    return `${base}\n\n${delegatePrompt(run.context ?? "brief")}`;
   }
 
   private viewOf(run: DelegateRun): DelegateRunView {
@@ -843,7 +1070,15 @@ export class DelegateManager {
       id: run.id,
       agent: "subagent",
       task: run.task,
-      taskFirstLine: firstLine(run.task),
+      taskFirstLine: firstLine(run.deliverable ?? run.task),
+      ...(run.deliverable === undefined ? {} : { deliverable: run.deliverable }),
+      context: run.context ?? "brief",
+      ...(run.engine === undefined ? {} : { engine: run.engine }),
+      ...(run.engineReason === undefined ? {} : { engineReason: run.engineReason }),
+      ...(run.inheritedEntries === undefined ? {} : { inheritedEntries: run.inheritedEntries }),
+      ...(run.inheritedCharacters === undefined
+        ? {}
+        : { inheritedCharacters: run.inheritedCharacters }),
       cwd: run.cwd,
       status: run.chipPending && run.status === "idle" ? "running" : run.status,
       queuedAt: run.queuedAt,
@@ -885,7 +1120,7 @@ export class DelegateManager {
         : `Continue this sub-agent with acp_delegate_continue runId "${run.id}". Do not poll or wait.`;
     return [
       `[acp_delegate ${marker}] run \`${run.id}\` ${verb} after ${formatDuration(run.startedAt, run.endedAt)}.`,
-      `Prompt: ${firstLine(run.task)}`,
+      `Prompt: ${firstLine(run.deliverable ?? run.task)}`,
       `Result: ${this.pathOf(run, "result")}`,
       `Activity: ${this.pathOf(run, "activity")}`,
       ...(run.usage === undefined
@@ -945,6 +1180,15 @@ export class DelegateManager {
     const runs: SerializedDelegateRun[] = [...this.runs.values()].map((run) => ({
       id: run.id,
       task: run.task,
+      ...(run.deliverable === undefined ? {} : { deliverable: run.deliverable }),
+      context: run.context ?? "brief",
+      ...(run.inheritedEntries === undefined ? {} : { inheritedEntries: run.inheritedEntries }),
+      ...(run.inheritedCharacters === undefined
+        ? {}
+        : { inheritedCharacters: run.inheritedCharacters }),
+      ...(run.engine === undefined ? {} : { engine: run.engine }),
+      ...(run.engineReason === undefined ? {} : { engineReason: run.engineReason }),
+      ...(run.engineChildId === undefined ? {} : { engineChildId: run.engineChildId }),
       cwd: run.cwd,
       status: run.status,
       queuedAt: run.queuedAt,
@@ -978,11 +1222,30 @@ class DurableDelegateSession implements DelegateSession {
   constructor(
     private readonly harness: Harness,
     private readonly conversation: Conversation,
+    private readonly context: DelegateContextMode,
+    private readonly model:
+      | { readonly model?: string; readonly contextWindow?: number; readonly maxOutput?: number }
+      | undefined,
+    private readonly ensureEngine: () => Promise<string | undefined>,
   ) {}
+
+  private async scope<T>(run: () => Promise<T>): Promise<T> {
+    if (this.context !== "inherit") {
+      return withConversationIdentity(String(this.conversation.id), run);
+    }
+    const conversationId = await this.ensureEngine();
+    return withBiliScope(
+      {
+        ...(conversationId === undefined ? {} : { conversationId }),
+        ...(this.model === undefined ? {} : { model: this.model }),
+      },
+      run,
+    );
+  }
 
   async submit(prompt: string): Promise<DelegateTurnResult> {
     try {
-      const outcome = await withConversationIdentity(String(this.conversation.id), async () => {
+      const outcome = await this.scope(async () => {
         const submission = await this.conversation.submit(
           { type: "input", content: prompt },
           BACKGROUND_CONTEXT,
@@ -1002,7 +1265,7 @@ class DurableDelegateSession implements DelegateSession {
    */
   async resume(prompt: string): Promise<DelegateTurnResult> {
     try {
-      const outcome = await withConversationIdentity(String(this.conversation.id), async () => {
+      const outcome = await this.scope(async () => {
         const inspection = await this.harness.inspect(BACKGROUND_CONTEXT);
         const liveSubmission = [...inspection.submissions]
           .reverse()
@@ -1061,7 +1324,7 @@ class DurableDelegateSession implements DelegateSession {
    */
   async submitNotice(text: string): Promise<void> {
     const createdAt = new Date().toISOString();
-    await withConversationIdentity(String(this.conversation.id), async () => {
+    await this.scope(async () => {
       await this.conversation.submit(
         {
           type: "input",
@@ -1076,6 +1339,11 @@ class DurableDelegateSession implements DelegateSession {
         BACKGROUND_CONTEXT,
       );
     });
+  }
+
+  async toolNames(): Promise<string[]> {
+    const agent = await this.conversation.agent(BACKGROUND_CONTEXT);
+    return agent.tools.map((tool) => tool.name);
   }
 
   abort(): void {

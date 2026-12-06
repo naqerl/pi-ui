@@ -355,7 +355,9 @@ export function BackgroundJobsSheet({
                       </span>
                     </div>
                     <div className="mt-xs font-mono text-[11px] text-muted-foreground">
-                      {run.status} · started{" "}
+                      <span data-testid="bg-jobs-sheet-context">{run.context}</span> ·{" "}
+                      <span data-testid="bg-jobs-sheet-run-id">{run.id}</span> · {run.status} ·
+                      started{" "}
                       <time
                         dateTime={run.startedAt ?? run.queuedAt}
                         title={formatDateTime(run.startedAt ?? run.queuedAt)}
