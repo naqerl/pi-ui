@@ -341,7 +341,8 @@ function Client:update()
         height = text_height,
     }
     local VerticalGroup = require("ui/widget/verticalgroup")
-    local group = VerticalGroup:new { align = "left", self.text_widget }
+    local group = VerticalGroup:new { align = "left" }
+    group[#group + 1] = self.text_widget
     for _, key in ipairs(self.chart_order) do
         if key:sub(1, #prefix) == prefix then
             local entry = self.chart_buffers[key]
