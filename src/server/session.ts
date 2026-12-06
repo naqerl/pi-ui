@@ -367,6 +367,7 @@ export interface DurableSessionOptions {
     readonly prompt?: () => Promise<{ readonly instructions: string; readonly changed: boolean }>;
     readonly models?: () => Promise<import("./models.js").ModelCatalogReload>;
   };
+  readonly extraChatTools?: readonly import("@earendil-works/pi-durable").ToolRegistration[];
 }
 
 export interface DurableSessionBoot {
@@ -465,6 +466,7 @@ export async function openDurableSession(
     ...(options.diagrams === undefined ? {} : { diagrams: options.diagrams }),
     ...(options.operator === undefined ? {} : { operator: options.operator }),
     ...(reload === undefined ? {} : { reload }),
+    ...(options.extraChatTools === undefined ? {} : { extraChatTools: options.extraChatTools }),
   });
 
   const harness = await HarnessImpl.open(
