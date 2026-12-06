@@ -50,6 +50,34 @@ function api.digest(value)
     return digest_value(value, {})
 end
 
+local MAX_DENULL_DEPTH = 40
+
+local function denull(value, depth, seen)
+    local kind = type(value)
+    if kind == "function" or kind == "userdata" or kind == "thread" then
+        return nil
+    end
+    if kind ~= "table" then
+        return value
+    end
+    if depth > MAX_DENULL_DEPTH then
+        return nil
+    end
+    if seen[value] then
+        return nil
+    end
+    seen[value] = true
+    for key, item in pairs(value) do
+        value[key] = denull(item, depth + 1, seen)
+    end
+    seen[value] = nil
+    return value
+end
+
+function api.denull(value, depth)
+    return denull(value, depth or 0, {})
+end
+
 local function escape_component(value)
     return (tostring(value or ""):gsub("[^%w%-%._~]", function(character)
         return string.format("%%%02X", string.byte(character))
@@ -174,8 +202,13 @@ function api:request(method, path, payload)
     if not decoded then
         return { ok = false, status = result.status, error = "Invalid JSON response" }
     end
-    if type(data) == "table" and data.ok == false and data.error ~= nil then
-        return { ok = false, status = result.status, error = tostring(data.error) }
+    data = api.denull(data)
+    if type(data) == "table" and data.ok == false then
+        return {
+            ok = false,
+            status = result.status,
+            error = tostring(data.error or "Request failed"),
+        }
     end
     return { ok = true, status = result.status, data = data }
 end

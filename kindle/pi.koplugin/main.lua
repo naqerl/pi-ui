@@ -493,8 +493,13 @@ end
 
 function Client:showQuestionActions()
     local task
-    for _, candidate in ipairs(self.controller.data and self.controller.data.tasks
-        and self.controller.data.tasks.tasks or {}) do
+    local data = self.controller.data
+    local tasks = type(data) == "table" and data.tasks or nil
+    local candidates = type(tasks) == "table" and tasks.tasks or {}
+    if type(candidates) ~= "table" then
+        candidates = {}
+    end
+    for _, candidate in ipairs(candidates) do
         if candidate.id == self.controller.params.id or render.short_id(candidate.id)
             == tostring(self.controller.params.id) then
             task = candidate

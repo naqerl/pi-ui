@@ -22,7 +22,8 @@ local function deep_copy(value, seen)
 end
 
 local function state_tasks(snapshot)
-    if snapshot ~= nil and snapshot.tasks ~= nil and snapshot.tasks.tasks ~= nil then
+    if snapshot ~= nil and type(snapshot.tasks) == "table"
+        and type(snapshot.tasks.tasks) == "table" then
         return snapshot.tasks.tasks
     end
     return {}
@@ -141,7 +142,8 @@ end
 local function chat_fields(snapshot)
     return {
         run = snapshot and snapshot.run,
-        runError = snapshot and snapshot.runError and snapshot.runError.message or nil,
+        runError = type(snapshot) == "table" and type(snapshot.runError) == "table"
+            and snapshot.runError.message or nil,
         messages = message_fields(snapshot),
         activity = activity_fields(snapshot),
         taskIds = (function()
@@ -251,7 +253,8 @@ local home_screen = {
     fields = function(snapshot)
         return {
             run = snapshot.run,
-            runError = snapshot.runError and snapshot.runError.message or nil,
+            runError = type(snapshot) == "table" and type(snapshot.runError) == "table"
+                and snapshot.runError.message or nil,
             tasks = ledger_fields(snapshot),
         }
     end,
@@ -704,17 +707,19 @@ function screens.screen_digest(rendered, chart_height)
 end
 
 function screens.plot_digest(view, chart_height)
-    if view == nil then
+    if type(view) ~= "table" then
         return api_module.digest({ height = chart_height })
     end
     if type(view.series) == "table" and #view.series > 0 then
         local series = {}
         for _, item in ipairs(view.series) do
-            series[#series + 1] = {
-                key = item.key,
-                label = item.label,
-                points = item.points,
-            }
+            if type(item) == "table" then
+                series[#series + 1] = {
+                    key = item.key,
+                    label = item.label,
+                    points = item.points,
+                }
+            end
         end
         return api_module.digest({ series = series, height = chart_height })
     end

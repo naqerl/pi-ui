@@ -13,6 +13,8 @@ harness.root = script_root(arg and arg[0])
 package.path = harness.root .. "/kindle/pi.koplugin/?.lua;"
     .. harness.root .. "/kindle/test/?.lua;" .. package.path
 
+local json_null = function() end
+
 local function json_encode(value)
     local kind = type(value)
     if value == nil then
@@ -214,7 +216,7 @@ local function json_decode(text)
         end
         if character == "n" and text:sub(position, position + 3) == "null" then
             position = position + 4
-            return nil
+            return json_null
         end
         return parse_number()
     end
@@ -224,7 +226,7 @@ local function json_decode(text)
     return value
 end
 
-harness.json = { encode = json_encode, decode = json_decode }
+harness.json = { encode = json_encode, decode = json_decode, null = json_null }
 
 local json_module = harness.json
 

@@ -134,7 +134,8 @@ function render.short_id(id)
 end
 
 local function task_list(snapshot)
-    if snapshot ~= nil and snapshot.tasks ~= nil and snapshot.tasks.tasks ~= nil then
+    if snapshot ~= nil and type(snapshot.tasks) == "table"
+        and type(snapshot.tasks.tasks) == "table" then
         return snapshot.tasks.tasks
     end
     return {}
@@ -184,7 +185,8 @@ function render.home(snapshot)
         lines[#lines + 1] = ""
         lines[#lines + 1] = "no open tasks"
     end
-    if snapshot ~= nil and snapshot.runError ~= nil and snapshot.runError.message ~= nil then
+    if snapshot ~= nil and type(snapshot.runError) == "table"
+        and snapshot.runError.message ~= nil then
         lines[#lines + 1] = ""
         lines[#lines + 1] = "error: " .. tostring(snapshot.runError.message)
     end
@@ -320,7 +322,8 @@ function render.transcript(snapshot, width, known_ids)
     if #lines == 0 then
         lines[1] = "no messages"
     end
-    if snapshot ~= nil and snapshot.runError ~= nil and snapshot.runError.message ~= nil then
+    if snapshot ~= nil and type(snapshot.runError) == "table"
+        and snapshot.runError.message ~= nil then
         lines[#lines + 1] = ""
         lines[#lines + 1] = "error: " .. tostring(snapshot.runError.message)
     end
@@ -410,7 +413,7 @@ function render.task_document(task, width)
 end
 
 function render.widget(view)
-    if view == nil then
+    if type(view) ~= "table" then
         return { "error: no value" }
     end
     if view.error ~= nil then
@@ -477,22 +480,34 @@ function render.widget(view)
         if view.value ~= nil then
             lines[#lines + 1] = tostring(view.value)
         end
-        local series = view.series or {}
-        if #series == 0 and view.points ~= nil then
+        local series = type(view.series) == "table" and view.series or {}
+        if #series == 0 and type(view.points) == "table" then
             series = { { key = "value", points = view.points } }
         end
         for _, item in ipairs(series) do
-            local last
-            for _, point in ipairs(item.points or {}) do
-                if point ~= nil then
-                    last = point
+            if type(item) == "table" then
+                local points = type(item.points) == "table" and item.points or {}
+                local last
+                local count = 0
+                for key in pairs(points) do
+                    if type(key) == "number" and key > count and key == math.floor(key) then
+                        count = key
+                    end
                 end
+                for index = 1, count do
+                    local point = points[index]
+                    local point_kind = type(point)
+                    if point_kind == "string" or point_kind == "number"
+                        or point_kind == "boolean" then
+                        last = point
+                    end
+                end
+                local line = tostring(item.label or item.key or "series")
+                if last ~= nil then
+                    line = line .. ": " .. tostring(last)
+                end
+                lines[#lines + 1] = line
             end
-            local line = tostring(item.label or item.key or "series")
-            if last ~= nil then
-                line = line .. ": " .. tostring(last)
-            end
-            lines[#lines + 1] = line
         end
         if #lines == 0 then
             lines[1] = "no data"
@@ -504,14 +519,18 @@ function render.widget(view)
 end
 
 function render.dashboard_view(widget, data)
-    local value = data and data.values and data.values[widget.id]
-    if value == nil then
+    local values = data and data.values
+    if type(values) ~= "table" or type(widget) ~= "table" then
         return { error = "no value in the dashboard payload" }
     end
-    if value.error ~= nil then
+    local value = values[widget.id]
+    if type(value) ~= "table" then
+        return { error = "no value in the dashboard payload" }
+    end
+    if type(value.error) == "string" then
         return { error = tostring(value.error) }
     end
-    if value.view ~= nil then
+    if type(value.view) == "table" then
         return value.view
     end
     return { error = "no resolved view in the dashboard payload" }
@@ -548,7 +567,7 @@ function render.dashboard(data, _width)
                 for _, line in ipairs(render.widget(view)) do
                     lines[#lines + 1] = "  " .. line
                 end
-                if view ~= nil and view.kind == "sparkline" and view.error == nil then
+                if type(view) == "table" and view.kind == "sparkline" and view.error == nil then
                     local height = widget.chart and widget.chart.height or 80
                     local ticks = chart.ticks(view, height)
                     local labels = {}
@@ -576,7 +595,7 @@ function render.dashboard(data, _width)
             for _, line in ipairs(render.widget(view)) do
                 lines[#lines + 1] = "  " .. line
             end
-            if view ~= nil and view.kind == "sparkline" and view.error == nil then
+            if type(view) == "table" and view.kind == "sparkline" and view.error == nil then
                 local height = widget.chart and widget.chart.height or 80
                 local ticks = chart.ticks(view, height)
                 local labels = {}
