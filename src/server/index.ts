@@ -362,6 +362,12 @@ const events = new McpEventFeed(boot.mcp.subscriptionRegistry, {
   startedAt: boot.mcp.startedAt,
 });
 await events.hydrate();
+events.setDeclaredRows(
+  (rows) =>
+    boot.mcp.declaredSubscriptionRows(
+      rows as unknown as Record<string, unknown>[],
+    ) as unknown as typeof rows,
+);
 boot.mcp.setLiveIdLookup((stableId) => events.adapterIdsForStableId(stableId));
 boot.mcp.setLiveIdCancel((stableId) => {
   events.cancel(stableId);

@@ -50,7 +50,7 @@ async function stopSubscription(browser: Page, name: string) {
         )?.status,
       { timeout: 20_000 },
     )
-    .toBe("cancelled");
+    .toBeUndefined();
 }
 
 /** The highest activity order a completed tool_search already has. */

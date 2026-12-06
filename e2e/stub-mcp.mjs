@@ -6,6 +6,7 @@ import { z } from "zod";
 
 let cutStarted = false;
 let cutClosedCleanly = false;
+let refuseStarted = false;
 
 const server = new Server(
   { name: "stub-mcp", version: "1.0.0" },
@@ -97,6 +98,16 @@ server.setRequestHandler(
         delivery: ["push"],
         description: "A declared stream that stays open without sending an event.",
       },
+      {
+        name: "stub-refuse",
+        delivery: ["push"],
+        description: "The first subscribe is refused with a named error; the next one succeeds.",
+      },
+      {
+        name: "stub-die",
+        delivery: ["push"],
+        description: "One repeated event, then the stream ends with a named failure.",
+      },
     ],
   }),
 );
@@ -144,6 +155,27 @@ server.setRequestHandler(
     const hold = () => new Promise((resolve) => setTimeout(resolve, 120_000));
     if (params.name === "stub-silent") {
       await hold();
+      return {};
+    }
+    if (params.name === "stub-refuse") {
+      if (!refuseStarted) {
+        refuseStarted = true;
+        throw new Error("stub refuses the first subscribe");
+      }
+      setTimeout(() => wave("stub-refuse", prefix("refuse"), 1, 1), 100);
+      await hold();
+      return {};
+    }
+    if (params.name === "stub-die") {
+      setTimeout(() => {
+        wave("stub-die", prefix("die"), 1, 1);
+        setTimeout(() => {
+          void notify("notifications/events/terminated", {
+            error: { message: "stub stream ended" },
+          });
+        }, 100);
+      }, 100);
+      await new Promise((resolve) => setTimeout(resolve, 300));
       return {};
     }
     if (params.name === "stub-cut") {

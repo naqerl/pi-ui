@@ -348,6 +348,8 @@ export interface McpSubscriptionView {
   lastError?: string;
   /** ISO time of `lastError`. */
   lastErrorAt?: string;
+  nextRetryAt?: string;
+  attempts?: number;
   /** Consecutive automatic recovery attempts that failed. */
   recoveryFailures?: number;
   /** A re-subscribe succeeded but no post-recovery heartbeat/event has arrived yet. */

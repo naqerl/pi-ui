@@ -318,6 +318,16 @@ function subscriptionFrom(value: unknown): McpSubscriptionView | null {
     typeof value.lastErrorAt === "string" && value.lastErrorAt.length > 0
       ? value.lastErrorAt
       : undefined;
+  const nextRetryAt =
+    typeof value.nextRetryAt === "string" && value.nextRetryAt.length > 0
+      ? value.nextRetryAt
+      : undefined;
+  const attempts =
+    typeof value.attempts === "number" &&
+    Number.isSafeInteger(value.attempts) &&
+    value.attempts >= 0
+      ? value.attempts
+      : undefined;
   const recoveryFailures =
     typeof value.recoveryFailures === "number" &&
     Number.isSafeInteger(value.recoveryFailures) &&
@@ -358,6 +368,8 @@ function subscriptionFrom(value: unknown): McpSubscriptionView | null {
     ...(lastPollAt === undefined ? {} : { lastPollAt }),
     ...(lastError === undefined ? {} : { lastError }),
     ...(lastErrorAt === undefined ? {} : { lastErrorAt }),
+    ...(nextRetryAt === undefined ? {} : { nextRetryAt }),
+    ...(attempts === undefined ? {} : { attempts }),
     ...(recoveryFailures === undefined ? {} : { recoveryFailures }),
     ...(recoveryPending === undefined ? {} : { recoveryPending }),
     ...(recoveryStartedAt === undefined ? {} : { recoveryStartedAt }),
@@ -669,6 +681,9 @@ export class McpEventFeed {
   private readonly now: () => number;
   /** One quiet window per durable identity, shared with the ChatService timer. */
   private readonly outageQuiet: OutageQuiet;
+  private declaredRows:
+    | ((rows: readonly McpSubscriptionView[]) => readonly McpSubscriptionView[])
+    | undefined;
 
   constructor(
     private readonly registry?: McpSubscriptionRegistry,
@@ -688,13 +703,22 @@ export class McpEventFeed {
   }
 
   get state(): McpEventsState {
+    const live = [...this.subscriptions.values()];
     return {
-      subscriptions: [...this.subscriptions.values()],
+      subscriptions: this.declaredRows === undefined ? live : [...this.declaredRows(live)],
       events: this.events,
       notice: this.notice,
       ...(this.gap === undefined ? {} : { gap: this.gap }),
       revision: this.revision,
     };
+  }
+
+  setDeclaredRows(
+    projection:
+      | ((rows: readonly McpSubscriptionView[]) => readonly McpSubscriptionView[])
+      | undefined,
+  ): void {
+    this.declaredRows = projection;
   }
 
   /** The live view with this durable identity, regardless of its adapter id. */
@@ -1616,10 +1640,25 @@ export class McpEventFeed {
         true,
         record.cursor ?? undefined,
       );
-      // A restore rejected by the server has no live adapter session, but the
-      // durable cancellation must still be visible in /api/state.
-      if (record.status === "cancelled" || record.state === "cancelled") {
-        const view = subscriptionFrom({ ...record, id: record.id ?? stableId });
+      const failed =
+        record.lastError !== undefined ||
+        record.status === "failed" ||
+        record.status === "reconnecting" ||
+        record.status === "stopped" ||
+        record.status === "ended";
+      if (record.status === "cancelled" || record.state === "cancelled" || failed) {
+        const status =
+          failed && record.status !== "cancelled" && record.state !== "cancelled"
+            ? record.status === "active"
+              ? "error"
+              : record.status
+            : record.status;
+        const view = subscriptionFrom({
+          ...record,
+          id: record.id ?? stableId,
+          status,
+          state: failed && record.state === undefined ? "recovering" : record.state,
+        });
         if (view !== null) this.storeView(view);
       }
     }

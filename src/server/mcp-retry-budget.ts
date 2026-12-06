@@ -3,10 +3,12 @@
  * window in `mcp-outage-quiet.ts` cannot drift from the delays the runtime
  * actually spends before it declares a stream stalled.
  *
- * Supervisor reopens back off; five failures make the stall terminal.
+ * Supervisor reopens back off; after the ladder is spent it keeps trying at a
+ * steady interval. A stall is a report, never a reason to stop.
  */
 export const MCP_SUPERVISE_RETRY_DELAYS_MS = [5_000, 10_000, 20_000, 40_000, 60_000] as const;
 export const MCP_SUPERVISE_MAX_ATTEMPTS = MCP_SUPERVISE_RETRY_DELAYS_MS.length;
+export const MCP_SUPERVISE_STEADY_MS = 60_000;
 /** The supervisor compares declarations with the adapter's own list this often. */
 export const MCP_SUPERVISE_DEFAULT_MS = 30_000;
 /** The whole ladder: 5 + 10 + 20 + 40 + 60 = 135 s of retry delays. */
@@ -31,4 +33,12 @@ export function superviseRetryDelays(): readonly number[] {
     .map((part) => positiveDurationMs(part))
     .filter((part): part is number => part !== undefined);
   return parsed.length > 0 ? parsed : MCP_SUPERVISE_RETRY_DELAYS_MS;
+}
+
+export function supervisionDelay(
+  attempt: number,
+  delays: readonly number[] = MCP_SUPERVISE_RETRY_DELAYS_MS,
+): number {
+  const index = Math.max(0, Math.floor(attempt));
+  return delays[index] ?? MCP_SUPERVISE_STEADY_MS;
 }
