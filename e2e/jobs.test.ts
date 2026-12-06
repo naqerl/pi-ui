@@ -7,7 +7,13 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { ToolExecutionResult, ToolPark, ToolRegistration } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { createReadTool } from "@earendil-works/pi-durable/tools";
+import {
+  createBashTool,
+  createEditTool,
+  createReadTool,
+  createWriteTool,
+} from "@earendil-works/pi-durable/tools";
+import { CHAT_EXCLUDED_TOOLS, chatToolGroups } from "../src/server/app-registry.js";
 import { createJobTools } from "../src/server/job-tools.js";
 import { JobManager, type JobRecord, jobNotice, tailLines } from "../src/server/jobs.js";
 
@@ -576,4 +582,24 @@ test("promotions share the one orphan watcher already running", async (t) => {
 test("tailLines keeps the last lines within the character cap", () => {
   assert.equal(tailLines("a\nb\nc\n", 2, 100), "b\nc\n");
   assert.equal(tailLines("abcdef", 5, 3), "def");
+});
+
+test("the chat tool groups exclude every workspace tool", async (t) => {
+  const { dataDir, track } = await jobStore(t);
+  const jobs = track(new JobManager(dataDir, cwd));
+  await jobs.load();
+  const groups = chatToolGroups({
+    taskTools: [createReadTool(), createBashTool(), createEditTool(), createWriteTool()],
+    jobTools: createJobTools(jobs),
+    extraTools: [createReadTool()],
+  });
+  const names = groups.flatMap((group) => group.tools.map((tool) => tool.name));
+  assert.deepEqual([...CHAT_EXCLUDED_TOOLS], ["read", "write", "edit", "bash", "job_start"]);
+  for (const name of CHAT_EXCLUDED_TOOLS) assert.equal(names.includes(name), false);
+  for (const name of ["job_list", "job_output", "job_cancel"])
+    assert.equal(names.includes(name), true);
+  assert.deepEqual(
+    groups.map((group) => group.name),
+    ["pi-ui-job-tools"],
+  );
 });

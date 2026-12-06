@@ -251,8 +251,6 @@ export function startFakeModelServer() {
 
     const messages = Array.isArray(body.messages) ? body.messages : [];
     const last = messages.at(-1);
-    // "JOBSTART <command>" calls job_start once; the tool result is then read back.
-    const jobCommand = prompt.match(/^JOBSTART (.+)$/m)?.[1];
     // "TOOLCALLS [{"name":…,"arguments":{…}}, …]" makes those calls in one turn.
     // {{FAKE_HTTP}} in the JSON becomes this server's origin.
     const toolCalls = prompt.match(/^TOOLCALLS (.+)$/ms)?.[1];
@@ -288,38 +286,6 @@ export function startFakeModelServer() {
           total_tokens: 24_600 * calls.length,
         }),
       );
-      res.write("data: [DONE]\n\n");
-      res.end();
-      return;
-    }
-    if (last?.role === "user" && jobCommand) {
-      writeEvent(res, {
-        id: "chatcmpl-e2e",
-        object: "chat.completion.chunk",
-        created: Math.floor(Date.now() / 1000),
-        model: "e2e-model",
-        choices: [
-          {
-            index: 0,
-            delta: {
-              role: "assistant",
-              tool_calls: [
-                {
-                  index: 0,
-                  id: `call_${Date.now()}`,
-                  type: "function",
-                  function: {
-                    name: "job_start",
-                    arguments: JSON.stringify({ command: jobCommand }),
-                  },
-                },
-              ],
-            },
-            finish_reason: null,
-          },
-        ],
-      });
-      writeEvent(res, chunkFor("", "tool_calls"));
       res.write("data: [DONE]\n\n");
       res.end();
       return;

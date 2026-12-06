@@ -95,6 +95,18 @@ const baselineGap = (browser: Browser) =>
     return Math.abs(textBottom(word) - textBottom(count));
   });
 
+async function startBackgroundJob(browser: Browser, command: string): Promise<Job> {
+  return browser.evaluate(async (body) => {
+    const response = await fetch("/api/e2e/jobs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ command: body }),
+    });
+    if (response.status !== 201) throw new Error(`e2e jobs answered ${response.status}`);
+    return (await response.json()) as Job;
+  }, command);
+}
+
 async function sendText(browser: Browser, text: string): Promise<void> {
   const status = await browser.evaluate(async (body) => {
     const response = await fetch("/api/message", {
@@ -154,7 +166,7 @@ test("a background job count opens a live sheet and returns focus to the compose
   const baseline = empty.statusY;
 
   const marker = `BG_JOBS_${Date.now()}`;
-  await sendText(browser, `JOBSTART sleep 60; echo ${marker}`);
+  await startBackgroundJob(browser, `sleep 60; echo ${marker}`);
   await expect.poll(() => hasCounts(browser), { timeout: 20_000 }).toBe(true);
   await expect(screen.getByTestId("bg-jobs-line-jobs")).toHaveText("1 job");
   expect(await boxOf(browser, "bg-jobs-line-subagents")).toBeNull();
