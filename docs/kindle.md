@@ -1,0 +1,141 @@
+# pi on the Kindle Scribe
+
+`kindle/pi.koplugin` is a KOReader plugin that opens pi-ui as static, page-turnable
+screens on an e-ink reader. It does not embed a browser: every screen is built from
+the view models the server already resolves, so the plugin never re-implements a
+server rule.
+
+## Install
+
+1. Jailbreak the Scribe and install KOReader.
+2. Copy `kindle/pi.koplugin` into `koreader/plugins/` on the device.
+3. In KOReader open **pi → Settings** and set the base URL. The default is
+   `http://127.0.0.1:8787`; replace it with `http://<host>:8787`, where `<host>` is
+   the machine running pi-ui.
+4. Open **pi → Open pi**. No other client setting is written.
+
+The plugin is Lua 5.1 only and has no third-party modules or C extensions. It uses
+KOReader's own `socket.http`, `ssl.https`, `json`, `lfs` and BlitBuffer.
+
+## What each screen fetches
+
+One request per open. The only follow-up request is an explicit **Earlier** action.
+
+| Screen    | Request                    |
+| --------- | -------------------------- |
+| Home      | `GET /api/state`           |
+| Chat      | `GET /api/state`           |
+| Task      | `GET /api/state`           |
+| Plan chat | `GET /api/tasks/:id/chat`  |
+| Stats     | `GET /api/dashboard`       |
+| Dashboard | `GET /api/dashboard`       |
+| Events    | `GET /api/state`           |
+| Activity  | `GET /api/state`           |
+| Diagram   | `GET /api/diagrams/:id`    |
+| Earlier   | `GET /api/history?before=` |
+| Image     | `GET /api/media/:id`       |
+
+Writes use the same endpoints as the web client: `POST /api/message`,
+`POST /api/steer/:id`, `POST /api/stop`, `POST /api/tasks`,
+`PATCH /api/tasks/:id`, `POST /api/tasks/:id/chat` and
+`POST /api/tasks/:id/questions/answer`. Every write is followed by one state
+re-read; nothing is optimistic. A failed write keeps the previous content and adds
+one error line, and is not retried automatically.
+
+## Repaint contract
+
+- Opening a screen paints once with `UIManager:setDirty(widget, "full")`.
+- Every later update is partial and covers only the lines that changed.
+- A screen is repainted only when the digest of the fields it renders changes.
+  Timestamps that the screen does not draw are not part of the digest, so a state
+  poll that changes nothing calls `setDirty` zero times.
+- There is no spinner, animation or sub-second timer. The only timer is the state
+  poll: 15 seconds by default, armed while the main run is `running` or the open
+  task's plan run is live, and cleared when the screen closes.
+- A sparkline is painted when its series first appears and again only when its
+  series digest changes. Reopening the same unchanged dashboard paints no plot.
+- Removing a plot or shortening the plot band unions the previous chart band
+  into the partial dirty region, so the old sparkline cannot stay on the screen
+  as a ghost.
+
+### Dashboard widget views
+
+`GET /api/dashboard` carries each widget's resolved view under
+`values[<id>].view`. The plugin renders that view and never repeats a server
+mapping or builtin-source rule. A widget the server could not resolve carries
+`values[<id>].error`, which becomes its own `error:` line. A payload that has no
+resolved view for a widget also shows an `error:` line rather than a blank card,
+so a payload gap is visible on the device.
+
+## Charts
+
+`chart.lua` turns a resolved `sparkline` view into a one-bit plot:
+
+- the plot area is the panel width (`chart.PANEL_WIDTH`, 1860 on the Scribe) and
+  the configured chart height;
+- points map linearly between the series minimum and maximum;
+- consecutive points are joined with one-pixel Bresenham rectangles;
+- a flat series draws one horizontal line in the middle;
+- a single point draws one centred pixel;
+- there is no anti-aliasing, colour, gradient or fill.
+
+Y tick labels are text (`chart.ticks`) and the plot itself is only `paintRect`
+calls into a `BlitBuffer`, so the e-ink waveform does the refresh.
+
+## Text
+
+Headings, bold and italic text, lists, fenced code, tables and links reduce to
+plain display lines. No `**`, backtick, `|` or heading `#` reaches the screen.
+A task's 4-character id is the same short id the web client shows. The action
+row lists every task id seen in the transcript; selecting one opens that task. All six resolved widget views (`stat`, `list`, `table`,
+`status`, `markdown`, `sparkline`) use the same line renderer. A widget the
+server could not resolve renders its own `error:` line and the other cards still
+render, so a broken widget is never a blank card.
+
+## Task body as a document
+
+**Open as document** writes the rendered body to
+`<KOReader data dir>/pi/task-<id>.txt` (a stable path per task) and hands it to
+the reader. Page turns, search, highlights and the pen then work in KOReader's
+normal document UI. The plugin never writes into a book's `.sdr/` directory.
+
+## Settings
+
+Only four `pi_`-prefixed keys are owned by the plugin in KOReader's settings:
+
+| Key                | Default                 | Meaning                    |
+| ------------------ | ----------------------- | -------------------------- |
+| `pi_base_url`      | `http://127.0.0.1:8787` | pi-ui origin               |
+| `pi_poll_interval` | `15`                    | state poll seconds         |
+| `pi_font_size`     | `22`                    | display font size          |
+| `pi_chart_height`  | `120`                   | sparkline height in pixels |
+
+The plugin does not touch any other reader setting.
+
+## Deliberately absent
+
+Colour themes, the shader background, haptics, push notifications and the web
+share target are browser-only surfaces. They have no e-ink equivalent here and
+are not rendered.
+
+## Tests
+
+The specs run without a device:
+
+```sh
+luacheck kindle
+lua5.1 kindle/test/harness.lua
+```
+
+`kindle/test/harness.lua` stubs `UIManager`, the widgets, `BlitBuffer`,
+`socket.http`, `ssl.https`, `json` and `lfs`, and drives `render.lua`,
+`chart.lua`, `api.lua`, `screens.lua` and `document.lua` against a scripted fake
+pi-ui. The repaint assertions are explicit: zero `setDirty` for an unchanged
+digest, one for a changed digest, and an empty timer table after close.
+
+CI runs the same two commands through `npm run lint` in the existing check job;
+`scripts/check-lua.mjs` installs `lua5.1` and `lua-check` on the runner when they
+are absent.
+
+`scripts/check-no-comments.mjs` reads `--` comments out of `.lua` files under
+`kindle/`, so `npm run lint` rejects a comment in the plugin as well.

@@ -1,0 +1,308 @@
+local api = {}
+
+api.DEFAULT_TIMEOUT = 10
+
+local function sorted_keys(value)
+    local keys = {}
+    for key in pairs(value) do
+        keys[#keys + 1] = key
+    end
+    table.sort(keys, function(left, right)
+        return tostring(left) < tostring(right)
+    end)
+    return keys
+end
+
+local function digest_value(value, seen)
+    local kind = type(value)
+    if kind == "nil" then
+        return "n"
+    end
+    if kind == "boolean" then
+        return value and "t" or "f"
+    end
+    if kind == "number" then
+        return "d" .. string.format("%.14g", value)
+    end
+    if kind == "string" then
+        return "s" .. tostring(#value) .. ":" .. value
+    end
+    if kind ~= "table" then
+        return "?"
+    end
+    if seen[value] then
+        return "cycle"
+    end
+    seen[value] = true
+    local parts = { "{" }
+    for _, key in ipairs(sorted_keys(value)) do
+        parts[#parts + 1] = digest_value(key, seen)
+        parts[#parts + 1] = "="
+        parts[#parts + 1] = digest_value(value[key], seen)
+        parts[#parts + 1] = ";"
+    end
+    parts[#parts + 1] = "}"
+    seen[value] = nil
+    return table.concat(parts)
+end
+
+function api.digest(value)
+    return digest_value(value, {})
+end
+
+local function escape_component(value)
+    return (tostring(value or ""):gsub("[^%w%-%._~]", function(character)
+        return string.format("%%%02X", string.byte(character))
+    end))
+end
+
+local function short_error(body, status)
+    local text = tostring(body or ""):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    if text == "" then
+        return "HTTP " .. tostring(status or 0)
+    end
+    if #text > 96 then
+        text = text:sub(1, 93) .. "..."
+    end
+    return text
+end
+
+function api.new(options)
+    local settings = options or {}
+    local self = {
+        base_url = settings.base_url or "http://127.0.0.1:8787",
+        timeout = settings.timeout or api.DEFAULT_TIMEOUT,
+    }
+    return setmetatable(self, { __index = api })
+end
+
+function api:set_base_url(base_url)
+    self.base_url = base_url
+end
+
+function api:_transport(url)
+    local module_name = url:match("^https://") and "ssl.https" or "socket.http"
+    local loaded, transport = pcall(require, module_name)
+    if not loaded or type(transport) ~= "table" then
+        return nil, "No HTTP transport for " .. module_name
+    end
+    if transport.TIMEOUT ~= nil then
+        transport.TIMEOUT = self.timeout
+    end
+    return transport
+end
+
+function api:request_raw(method, path, payload)
+    local url = self.base_url .. path
+    local transport, transport_error = self:_transport(url)
+    if transport == nil then
+        return { ok = false, error = transport_error }
+    end
+    local headers = { ["Accept"] = "application/json" }
+    local body
+    if payload ~= nil then
+        local have_json, json = pcall(require, "json")
+        if not have_json or type(json) ~= "table" then
+            return { ok = false, error = "No JSON module available" }
+        end
+        local encoded, encoded_body = pcall(json.encode, payload)
+        if not encoded then
+            return { ok = false, error = "Could not encode request: " .. tostring(encoded_body) }
+        end
+        body = encoded_body
+        headers["Content-Type"] = "application/json"
+        headers["Content-Length"] = tostring(#body)
+    end
+    local have_ltn12, ltn12 = pcall(require, "ltn12")
+    if not have_ltn12 or type(ltn12) ~= "table" then
+        return { ok = false, error = "No ltn12 module available" }
+    end
+    local chunks = {}
+    local options = {
+        url = url,
+        method = method,
+        headers = headers,
+        sink = ltn12.sink.table(chunks),
+    }
+    if body ~= nil then
+        options.source = ltn12.source.string(body)
+    end
+    local called, result, code, response_headers, status_text = pcall(transport.request, options)
+    if not called then
+        return { ok = false, error = tostring(result) }
+    end
+    local response_body = table.concat(chunks)
+    if result == nil then
+        return { ok = false, error = tostring(code or "Request failed") }
+    end
+    local status = tonumber(code) or 0
+    if tonumber(result) ~= 1 then
+        return {
+            ok = false,
+            status = status,
+            error = short_error(response_body, status),
+        }
+    end
+    if status < 200 or status >= 300 then
+        return {
+            ok = false,
+            status = status,
+            error = short_error(response_body ~= "" and response_body or status_text, status),
+        }
+    end
+    return {
+        ok = true,
+        status = status,
+        body = response_body,
+        headers = type(response_headers) == "table" and response_headers or {},
+    }
+end
+
+function api:request(method, path, payload)
+    local result = self:request_raw(method, path, payload)
+    if not result.ok then
+        return result
+    end
+    if result.body == nil or result.body == "" then
+        return { ok = true, status = result.status, data = nil }
+    end
+    local have_json, json = pcall(require, "json")
+    if not have_json or type(json) ~= "table" then
+        return { ok = false, status = result.status, error = "No JSON module available" }
+    end
+    local decoded, data = pcall(json.decode, result.body)
+    if not decoded then
+        return { ok = false, status = result.status, error = "Invalid JSON response" }
+    end
+    if type(data) == "table" and data.ok == false and data.error ~= nil then
+        return { ok = false, status = result.status, error = tostring(data.error) }
+    end
+    return { ok = true, status = result.status, data = data }
+end
+
+function api:get(path)
+    return self:request("GET", path)
+end
+
+function api:post(path, payload)
+    return self:request("POST", path, payload or {})
+end
+
+function api:patch(path, payload)
+    return self:request("PATCH", path, payload or {})
+end
+
+function api:state()
+    return self:get("/api/state")
+end
+
+function api:history(before)
+    return self:get("/api/history?before=" .. escape_component(before))
+end
+
+function api:tasks()
+    return self:get("/api/tasks")
+end
+
+function api:task_chat(task_id)
+    return self:get("/api/tasks/" .. escape_component(task_id) .. "/chat")
+end
+
+function api:dashboard()
+    return self:get("/api/dashboard")
+end
+
+function api:diagram(diagram_id)
+    return self:get("/api/diagrams/" .. escape_component(diagram_id))
+end
+
+local IMAGE_EXTENSIONS = {
+    ["image/png"] = "png",
+    ["image/jpeg"] = "jpg",
+    ["image/jpg"] = "jpg",
+    ["image/gif"] = "gif",
+    ["image/webp"] = "webp",
+    ["image/svg+xml"] = "svg",
+    ["image/tiff"] = "tiff",
+}
+
+local function image_extension(bytes, mime)
+    if IMAGE_EXTENSIONS[mime] ~= nil then
+        return IMAGE_EXTENSIONS[mime]
+    end
+    local head = tostring(bytes or ""):sub(1, 16)
+    if head:sub(1, 8) == "\137PNG\r\n\26\n" then
+        return "png"
+    end
+    if head:sub(1, 2) == "\255\216" then
+        return "jpg"
+    end
+    if head:sub(1, 3) == "GIF" then
+        return "gif"
+    end
+    if head:sub(1, 4) == "RIFF" and head:sub(9, 12) == "WEBP" then
+        return "webp"
+    end
+    if head:sub(1, 4) == "II*\0" or head:sub(1, 4) == "MM\0*" then
+        return "tiff"
+    end
+    local text = tostring(bytes or ""):gsub("^%s+", ""):lower()
+    if text:sub(1, 4) == "<svg" or text:sub(1, 5) == "<?xml" or text:sub(1, 9) == "<!doctype" then
+        return "svg"
+    end
+    return nil
+end
+
+function api:media(media_id)
+    local result = self:request_raw("GET", "/api/media/" .. escape_component(media_id))
+    if not result.ok then
+        return result
+    end
+    local headers = result.headers or {}
+    local raw_mime = headers["content-type"] or headers["Content-Type"] or ""
+    local mime = tostring(raw_mime):match("^%s*([^;]+)") or ""
+    mime = mime:lower()
+    return {
+        ok = true,
+        status = result.status,
+        data = result.body,
+        mime = mime,
+        ext = image_extension(result.body, mime),
+    }
+end
+
+function api:send_message(text, mode)
+    return self:post("/api/message", { text = text, mode = mode or "queue" })
+end
+
+function api:steer_unsend(steer_id)
+    return self:post("/api/steer/" .. escape_component(steer_id), { action = "unsend" })
+end
+
+function api:stop()
+    return self:post("/api/stop", {})
+end
+
+function api:create_task(payload)
+    return self:post("/api/tasks", payload or {})
+end
+
+function api:patch_task(task_id, payload)
+    return self:patch("/api/tasks/" .. escape_component(task_id), payload or {})
+end
+
+function api:send_task_chat(task_id, text, mode)
+    return self:post("/api/tasks/" .. escape_component(task_id) .. "/chat", {
+        text = text,
+        mode = mode or "queue",
+    })
+end
+
+function api:answer_questions(task_id, set_id, answers)
+    return self:post("/api/tasks/" .. escape_component(task_id) .. "/questions/answer", {
+        setId = set_id,
+        answers = answers or {},
+    })
+end
+
+return api
