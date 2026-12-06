@@ -14,6 +14,15 @@ Open the URL printed by the server (by default <http://localhost:8787>). The ser
 
 The browser suite is offline: `npm run e2e` starts the built server against a temporary `DATA_DIR` and a local fake OpenAI-compatible endpoint; the old opt-in live-model spec has been removed.
 
+## Kindle Scribe client
+
+`kindle/pi.koplugin` is a KOReader plugin for the Scribe. It opens the chat,
+tasks, plan questions, stats, dashboard, events, activity and diagrams as static
+screens built from the same `GET /api/*` view models the web client uses, plots
+sparklines into a one-bit BlitBuffer and hands a task body to KOReader's reader
+as a document. Install, repaint and settings details are in
+[docs/kindle.md](docs/kindle.md).
+
 ## Run the container
 
 ```sh

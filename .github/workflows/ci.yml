@@ -43,6 +43,25 @@ jobs:
       - name: Unit tests
         run: npm test
 
+  lua:
+    name: Lua plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Lua and luacheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.1 lua-check
+
+      - name: Luacheck
+        run: luacheck kindle
+
+      - name: Run the stub-KOReader harness
+        run: lua5.1 kindle/test/harness.lua
+
   e2e:
     name: Browser e2e
     runs-on: ubuntu-latest
