@@ -1,3 +1,16 @@
+## 1.18.0
+
+### Added
+
+- A delegate starts with a slice of the conversation instead of a cold prompt: `acp_delegate` gained `context` (`inherit` replays the visible conversation, `none` keeps the old behaviour) and `deliverable` (what the sub-agent must hand back). The replay is cut at the newest entry that holds a user message and every dangling tool call is dropped, so a delegate never starts on an assistant turn waiting for a result. With `inherit` the delegate gets the same two identities as the engine: its own billion-context head (`biliIdentityForHead` against its own `current.json`) and a `forkConversation` branch at the same cut. `bili_compress` is never handed to a delegate. `docs/delegates.md` documents both fields and the fork.
+- The main chat agent carries the operator doctrine: it keeps a side question a side question, does not re-derive a decision the operator already made, hands implementation to a delegate instead of writing it itself, and treats a finished job as an event rather than an instruction.
+- A static Kindle client for the Scribe: `kindle/pi.koplugin` draws the pi-ui surfaces (tasks, chat, dashboard, delegates, memory) on e-ink through the desktop's own HTTP API, one request per screen, a digest-gated repaint, a 1-bit chart and a document export for the task body. `npm run lint` covers the Lua, `luacheck` and `luac -p` run in the existing `lua` CI job, and the harness asserts the repaint budget. `docs/kindle.md` documents the screens and the plugin's own settings.
+
+### Fixed
+
+- The Scribe client opens on a real device: KOReader's JSON decoder returns a sentinel function for `null`, so `snapshot.runError ~= nil` passed and indexing `.message` crashed `render.lua:323`. Ingest now normalises every decoded value (functions, userdata and threads dropped, arrays kept by index) before a screen sees it, and the harness decodes nulls the way the device does.
+- An e-ink band no longer ghosts: removing a sparkline left its old band on the panel because the partial dirty rect only ever grew while a chart was present. The paint path tracks the previous band, plot count and total height, and unions the old band with the new one when either shrinks.
+
 ## Unreleased
 
 ### Fixed
