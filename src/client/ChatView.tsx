@@ -303,6 +303,8 @@ interface ChatViewProps {
   jobs?: BuiltinJob[];
   ready: boolean;
   tasks: Task[];
+  /** Finished tasks retired to the archive, outside `tasks`. */
+  archivedCount?: number;
   /** Task ids whose plan agent currently has a live run. */
   planning?: readonly string[];
   /** Measured run activity per task, from the ledger view. */
@@ -2309,6 +2311,7 @@ export function ChatView({
   tasks,
   planning = [],
   taskActivity,
+  archivedCount = 0,
   send,
   stop,
   unsendSteer,
@@ -3044,6 +3047,7 @@ export function ChatView({
               <Suspense fallback={null}>
                 <TasksView
                   tasks={shownTasks}
+                  archivedCount={archivedCount}
                   planning={planning}
                   activity={taskActivity}
                   ready={ready}

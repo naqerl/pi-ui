@@ -32,6 +32,7 @@ export function App() {
       jobs={chat.jobs}
       ready={chat.ready}
       tasks={chat.tasks}
+      archivedCount={chat.archivedCount}
       planning={chat.planning}
       taskActivity={chat.taskActivity}
       send={chat.send}

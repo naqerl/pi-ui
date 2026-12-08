@@ -648,6 +648,111 @@ test("propose_task saves a planning draft from its prompt and starts the plan ru
   }
 });
 
+test("a full ledger of finished tasks still accepts a proposal", async () => {
+  const { directory, file, store, bridge } = await temporaryStore();
+  try {
+    const cap = 500;
+    const finished = Array.from({ length: cap }, (_, index) => {
+      const at = new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString();
+      return {
+        id: `d${index}`,
+        title: `Finished ${index}`,
+        status: "done" as const,
+        parentId: null,
+        blockedBy: [],
+        createdAt: at,
+        completedAt: at,
+        completion: { evidence: `release-${index}` },
+      } satisfies Task;
+    });
+    await writeFile(file, `${JSON.stringify({ revision: 7, tasks: finished })}\n`, "utf8");
+    await store.load();
+
+    const prompt = "Propose work after a long finished history";
+    const staged = text(await call(bridge, "propose_task", { prompt }));
+    assert.equal(staged.isError, false, staged.text);
+    assert.doesNotMatch(staged.text, /Task list is full/);
+
+    const draft = store
+      .ledger()
+      .tasks.find((task) => task.title === `Proposed ${task.id}` && task.body === prompt);
+    assert.ok(draft);
+    assert.equal(draft.status, "planning");
+    assert.equal(store.ledger().tasks.length, cap + 1);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("archiving finished work keeps the active set and the history searchable", async () => {
+  const { directory, file, store } = await temporaryStore();
+  try {
+    const finished = await store.createWithResult(
+      "Retired importer",
+      null,
+      [],
+      undefined,
+      "Replaced the streaming importer",
+      { status: "open" },
+    );
+    await store.update(finished.task.id, {
+      status: "done",
+      completion: { evidence: "commit archive-evidence" },
+    });
+    const second = await store.createWithResult(
+      "Retired exporter",
+      null,
+      [],
+      undefined,
+      "Removed the old exporter",
+      { status: "open" },
+    );
+    await store.update(second.task.id, { status: "done" });
+    const open = await store.createWithResult("Still open", null, [], undefined, undefined, {
+      status: "open",
+    });
+    await store.update(open.task.id, { blockedBy: [finished.task.id] });
+    await store.propose(
+      "Still proposed",
+      "This proposal must survive an archive pass without changing status.",
+    );
+    const proposed = store.ledger().tasks.find((task) => task.status === "proposed");
+    assert.ok(proposed);
+
+    const result = await store.archiveDone();
+    assert.equal(result.archived, 2);
+    const active = store.ledger().tasks;
+    assert.deepEqual(
+      active.map((task) => [task.id, task.status]),
+      [
+        [open.task.id, "open"],
+        [proposed.id, "proposed"],
+      ],
+    );
+    assert.deepEqual(active[0]?.blockedBy, [finished.task.id]);
+    assert.equal(store.archivedCount(), 2);
+    assert.deepEqual(
+      store.archived("archive-evidence").map((task) => task.id),
+      [finished.task.id],
+    );
+
+    const reloaded = new TaskStore(file);
+    await reloaded.load();
+    assert.equal(reloaded.archivedCount(), 2);
+    assert.deepEqual(
+      reloaded.ledger().tasks.map((task) => task.id),
+      [open.task.id, proposed.id],
+    );
+    assert.deepEqual(
+      reloaded.archived("old exporter").map((task) => task.id),
+      [second.task.id],
+    );
+    assert.deepEqual(reloaded.ledger().tasks[0]?.blockedBy, [finished.task.id]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("a draft from propose_task records the agent as its creator", async () => {
   const { directory, store, bridge } = await temporaryStore();
   try {

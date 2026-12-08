@@ -29,7 +29,19 @@ import type {
 import { clampPushText, MAX_BODY_CHARS, notify, type PushNotification } from "./push.js";
 
 const ALPHABET = "abcdefghijkmnopqrstuvwxyz23456789";
-const TASK_LIMIT = 500;
+export const TASK_LIMIT = 500;
+
+function unfinishedCount(tasks: readonly Task[]): number {
+  let count = 0;
+  for (const task of tasks) {
+    if (task.status !== "done") count += 1;
+  }
+  return count;
+}
+
+function archiveFileFor(file: string): string {
+  return file.endsWith(".json") ? `${file.slice(0, -5)}-archive.json` : `${file}-archive.json`;
+}
 /** Changes closer together than this become one push notification. */
 export const TASK_PUSH_WINDOW_MS = 3_000;
 /** A burst replaces the previous burst notification instead of piling up. */
@@ -229,8 +241,8 @@ function isTask(value: unknown): value is Task {
   );
 }
 
-function sanitize(tasks: Task[]): Task[] {
-  const ids = new Set(tasks.map((task) => task.id));
+function sanitize(tasks: Task[], knownIds: Iterable<string> = []): Task[] {
+  const ids = new Set([...tasks.map((task) => task.id), ...knownIds]);
   return tasks.map((task) => {
     const proposed = task.status === "proposed";
     const project = normalizeProject(task.project) ?? undefined;
@@ -317,9 +329,36 @@ const defaultTaskNotifier: TaskNotifier = async (notification) => {
   await notify(notification);
 };
 
+async function readTaskLedger(
+  file: string,
+  label: string,
+): Promise<{ tasks: Task[]; revision: number }> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await readFile(file, "utf8"));
+  } catch (error) {
+    const code = typeof error === "object" && error !== null && "code" in error ? error.code : "";
+    if (code !== "ENOENT") {
+      console.error(`[pi] ${label} could not be read; continuing without it`, error);
+    }
+    return { tasks: [], revision: 0 };
+  }
+  if (typeof parsed !== "object" || parsed === null) return { tasks: [], revision: 0 };
+  const record = parsed as Record<string, unknown>;
+  const tasks = Array.isArray(record.tasks) ? record.tasks.filter(isTask).map(cloneTask) : [];
+  const revision = record.revision;
+  return {
+    tasks,
+    revision:
+      typeof revision === "number" && Number.isInteger(revision) && revision >= 0 ? revision : 0,
+  };
+}
+
 /** Durable todo ledger at `DATA_DIR/tasks.json`. One list, shared by every client. */
 export class TaskStore {
   private tasks: Task[] = [];
+  private archiveList: Task[] = [];
+  private readonly archiveFile: string;
   private revision = 0;
   private chain: Promise<void> = Promise.resolve();
   private readonly notifyTask: TaskNotifier;
@@ -335,6 +374,7 @@ export class TaskStore {
     private readonly file: string,
     options: TaskStoreOptions = {},
   ) {
+    this.archiveFile = archiveFileFor(file);
     this.notifyTask = options.notify ?? defaultTaskNotifier;
     this.recordTaskNotice = options.notice ?? options.recordOperatorNotice ?? options.recordNotice;
     this.pushWindowMs =
@@ -348,6 +388,65 @@ export class TaskStore {
 
   ledger(): TaskLedger {
     return { tasks: this.tasks.map(cloneTask), revision: this.revision };
+  }
+
+  archivedCount(): number {
+    return this.archiveList.length;
+  }
+
+  archived(query?: string): Task[] {
+    const needle = query?.trim().toLocaleLowerCase("en-US") ?? "";
+    const tasks =
+      needle.length === 0
+        ? this.archiveList
+        : this.archiveList.filter((task) => {
+            const text = [
+              task.id,
+              task.title,
+              task.body,
+              task.rationale,
+              task.project,
+              task.completion?.evidence,
+              task.releaseReason,
+              ...(task.reopens ?? []).map((reopen) => reopen.reason),
+            ]
+              .filter((value): value is string => typeof value === "string")
+              .join("\n")
+              .toLocaleLowerCase("en-US");
+            return text.includes(needle);
+          });
+    return tasks.map(cloneTask);
+  }
+
+  /** Move every finished task into the archive, keeping the active ledger untouched otherwise. */
+  archiveDone(): Promise<{ ledger: TaskLedger; archived: number }> {
+    return this.schedule(async () => {
+      const finished = this.tasks.filter((task) => task.status === "done");
+      if (finished.length === 0) return { ledger: this.ledger(), archived: 0 };
+      const previousTasks = this.tasks;
+      const previousRevision = this.revision;
+      const previousArchive = this.archiveList;
+      const merged = new Map(previousArchive.map((task) => [task.id, cloneTask(task)]));
+      for (const task of finished) merged.set(task.id, cloneTask(task));
+      const nextArchive = [...merged.values()];
+      const nextTasks = this.tasks.filter((task) => task.status !== "done");
+      await this.saveArchive(nextArchive);
+      this.archiveList = nextArchive;
+      this.tasks = nextTasks;
+      this.revision += 1;
+      try {
+        await this.save();
+      } catch (error) {
+        this.tasks = previousTasks;
+        this.revision = previousRevision;
+        this.archiveList = previousArchive;
+        await this.saveArchive(previousArchive).catch((restoreError: unknown) => {
+          console.error("[pi] could not restore the tasks archive:", restoreError);
+        });
+        throw error;
+      }
+      return { ledger: this.ledger(), archived: finished.length };
+    });
   }
 
   /**
@@ -373,22 +472,12 @@ export class TaskStore {
   }
 
   async load(): Promise<void> {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(await readFile(this.file, "utf8"));
-    } catch (error) {
-      const code = typeof error === "object" && error !== null && "code" in error ? error.code : "";
-      if (code === "ENOENT") return;
-      console.error("[pi] tasks.json could not be read; starting from an empty list", error);
-      return;
-    }
-    if (typeof parsed !== "object" || parsed === null) return;
-    const record = parsed as Record<string, unknown>;
-    const tasks = Array.isArray(record.tasks) ? record.tasks.filter(isTask).map(cloneTask) : [];
-    this.tasks = sanitize(tasks);
-    const revision = record.revision;
-    this.revision =
-      typeof revision === "number" && Number.isInteger(revision) && revision >= 0 ? revision : 0;
+    const active = await readTaskLedger(this.file, "tasks.json");
+    const archived = await readTaskLedger(this.archiveFile, "tasks archive");
+    const known = new Set([...active.tasks, ...archived.tasks].map((task) => task.id));
+    this.tasks = sanitize(active.tasks, known);
+    this.archiveList = sanitize(archived.tasks, known);
+    this.revision = active.revision;
   }
 
   private async insertTaskResult(
@@ -425,7 +514,9 @@ export class TaskStore {
     }
     let createdId: string | undefined;
     const ledger = await this.commit((tasks) => {
-      if (tasks.length >= TASK_LIMIT) throw new TaskError("Task list is full", 400);
+      if (unfinishedCount(tasks) >= TASK_LIMIT) {
+        throw new TaskError("Task list is full", 400);
+      }
       let parent: Task | undefined;
       if (parentId !== null) {
         parent = tasks.find((task) => task.id === parentId);
@@ -559,7 +650,9 @@ export class TaskStore {
       const index = tasks.findIndex((task) => task.id === id);
       const current = tasks[index];
       if (current === undefined) throw new TaskError("Unknown task", 404);
-      if (tasks.length >= TASK_LIMIT) throw new TaskError("Task list is full", 400);
+      if (unfinishedCount(tasks) >= TASK_LIMIT) {
+        throw new TaskError("Task list is full", 400);
+      }
       const name = chooseProject(project, tasks, current.project);
       const blocker: Task = {
         id: newId(new Set(tasks.map((item) => item.id))),
@@ -800,33 +893,35 @@ export class TaskStore {
     });
   }
 
-  private commit(change: (tasks: Task[]) => Task[]): Promise<TaskLedger> {
+  private schedule<T>(work: () => Promise<T>): Promise<T> {
     this.queuedCommits += 1;
-    const run = this.chain
-      .then(async () => {
-        const previous = this.tasks;
-        const previousRevision = this.revision;
-        const next = change(previous.map(cloneTask));
-        this.tasks = next;
-        this.revision += 1;
-        try {
-          await this.save();
-        } catch (error) {
-          this.tasks = previous;
-          this.revision = previousRevision;
-          throw error;
-        }
-        await this.announce(previous, this.tasks);
-        return this.ledger();
-      })
-      .finally(() => {
-        this.queuedCommits -= 1;
-      });
+    const run = this.chain.then(work).finally(() => {
+      this.queuedCommits -= 1;
+    });
     this.chain = run.then(
       () => undefined,
       () => undefined,
     );
     return run;
+  }
+
+  private commit(change: (tasks: Task[]) => Task[]): Promise<TaskLedger> {
+    return this.schedule(async () => {
+      const previous = this.tasks;
+      const previousRevision = this.revision;
+      const next = change(previous.map(cloneTask));
+      this.tasks = next;
+      this.revision += 1;
+      try {
+        await this.save();
+      } catch (error) {
+        this.tasks = previous;
+        this.revision = previousRevision;
+        throw error;
+      }
+      await this.announce(previous, this.tasks);
+      return this.ledger();
+    });
   }
 
   /**
@@ -1001,6 +1096,14 @@ export class TaskStore {
 
   async close(): Promise<void> {
     await this.flush();
+  }
+
+  private async saveArchive(tasks: readonly Task[]): Promise<void> {
+    await mkdir(dirname(this.archiveFile), { recursive: true });
+    const temporary = `${this.archiveFile}.${process.pid}.${randomInt(1_000_000_000)}.tmp`;
+    const body = `${JSON.stringify({ tasks })}\n`;
+    await writeFile(temporary, body, "utf8");
+    await rename(temporary, this.archiveFile);
   }
 
   private async save(): Promise<void> {

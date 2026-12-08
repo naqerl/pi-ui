@@ -152,6 +152,7 @@ function taskView(ledger: TaskLedger = taskStore.ledger()): TaskLedger {
   return {
     ...ledger,
     planning,
+    archivedCount: taskStore.archivedCount(),
     tasks: ledger.tasks.map((task) => ({
       ...task,
       planning: live.has(task.id) && (isActiveStatus(task.status) || task.status === "planning"),
@@ -989,6 +990,19 @@ app.get("/api/history", async (c) => {
 });
 
 app.get("/api/tasks", (c) => c.json(taskView()));
+
+app.get("/api/tasks/archive", (c) =>
+  c.json({ tasks: taskStore.archived(c.req.query("q")), total: taskStore.archivedCount() }),
+);
+
+app.post("/api/tasks/archive", async (c) => {
+  try {
+    const result = await taskStore.archiveDone();
+    return c.json(publishTasks(result.ledger));
+  } catch (error) {
+    return taskFailure(c, error);
+  }
+});
 
 app.get("/api/dashboard", (c) => c.json(dashboard.state()));
 

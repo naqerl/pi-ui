@@ -537,6 +537,8 @@ export interface Task {
 export interface TaskLedger {
   tasks: Task[];
   revision: number;
+  /** Finished tasks retired to the archive. They are not part of `tasks`. */
+  archivedCount?: number;
   /** Task ids whose plan agent currently has a live run. */
   planning?: string[];
   /** What the agent's runs did for each task. Absent from older servers and plain store reads. */

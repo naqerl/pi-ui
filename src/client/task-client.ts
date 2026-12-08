@@ -1,4 +1,4 @@
-import type { TaskLedger, TaskQuestionAnswer, TaskStatus } from "../shared/types";
+import type { Task, TaskLedger, TaskQuestionAnswer, TaskStatus } from "../shared/types";
 
 const FALLBACK_ERROR = "Could not update tasks";
 
@@ -76,6 +76,30 @@ export function updateTask(
 
 export function removeTask(id: string): Promise<TaskOutcome> {
   return requestTask(`/api/tasks/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** Retire every finished task to the archive. Only the operator's page calls this. */
+export function archiveDoneTasks(): Promise<TaskOutcome> {
+  return requestTask("/api/tasks/archive", { method: "POST" });
+}
+
+export interface TaskArchive {
+  tasks: Task[];
+  total: number;
+}
+
+export async function loadArchivedTasks(
+  query = "",
+): Promise<{ ok: true; archive: TaskArchive } | { ok: false; error: string }> {
+  const suffix = query.trim().length === 0 ? "" : `?q=${encodeURIComponent(query.trim())}`;
+  try {
+    const response = await fetch(`/api/tasks/archive${suffix}`, { cache: "no-store" });
+    if (!response.ok) return { ok: false, error: failureText(await response.text()) };
+    const archive = (await response.json()) as TaskArchive;
+    return { ok: true, archive: { tasks: archive.tasks, total: archive.total } };
+  } catch {
+    return { ok: false, error: FALLBACK_ERROR };
+  }
 }
 
 async function requestQuestionLedger(url: string, body: object): Promise<TaskOutcome> {
