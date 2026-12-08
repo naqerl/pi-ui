@@ -1249,6 +1249,7 @@ export function useChat(options: UseChatOptions = {}) {
     refresh: refreshState,
     mcpEvents,
     tasks: taskLedger.tasks,
+    archivedCount: taskLedger.archivedCount ?? 0,
     planning: taskLedger.planning ?? [],
     taskActivity: taskLedger.activity,
     ready,

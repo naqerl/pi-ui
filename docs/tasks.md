@@ -95,6 +95,29 @@ pass. A follow-up proposed by a plan agent becomes its own planning draft with i
 agent. If the plan run fails to start, the draft is still saved as `Proposed <id>` and the tool
 reports that the run did not start and the operator should name it.
 
+## Finished work and the archive
+
+The ledger cap in `src/server/tasks.ts` is 500 _unfinished_ rows: `unfinishedCount` counts every
+status except `done`, and both insert paths check it. Finished history therefore never makes a
+proposal, blocker or draft fail with `Task list is full`; a legacy ledger with hundreds of done rows
+accepts new work unchanged. The cap still bounds active storage, so this is not an unbounded list.
+
+The operator can retire finished work from the done section with `Archive finished`. That presses
+`TaskStore.archiveDone`, which writes every `done` row to `DATA_DIR/tasks-archive.json` and removes
+it from `tasks.json` in the same commit; open, working, blocked, proposed and planning rows are not
+touched. The archived rows keep their title, body, completion evidence, project and reopen history.
+They are readable through `GET /api/tasks/archive` and searchable by the archive search field (the
+same endpoint narrows with `?q=`). The button calls `POST /api/tasks/archive`; there is no agent
+tool for archiving, because the ledger exists to keep work human-approved and an agent may only
+propose retiring work for the operator to press. A finished task that is still referenced as a
+blocker keeps that reference across the archive and a reload, so the active set does not change.
+
+Raising the cap and paginating (option d) loses because it leaves the write-once failure in place
+at the next ceiling while making every reader page a growing history. Age-based retention (c) loses
+because a fix would silently delete a task the operator may still need to cite. Counting only
+non-done rows (b) alone leaves finished work in the active list forever; the archive adds the
+operator-controlled retirement that keeps the active set readable while preserving the history.
+
 ## Depends on
 
 A task's dependencies are its `blockedBy` ids. The relation is printed as `depends-on=` in

@@ -46,7 +46,13 @@ import { projectSuggestions } from "./ProjectSuggestions";
 import { TaskAgentChat } from "./TaskAgentChat";
 import { type TaskDetailModel, TaskDetailVariant } from "./TaskDetailVariants";
 import { TaskPlanningBadge } from "./TaskPlanningBadge";
-import { removeTask, type TaskOutcome, updateTask } from "./task-client";
+import {
+  archiveDoneTasks,
+  loadArchivedTasks,
+  removeTask,
+  type TaskOutcome,
+  updateTask,
+} from "./task-client";
 import { FIXTURE_PLAN_ID, mergeFixtureTasks } from "./task-detail-fixture";
 import { useTaskDetailFixture } from "./task-detail-query";
 import { TaskLinkProvider } from "./task-link";
@@ -80,6 +86,8 @@ export interface TaskCreateFailure {
 
 interface TasksViewProps {
   tasks: Task[];
+  /** Finished tasks retired to the archive, outside `tasks`. */
+  archivedCount?: number;
   /** Task ids whose plan agent currently has a live run. */
   planning?: readonly string[];
   activity?: TaskActivity;
@@ -328,6 +336,7 @@ export const TasksView = memo(TasksViewImpl);
 
 function TasksViewImpl({
   tasks: incomingTasks,
+  archivedCount = 0,
   planning: planningIds = [],
   activity,
   ready,
@@ -367,6 +376,11 @@ function TasksViewImpl({
   );
   const [reopenTaskId, setReopenTaskId] = useState<string | null>(null);
   const [dayLimit, setDayLimit] = useState(DAY_PAGE);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archiveQuery, setArchiveQuery] = useState("");
+  const [archiveTasks, setArchiveTasks] = useState<Task[]>([]);
+  const [archiveBusy, setArchiveBusy] = useState(false);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
   // A decision paints its row before the request returns; null means the row is gone.
   const [optimisticTasks, setOptimisticTasks] = useState<Record<string, Task | null>>({});
   const optimisticSequence = useRef<Record<string, number>>({});
@@ -453,6 +467,25 @@ function TasksViewImpl({
   const days = groupByDay(doneRoots, (task) => task.completedAt ?? task.createdAt);
   const today = dayKey(now);
   if (days.length > 0 && days[0]?.[0] !== today) days.unshift([today, []]);
+  const archiveIndex = indexTasks(archiveTasks);
+  const archiveNeedle = archiveQuery.trim().toLocaleLowerCase("en-US");
+  const shownArchive = archiveTasks
+    .filter((task) => {
+      if (archiveNeedle.length === 0) return true;
+      const text = [
+        task.id,
+        task.title,
+        task.body,
+        task.rationale,
+        task.project,
+        task.completion?.evidence,
+      ]
+        .filter((value): value is string => typeof value === "string")
+        .join("\n")
+        .toLocaleLowerCase("en-US");
+      return text.includes(archiveNeedle);
+    })
+    .sort(byCompletedDesc);
 
   const apply = async (
     id: string,
@@ -580,6 +613,23 @@ function TasksViewImpl({
   useEffect(() => {
     onTaskDetailChange?.(detailTaskId);
   }, [detailTaskId, onTaskDetailChange]);
+
+  useEffect(() => {
+    if (!archiveOpen) return;
+    let cancelled = false;
+    void loadArchivedTasks().then((outcome) => {
+      if (cancelled) return;
+      if (outcome.ok) {
+        setArchiveTasks(outcome.archive.tasks);
+        setArchiveError(null);
+      } else {
+        setArchiveError(outcome.error);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [archiveOpen]);
 
   const closeDetail = useCallback(() => {
     if (!wide && taskDetailHistory()?.piTaskDetailId !== undefined) {
@@ -753,6 +803,28 @@ function TasksViewImpl({
     }
   };
 
+  const archiveFinished = async () => {
+    if (archiveBusy) return;
+    haptic();
+    setArchiveBusy(true);
+    setArchiveError(null);
+    const outcome = await archiveDoneTasks();
+    setArchiveBusy(false);
+    if (!outcome.ok) {
+      setArchiveError(outcome.error);
+      return;
+    }
+    onLedger(outcome.ledger);
+    const archived = await loadArchivedTasks();
+    if (archived.ok) {
+      setArchiveTasks(archived.archive.tasks);
+      setArchiveError(null);
+    } else {
+      setArchiveError(archived.error);
+    }
+    setArchiveOpen(true);
+  };
+
   const rowProps = {
     tasks: activeTasks,
     index: rowIndex,
@@ -817,6 +889,73 @@ function TasksViewImpl({
             ))
           ) : (
             <ul className={TASK_STACK}>{listRoots.map((task) => card(task, true))}</ul>
+          )}
+        </Section>
+      )}
+      {(doneRoots.length > 0 || archivedCount > 0) && (
+        <div className="flex flex-wrap items-center gap-lg px-sm">
+          {doneRoots.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="rounded-md"
+              data-testid="archive-done"
+              disabled={archiveBusy}
+              onClick={() => void archiveFinished()}
+            >
+              Archive finished
+            </Button>
+          )}
+          {archivedCount > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="rounded-md"
+              data-testid="archive-toggle"
+              aria-expanded={archiveOpen}
+              onClick={() => setArchiveOpen((open) => !open)}
+            >
+              Archived ({archivedCount})
+            </Button>
+          )}
+        </div>
+      )}
+      {archiveOpen && (
+        <Section title="Archive" count={archiveTasks.length} id="archive" dark>
+          <input
+            type="search"
+            value={archiveQuery}
+            aria-label="Search archived tasks"
+            data-testid="archive-search"
+            placeholder="Search archived tasks"
+            onChange={(event) => setArchiveQuery(event.target.value)}
+            className="w-full rounded-md border border-border bg-surface px-xl py-lg text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-foreground"
+          />
+          {archiveError !== null && <ErrorText>{archiveError}</ErrorText>}
+          {shownArchive.length === 0 ? (
+            <EmptyCaption>
+              {archiveNeedle.length === 0 ? "No archived tasks." : "No archived task matches."}
+            </EmptyCaption>
+          ) : (
+            <ul className={TASK_STACK} data-testid="archive-list">
+              {shownArchive.map((task) => (
+                <li key={task.id} data-testid={`archive-task-${task.id}`}>
+                  <TaskRow
+                    task={task}
+                    {...rowProps}
+                    tasks={archiveTasks}
+                    index={archiveIndex}
+                    depth={0}
+                    selectedId={null}
+                    problem={null}
+                    menuTaskId={null}
+                    onOpen={() => {}}
+                    onOpenMenu={() => {}}
+                    history
+                  />
+                </li>
+              ))}
+            </ul>
           )}
         </Section>
       )}
