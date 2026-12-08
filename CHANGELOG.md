@@ -1,3 +1,14 @@
+## 1.19.1
+
+### Added
+
+- Finished work can be archived by the operator. `TaskStore.archiveDone` moves `done` rows out of the active ledger into `tasks-archive.json`, exposed as `GET`/`POST /api/tasks/archive`; archived rows stay readable and searchable, and no agent tool can archive. Alternatives (age retention, a higher cap with pagination) are argued out in `docs/tasks.md`. (#176)
+
+### Fixed
+
+- A full ledger no longer blocks proposals. `TASK_LIMIT` (500) was compared against every row, so completed tasks filled the cap and `propose_task` refused with only a few open tasks; both insert paths now count unfinished rows only. The proof test fails on the previous tree. (#176)
+
+
 ## 1.19.0
 
 ### Changed
