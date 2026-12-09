@@ -153,6 +153,13 @@ export function blockerClosesCycle(
   return dependencyCyclePath(tasks, taskId, blockerId).length > 0;
 }
 
+/** Proposals in the order they were sent, oldest first, with ties broken by id. */
+export function byProposedAsc(a: Task, b: Task): number {
+  const left = a.proposedAt ?? a.createdAt;
+  const right = b.proposedAt ?? b.createdAt;
+  return left === right ? (a.id < b.id ? -1 : 1) : left < right ? -1 : 1;
+}
+
 /** Proposals first, then ready work, then blocked, then done, with parked backlog last. */
 export function compareTasks(tasks: readonly Task[], a: Task, b: Task): number {
   const rank = (task: Task) => {

@@ -230,3 +230,51 @@ vocabulary when it has one, written out when it does not) and `## Architecture` 
 path and what changes). The plan prompt states the rule and `e2e/task-agent.test.ts` pins it;
 `edit_task` accepts any body, because a plan saves skeletons on the way to the shape, and bodies
 written before this change keep working with no migration.
+
+## The compact task list
+
+`GET /api/tasks/summary` returns every unfinished task as one short row, without
+query parameters and in one response, with `Cache-Control: no-store`. It exists
+for clients on a slow link — the Kindle reads it instead of the full state
+document — so the payload stays a few kilobytes regardless of finished history.
+
+```http
+GET /api/tasks/summary
+Cache-Control: no-store
+
+{"tasks":[
+  {"id":"a1b2c3d4","title":"Fix the Kindle timeout","project":"pi-ui","status":"open"},
+  {"id":"e5f6g7h8","title":"Draft the archive note","status":"planning","planned":true}
+]}
+```
+
+| Key       | Type                                                   | Present                                       |
+| --------- | ------------------------------------------------------ | --------------------------------------------- |
+| `id`      | string                                                 | always                                        |
+| `title`   | string                                                 | always                                        |
+| `project` | string                                                 | only when the task has a project              |
+| `status`  | `proposed`, `planning`, `open`, `working` or `backlog` | always                                        |
+| `planned` | `true`                                                 | only on a plan draft (`status` is `planning`) |
+
+An absent key stays absent: no `null` placeholder is written for `project` or
+`planned`. The row carries no body, rationale, completion evidence, attachments,
+questions, reopen history, activity, tokens, cost or derived state. In
+particular the derived Blocked and Working words are not here — the client
+draws the ledger's own status word from this route and keeps `GET /api/state`
+for anything finer.
+
+Finished work is not in this route at all; it stays in `GET /api/tasks` and the
+archive. The list is therefore independent of how much history the ledger has
+accumulated, rather than capped or paged.
+
+Rows follow the tasks page's order: proposals first in `proposedAt ?? createdAt`
+order with ties by id, then plan drafts, open and working tasks, blocked tasks
+and finally parked backlog. Project grouping (A–Z, no project last) stays the
+client's job, as it is the page's. Both orderings live in
+`src/shared/tasks.ts` (`byProposedAsc` and `compareTasks`) so the page and the
+route cannot drift.
+
+Measured on the operator's ledger (513 rows, 476 of them done) on 9 December
+2026: 37 rows, 5,877 bytes, against 93,271 bytes for every row from
+`GET /api/tasks`. `e2e/task-summary.test.ts` keeps the ceiling honest: a
+200-task fixture must stay under 100 KB and under 1 KB per row.
