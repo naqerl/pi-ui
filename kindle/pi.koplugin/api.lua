@@ -102,8 +102,15 @@ function api.new(options)
     local self = {
         base_url = settings.base_url or "http://127.0.0.1:8787",
         closed = false,
+        log = settings.log,
+        request_seq = 0,
     }
     return setmetatable(self, { __index = api })
+end
+
+function api:set_log(log)
+    self.log = log
+    return self
 end
 
 function api:set_base_url(base_url)
@@ -123,7 +130,7 @@ function api._transport(_, url)
     return transport
 end
 
-local function connect_create()
+local function connect_create(probe)
     local loaded, socket = pcall(require, "socket")
     if not loaded or type(socket) ~= "table" or type(socket.tcp) ~= "function" then
         return nil
@@ -133,12 +140,76 @@ local function connect_create()
         if connection ~= nil and type(connection.settimeout) == "function" then
             connection:settimeout(api.CONNECT_TIMEOUT)
         end
-        return connection
+        if connection == nil or probe == nil then
+            return connection
+        end
+        local methods = {}
+        return setmetatable({}, {
+            __index = function(_, key)
+                local value = connection[key]
+                if type(value) ~= "function" then
+                    return value
+                end
+                local wrapped = methods[key]
+                if wrapped ~= nil then
+                    return wrapped
+                end
+                local function after(ok, ...)
+                    probe.boundary()
+                    if not ok then
+                        error((...), 0)
+                    end
+                    return ...
+                end
+                wrapped = function(_, ...)
+                    probe.boundary()
+                    return after(pcall(value, connection, ...))
+                end
+                methods[key] = wrapped
+                return wrapped
+            end,
+        })
     end
 end
 
 local function is_timeout(message)
     return tostring(message or ""):lower():find("timeout", 1, true) ~= nil
+end
+
+local function error_kind(result)
+    local status = tonumber(result and result.status)
+    if status ~= nil and status >= 400 then
+        return "http_" .. tostring(math.floor(status))
+    end
+    local message = tostring(result and result.error or ""):lower()
+    if message == "" then
+        return "request_failed"
+    end
+    if message:find("timeout", 1, true) then
+        return "timeout"
+    end
+    if message:find("refused", 1, true) then
+        return "connection_refused"
+    end
+    if message:find("response too large", 1, true) then
+        return "response_too_large"
+    end
+    if message:find("no http transport", 1, true) then
+        return "no_transport"
+    end
+    if message:find("no json module", 1, true) then
+        return "no_json"
+    end
+    if message:find("no ltn12 module", 1, true) then
+        return "no_ltn12"
+    end
+    if message:find("could not encode", 1, true) then
+        return "encode_failed"
+    end
+    if message:find("invalid json", 1, true) then
+        return "invalid_json"
+    end
+    return "request_failed"
 end
 
 function api:request_raw(method, path, payload)
@@ -183,13 +254,60 @@ function api:request_raw(method, path, payload)
         end
         return table_sink(chunk, err)
     end
+    local probe = { boundary = function() end }
+    local finish = function(result)
+        return result
+    end
+    if self.log ~= nil then
+        self.request_seq = (self.request_seq or 0) + 1
+        local id = "r" .. tostring(self.request_seq)
+        local log = self.log
+        local started = log:now()
+        local next_beat = log.HEARTBEAT_MS or 10000
+        local function elapsed_ms()
+            return math.max(0, log:now() - started)
+        end
+        local function boundary()
+            local elapsed = elapsed_ms()
+            while elapsed >= next_beat do
+                pcall(log.req_line, log, {
+                    id = id,
+                    phase = "beat",
+                    method = method,
+                    path = path,
+                    elapsed_ms = next_beat,
+                })
+                next_beat = next_beat + (log.HEARTBEAT_MS or 10000)
+            end
+        end
+        pcall(log.req_line, log, {
+            id = id,
+            phase = "start",
+            method = method,
+            path = path,
+        })
+        probe.boundary = boundary
+        finish = function(result)
+            boundary()
+            pcall(log.req_line, log, {
+                id = id,
+                phase = result.ok and "done" or "fail",
+                method = method,
+                path = path,
+                status = result.status,
+                elapsed_ms = elapsed_ms(),
+                error = error_kind(result),
+            })
+            return result
+        end
+    end
     local options = {
         url = url,
         method = method,
         headers = headers,
         sink = sink,
         timeout = api.REQUEST_TIMEOUT,
-        create = connect_create(),
+        create = connect_create(probe),
     }
     if body ~= nil then
         options.source = ltn12.source.string(body)
@@ -197,41 +315,41 @@ function api:request_raw(method, path, payload)
     local called, result, code, response_headers, status_text = pcall(transport.request, options)
     if not called then
         if is_timeout(result) then
-            return { ok = false, error = "timeout" }
+            return finish({ ok = false, error = "timeout" })
         end
-        return { ok = false, error = tostring(result) }
+        return finish({ ok = false, error = tostring(result) })
     end
     if overflow then
-        return { ok = false, error = "response too large" }
+        return finish({ ok = false, error = "response too large" })
     end
     local response_body = table.concat(chunks)
     if result == nil then
         if is_timeout(code) then
-            return { ok = false, error = "timeout" }
+            return finish({ ok = false, error = "timeout" })
         end
-        return { ok = false, error = tostring(code or "Request failed") }
+        return finish({ ok = false, error = tostring(code or "Request failed") })
     end
     local status = tonumber(code) or 0
     if tonumber(result) ~= 1 then
-        return {
+        return finish({
             ok = false,
             status = status,
             error = short_error(response_body, status),
-        }
+        })
     end
     if status < 200 or status >= 300 then
-        return {
+        return finish({
             ok = false,
             status = status,
             error = short_error(response_body ~= "" and response_body or status_text, status),
-        }
+        })
     end
-    return {
+    return finish({
         ok = true,
         status = status,
         body = response_body,
         headers = type(response_headers) == "table" and response_headers or {},
-    }
+    })
 end
 
 function api:request(method, path, payload)

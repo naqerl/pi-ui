@@ -824,7 +824,16 @@ function screens.create(options)
     self.paint_count = 0
     self.chart_paint_count = 0
     self.plot_digests = settings.plot_digests or {}
+    if self.api ~= nil and type(self.api.set_log) == "function" then
+        self.api:set_log(self.log)
+    end
     return setmetatable(self, { __index = controller })
+end
+
+function controller:log_screen(phase, screen, reason)
+    if self.log ~= nil then
+        pcall(self.log.screen_line, self.log, phase, screen, reason)
+    end
 end
 
 function controller:stop_timer()
@@ -991,15 +1000,19 @@ function controller:paint_result(rendered, mode, region)
 end
 
 function controller:open(name, params)
-    return self:open_screen(name, params, true)
+    return self:open_screen(name, params, true, "open")
 end
 
-function controller:open_screen(name, params, push)
+function controller:open_screen(name, params, push, reason)
     local screen = self.registry[name]
     if screen == nil then
         return false, "Unknown screen"
     end
     self:stop_timer()
+    local transition = reason or "open"
+    if self.name ~= nil then
+        self:log_screen("leave", self.name, transition)
+    end
     if push and self.name ~= nil then
         self.stack[#self.stack + 1] = { name = self.name, params = self.params }
     end
@@ -1007,6 +1020,7 @@ function controller:open_screen(name, params, push)
     self.name = name
     self.params = params or {}
     self.screen = screen
+    self:log_screen("enter", name, transition)
     self.error = nil
     self.data = nil
     self.lines = {}
@@ -1155,7 +1169,7 @@ local function run_action(self, action_id, arg)
         return true
     end
     if result.next_screen ~= nil then
-        return self:open(result.next_screen, result.params)
+        return self:open_screen(result.next_screen, result.params, true, "action")
     end
     return self:refresh()
 end
@@ -1173,7 +1187,7 @@ function controller:back()
     if previous == nil then
         return false
     end
-    return self:open_screen(previous.name, previous.params, false)
+    return self:open_screen(previous.name, previous.params, false, "back")
 end
 
 function controller:abort(message)
@@ -1191,6 +1205,9 @@ function controller:abort(message)
 end
 
 function controller:close()
+    if self.name ~= nil then
+        self:log_screen("leave", self.name, "close")
+    end
     self.closed = true
     self:stop_timer()
     for index = #self.stack, 1, -1 do

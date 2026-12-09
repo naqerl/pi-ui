@@ -79,10 +79,50 @@ choosing anything.
 A failed fetch, render, paint or tap handler closes the client and leaves the
 reader usable instead of holding the screen. The last line of
 `<KOReader data dir>/pi-plugin.log` names the screen that failed, for example
-`pi abort screen=chat`. Each painted frame appends one line of the form
-`pi frame screen=<name> n=<frame> paint_ms=<int> payload_bytes=<int> at=<epoch>`;
-the newest session survives because the file is truncated at open once it grows
-past 256 KiB.
+`pi abort screen=chat`. Each painted frame still appends one line of the form
+`pi frame screen=<name> n=<frame> paint_ms=<int> payload_bytes=<int> at=<epoch>`.
+
+The log also names the request that was in flight and the screen the reader was
+on. When a write would cross 256 KiB the live file is renamed to `<path>.1`,
+replacing an older `.1`, and a fresh live file continues with that line, so the
+last two windows survive. If the rename fails the plugin keeps appending to the
+live file rather than truncating it.
+
+Every other line belongs to one of four families. Each is one line, uses epoch
+seconds in `at`, and every request line carries the same per-client `id` from
+start to finish:
+
+- `pi req id=<rN> phase=start method=<method> path=<path> at=<epoch>`
+- `pi req id=<rN> phase=beat method=<method> path=<path> elapsed_ms=<10000|20000|...> at=<epoch>`
+- `pi req id=<rN> phase=done method=<method> path=<path> status=<code> elapsed_ms=<ms> at=<epoch>`
+- `pi req id=<rN> phase=fail method=<method> path=<path> error=<kind> status=<code> elapsed_ms=<ms> at=<epoch>`
+- `pi screen phase=enter screen=<name> reason=<open|back|action> at=<epoch>`
+- `pi screen phase=leave screen=<name> reason=<open|back|action|close> at=<epoch>`
+
+A path is cut at `?` before it is written, control and whitespace characters
+become `_`, and a path longer than 120 characters ends in `...`. No header, body,
+base URL or token is read by the logger. A failure line carries a kind such as
+`timeout`, `connection_refused`, `http_500` or `response_too_large`, never a raw
+transport error string.
+
+A request that stays open longer than 10 seconds records a `phase=beat` line for
+each 10 second boundary it crosses, with its `elapsed_ms` of 10000, 20000 and so
+on. The beat is written at a socket boundary the request already reaches, so the
+observer adds no socket call, changes no timeout and retries nothing.
+
+Follow one `id` to see the whole request:
+
+```
+pi req id=r7 phase=start method=GET path=/api/state at=1700000000
+pi req id=r7 phase=beat method=GET path=/api/state elapsed_ms=10000 at=1700000015
+pi req id=r7 phase=fail method=GET path=/api/state error=timeout status=0 elapsed_ms=15000 at=1700000015
+```
+
+A `phase=start` with no `beat` and no `done` or `fail` for a request that should
+have ended is the signature of a freeze that never returned: the device was not
+idle, the request was still on the wire. A later non-blocking lane adds
+`phase=cancel` and `lane=` to these same lines rather than a second request
+vocabulary.
 
 ### Dashboard widget views
 
