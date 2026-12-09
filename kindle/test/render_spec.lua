@@ -139,9 +139,9 @@ return {
             run = function()
                 local snapshot = h.snapshot()
                 snapshot.runError = h.json.null
-                local home = render.home(snapshot)
-                h.contains(home, "run: running")
-                h.not_contains(home, "error:")
+                local tasks = render.task_rows(snapshot, 60)
+                h.contains(tasks.lines, "pi-ui")
+                h.not_contains(tasks.lines, "error:")
                 local transcript = render.transcript(snapshot, 80)
                 h.truthy(#transcript > 0, "transcript is blank")
                 local data = h.dashboard()
@@ -174,13 +174,109 @@ return {
             end,
         },
         {
-            name = "home groups open tasks by project and names the run",
+            name = "a task row is exactly its status and title with no ledger facts",
             run = function()
-                local lines = render.home(h.snapshot())
-                h.contains(lines, "run: running")
-                h.contains(lines, "pi-ui")
-                h.contains(lines, "abcd")
-                h.not_contains(lines, "Other task")
+                local rendered = render.task_rows(h.snapshot(), 40)
+                h.eq(rendered.rows[1].line, "Open  Fix the thing")
+                for _, line in ipairs(rendered.lines) do
+                    h.truthy(line:match("%w%w%w%d") == nil, "an id reached the list")
+                    h.truthy(line:match("%d%d%d%d%-%d%d%-%d%d") == nil, "a date reached the list")
+                    h.truthy(line:find("$", 1, true) == nil, "a cost reached the list")
+                end
+            end,
+        },
+        {
+            name = "groups open tasks by project and finished work last",
+            run = function()
+                local snapshot = {
+                    tasks = {
+                        tasks = {
+                            { id = "b1", title = "Beta two", status = "open", project = "beta" },
+                            { id = "d1", title = "Done one", status = "done", project = "beta" },
+                            { id = "a1", title = "Alpha one", status = "open", project = "Alpha" },
+                            { id = "n1", title = "Loose one", status = "open" },
+                            { id = "b2", title = "Beta three", status = "proposed",
+                                project = "beta" },
+                        },
+                    },
+                }
+                local rendered = render.task_rows(snapshot, 60)
+                local positions = {}
+                for index, line in ipairs(rendered.lines) do
+                    positions[line] = index
+                end
+                h.truthy(positions.Alpha < positions.beta)
+                h.truthy(positions.beta < positions["no project"])
+                h.truthy(positions["no project"] < positions.Done)
+                h.truthy(positions["Open  Beta two"] < positions["Proposed  Beta three"])
+                h.eq(rendered.rows[#rendered.rows].status, "Done")
+            end,
+        },
+        {
+            name = "every status word follows the ledger",
+            run = function()
+                local snapshot = {
+                    tasks = {
+                        tasks = {
+                            { id = "one", title = "One", status = "open", project = "p" },
+                            { id = "two", title = "Two", status = "working", project = "p" },
+                            { id = "three", title = "Three", status = "open", project = "p",
+                                lastWorkedAt = "2025-01-01T00:00:00Z" },
+                            { id = "four", title = "Four", status = "open", project = "p",
+                                blockedBy = { "one" } },
+                            { id = "five", title = "Five", status = "open", project = "p",
+                                planning = true },
+                            { id = "six", title = "Six", status = "proposed", project = "p" },
+                            { id = "seven", title = "Seven", status = "backlog", project = "p" },
+                            { id = "eight", title = "Eight", status = "done", project = "p" },
+                            { id = "nine", title = "Nine", status = "open", project = "p",
+                                blockedBy = { "eight" } },
+                            { id = "ten", title = "Ten", status = "open", project = "p",
+                                lastWorkedAt = "2025-01-01T00:00:00Z",
+                                releasedAt = "2025-01-02T00:00:00Z" },
+                        },
+                    },
+                }
+                local rows = render.task_rows(snapshot, 60).rows
+                local words = {}
+                for index, row in ipairs(rows) do
+                    words[index] = row.status
+                end
+                h.eq(words[1], "Open")
+                h.eq(words[2], "Working")
+                h.eq(words[3], "Working")
+                h.eq(words[4], "Blocked")
+                h.eq(words[5], "Draft")
+                h.eq(words[6], "Proposed")
+                h.eq(words[7], "Backlog")
+                h.eq(words[8], "Open")
+                h.eq(words[9], "Open")
+                h.eq(words[10], "Done")
+                h.eq(rows[10].title, "Eight")
+            end,
+        },
+        {
+            name = "a 200 character title stays on one row and keeps its full text",
+            run = function()
+                local title = string.rep("word", 50)
+                local snapshot = {
+                    tasks = {
+                        tasks = {
+                            { id = "long", title = title, status = "open", project = "p" },
+                        },
+                    },
+                }
+                local rendered = render.task_rows(snapshot, 40)
+                local row = rendered.rows[1]
+                h.eq(#rendered.lines, 2)
+                h.eq(row.title, title)
+                h.eq(row.line, "Open  " .. row.text)
+                h.eq(row.text:sub(-3), "…")
+                local glyphs = 0
+                for _ in row.text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+                    glyphs = glyphs + 1
+                end
+                h.eq(glyphs, 32)
             end,
         },
         {

@@ -151,46 +151,153 @@ local function task_map(tasks)
     return map
 end
 
-function render.home(snapshot)
-    local lines = { "pi", "run: " .. render.status_word(snapshot and snapshot.run) }
+local function utf8_length(text)
+    local count = 0
+    for _ in tostring(text or ""):gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+        count = count + 1
+    end
+    return count
+end
+
+local function utf8_prefix(text, columns)
+    if columns <= 0 then
+        return ""
+    end
+    local parts = {}
+    local count = 0
+    for character in tostring(text or ""):gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+        if count >= columns then
+            break
+        end
+        parts[#parts + 1] = character
+        count = count + 1
+    end
+    return table.concat(parts)
+end
+
+local function fit_title(text, columns)
+    local value = tostring(text or "")
+    if columns == nil or columns <= 0 then
+        return "…"
+    end
+    if utf8_length(value) <= columns then
+        return value
+    end
+    return utf8_prefix(value, columns - 1) .. "…"
+end
+
+local function live_blocker(task, by_id)
+    for _, id in ipairs(task.blockedBy or {}) do
+        local target = by_id[id]
+        if target ~= nil and target.status ~= "done" and target.status ~= "backlog"
+            and target.status ~= "proposed" then
+            return true
+        end
+    end
+    return false
+end
+
+local function task_status_word(task, by_id)
+    if task.status == "done" then
+        return "Done"
+    end
+    if task.planning or task.status == "planning" then
+        return "Draft"
+    end
+    if task.status == "proposed" then
+        return "Proposed"
+    end
+    if task.status == "backlog" then
+        return "Backlog"
+    end
+    if task.status == "working" then
+        return "Working"
+    end
+    if live_blocker(task, by_id) then
+        return "Blocked"
+    end
+    if task.lastWorkedAt ~= nil and task.releasedAt == nil then
+        return "Working"
+    end
+    return "Open"
+end
+
+function render.task_rows(snapshot, columns)
+    local tasks = task_list(snapshot)
+    local by_id = {}
+    for _, task in ipairs(tasks) do
+        if task.id ~= nil then
+            by_id[task.id] = task
+        end
+    end
+    local named = {}
     local groups = {}
-    local order = {}
-    for _, task in ipairs(task_list(snapshot)) do
-        if task.status ~= "done" then
+    local loose = {}
+    local done = {}
+    for _, task in ipairs(tasks) do
+        if task.status == "done" then
+            done[#done + 1] = task
+        else
             local project = task.project
             if project == nil or project == "" then
-                project = "no project"
+                loose[#loose + 1] = task
+            else
+                local key = tostring(project):lower()
+                local group = groups[key]
+                if group == nil then
+                    group = { name = tostring(project), key = key, tasks = {} }
+                    groups[key] = group
+                    named[#named + 1] = group
+                end
+                group.tasks[#group.tasks + 1] = task
             end
-            if groups[project] == nil then
-                groups[project] = {}
-                order[#order + 1] = project
-            end
-            groups[project][#groups[project] + 1] = task
         end
     end
-    table.sort(order)
-    for _, project in ipairs(order) do
-        lines[#lines + 1] = ""
-        lines[#lines + 1] = project
-        for _, task in ipairs(groups[project]) do
-            local marker = task.planning and " planning" or ""
-            if task.questions ~= nil then
-                marker = marker .. " question"
-            end
-            lines[#lines + 1] = "  " .. render.short_id(task.id) .. " " .. strip_inline(task.title or "")
-                .. " [" .. tostring(task.status or "open") .. "]" .. marker
+    table.sort(named, function(left, right)
+        if left.key == right.key then
+            return left.name < right.name
+        end
+        return left.key < right.key
+    end)
+    local ordered = {}
+    for _, group in ipairs(named) do
+        ordered[#ordered + 1] = group
+    end
+    if #loose > 0 then
+        ordered[#ordered + 1] = { name = "no project", tasks = loose }
+    end
+    if #done > 0 then
+        ordered[#ordered + 1] = { name = "Done", tasks = done }
+    end
+    local budget = (tonumber(columns) or 80) - 8
+    if budget < 1 then
+        budget = 1
+    end
+    local lines = {}
+    local rows = {}
+    for _, group in ipairs(ordered) do
+        lines[#lines + 1] = group.name
+        for index, task in ipairs(group.tasks) do
+            local title = strip_inline(task.title or "")
+            local status = task_status_word(task, by_id)
+            local fitted = fit_title(title, budget)
+            local row = {
+                status = status,
+                title = title,
+                text = fitted,
+                line = status .. "  " .. fitted,
+                group = group.name,
+                group_start = index == 1,
+                done = task.status == "done",
+            }
+            rows[#rows + 1] = row
+            lines[#lines + 1] = row.line
         end
     end
-    if #order == 0 then
-        lines[#lines + 1] = ""
-        lines[#lines + 1] = "no open tasks"
+    if #lines == 0 then
+        lines[1] = "no tasks"
     end
-    if snapshot ~= nil and type(snapshot.runError) == "table"
-        and snapshot.runError.message ~= nil then
-        lines[#lines + 1] = ""
-        lines[#lines + 1] = "error: " .. tostring(snapshot.runError.message)
-    end
-    return lines
+    return { lines = lines, rows = rows }
 end
 
 local function activity_label(item)

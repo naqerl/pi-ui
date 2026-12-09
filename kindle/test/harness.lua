@@ -301,7 +301,7 @@ end
 
 local function make_class()
     local class = {}
-    function class.extend(_, extra)
+    function class.extend(parent, extra)
         local child = {}
         for key, value in pairs(extra or {}) do
             child[key] = value
@@ -314,6 +314,14 @@ local function make_class()
                 object:init()
             end
             return object
+        end
+        if parent ~= nil then
+            for key, value in pairs(parent) do
+                if child[key] == nil and type(value) == "function" then
+                    child[key] = value
+                end
+            end
+            setmetatable(child, { __index = parent })
         end
         return child
     end
@@ -365,7 +373,10 @@ local Size = { padding = { large = 8, default = 8 } }
 local InfoMessage = {
     new = function(_, options)
         options = options or {}
-        options.show = function() end
+        options.kind = "info"
+        options.show = function(widget)
+            harness.ui_shown[#harness.ui_shown + 1] = widget
+        end
         return options
     end,
 }
@@ -419,6 +430,18 @@ package.preload["socket"] = function()
                 self.timeout = value
                 self.timeouts[#self.timeouts + 1] = value
             end
+            function connection.receive()
+                if harness.socket_receive ~= nil then
+                    return harness.socket_receive()
+                end
+                return nil, "timeout"
+            end
+            function connection.send(_self)
+                return 1
+            end
+            function connection:close()
+                self.closed = true
+            end
             harness.last_connection = connection
             return connection
         end,
@@ -465,10 +488,109 @@ package.preload["ui/widget/textboxwidget"] = function()
     }
 end
 
+package.preload["ui/widget/textwidget"] = function()
+    return {
+        new = function(_, options)
+            options = options or {}
+            options.free = function() end
+            options.kind = "text"
+            options.char_width = options.char_width or 10
+            options.getSize = function(self)
+                local width = #tostring(self.text or "") * (self.char_width or 10)
+                if self.max_width ~= nil and self.max_width < width then
+                    width = self.max_width
+                end
+                return { w = width, h = self.line_height or 20 }
+            end
+            return options
+        end,
+    }
+end
+
+package.preload["ui/widget/horizontalgroup"] = function()
+    return {
+        new = function(_, options)
+            local group = options or {}
+            local x = 0
+            local height = 0
+            for _, child in ipairs(group) do
+                child.x = x
+                local size = child.getSize and child:getSize() or { w = 0, h = 0 }
+                x = x + (size.w or 0)
+                if (size.h or 0) > height then
+                    height = size.h or 0
+                end
+            end
+            group.width = x
+            group.height = height
+            group.getSize = function(self)
+                return { w = self.width or 0, h = self.height or 0 }
+            end
+            group.paintTo = function(self, bb, paint_x, paint_y)
+                for _, child in ipairs(self) do
+                    if child.paintTo ~= nil then
+                        child:paintTo(bb, paint_x + (child.x or 0), paint_y)
+                    end
+                end
+            end
+            return group
+        end,
+    }
+end
+
 package.preload["ui/widget/verticalgroup"] = function()
     return {
         new = function(_, options)
-            return options or {}
+            local group = options or {}
+            local y = 0
+            local width = 0
+            for _, child in ipairs(group) do
+                child.y = y
+                local size = child.getSize and child:getSize() or { w = 0, h = 0 }
+                y = y + (size.h or 0)
+                if (size.w or 0) > width then
+                    width = size.w or 0
+                end
+            end
+            group.width = width
+            group.height = y
+            group.getSize = function(self)
+                return { w = self.width or 0, h = self.height or 0 }
+            end
+            group.paintTo = function(self, bb, paint_x, paint_y)
+                for _, child in ipairs(self) do
+                    if child.paintTo ~= nil then
+                        child:paintTo(bb, paint_x, paint_y + (child.y or 0))
+                    end
+                end
+            end
+            return group
+        end,
+    }
+end
+
+package.preload["ui/widget/container/scrollablecontainer"] = function()
+    local class = make_class()
+    function class:initState()
+        local size = self[1]:getSize()
+        self._max_scroll_offset_y = math.max(0, size.h - self.dimen.h)
+        self._is_scrollable = self._max_scroll_offset_y > 0
+    end
+    function class:paintTo(bb, x, y)
+        self.dimen.x = x
+        self.dimen.y = y
+        if self._is_scrollable == nil then
+            self:initState()
+        end
+        self[1]:paintTo(bb, x, y - (self._scroll_offset_y or 0))
+    end
+    return class
+end
+
+package.preload["ui/rendertext"] = function()
+    return {
+        getFace = function()
+            return "font"
         end,
     }
 end
@@ -839,7 +961,7 @@ function harness.controller(_server, options)
         api = api.new { base_url = "http://pi.test:8787" },
         paint = function(lines, paint_options)
             paints[#paints + 1] = { lines = lines, mode = paint_options.mode,
-                region = paint_options.region }
+                region = paint_options.region, rows = paint_options.rows }
         end,
         paint_chart = function(plot, chart_options)
             charts[#charts + 1] = { plot = plot, options = chart_options }
@@ -894,6 +1016,7 @@ function harness.run(specs)
                 harness.scheduled = {}
                 harness.transport_options = nil
                 harness.transport = harness.default_transport
+                harness.socket_receive = nil
                 harness.clock_ms = nil
                 harness.default_clock_ms = nil
                 local ok, problem = pcall(case.run)

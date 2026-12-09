@@ -12,7 +12,8 @@ server rule.
 3. In KOReader open **pi → Settings** and set the base URL. The default is
    `http://127.0.0.1:8787`; replace it with `http://<host>:8787`, where `<host>` is
    the machine running pi-ui.
-4. Open **pi → Open pi**. No other client setting is written.
+4. Open **pi → Tasks**. The task list is the landing screen; no other client
+   setting is written.
 
 The plugin is Lua 5.1 only and has no third-party modules or C extensions. It uses
 KOReader's own `socket.http`, `ssl.https`, `json`, `lfs` and BlitBuffer.
@@ -23,7 +24,7 @@ One request per open. The only follow-up request is an explicit **Earlier** acti
 
 | Screen    | Request                    |
 | --------- | -------------------------- |
-| Home      | `GET /api/state`           |
+| Tasks     | `GET /api/state`           |
 | Chat      | `GET /api/state`           |
 | Task      | `GET /api/state`           |
 | Plan chat | `GET /api/tasks/:id/chat`  |
@@ -42,6 +43,30 @@ Writes use the same endpoints as the web client: `POST /api/message`,
 re-read; nothing is optimistic. A failed write keeps the previous content and adds
 one error line, and is not retried automatically.
 
+## The task ledger
+
+The landing screen is the ledger. It opens on `tasks` when the plugin menu entry or
+`Plugin:openClient()` is used, and `home` no longer exists. Each task is one row:
+its status word, two spaces, and its title. The project is a group header, so it
+appears once above its rows and never on a row. No id, timestamp, token or cost is
+drawn in the list.
+
+Open tasks are grouped by project, case-insensitively A–Z, with `no project` last
+and tasks kept in ledger order inside a group. Every finished task goes into one
+trailing `Done` group. A title longer than `wrap_width - 8` glyph columns is fitted
+to that width in the model and ends in `…`; the full title stays on the row for the
+tap notice.
+
+The status words are pi-ui's: `Working`, `Blocked`, `Draft` (planning), `Proposed`,
+`Backlog`, `Done` and `Open`. An open task with a live `blockedBy` dependency is
+`Blocked`, and an open task with `lastWorkedAt` and no `releasedAt` is `Working`.
+There is no stale marker and no failed or partial state. Subtasks are listed flat,
+where the phone nests them; that is the one place the correspondence is not exact.
+
+The list is read-only. It has no create, edit, approve, delete or status action, and
+a row tap only shows `Not on the Scribe yet — <title>`. Those controls stay on the
+web client until a detail screen exists.
+
 ## Repaint contract
 
 - Opening a screen paints once with `UIManager:setDirty(widget, "full")`.
@@ -57,12 +82,26 @@ one error line, and is not retried automatically.
 - Removing a plot or shortening the plot band unions the previous chart band
   into the partial dirty region, so the old sparkline cannot stay on the screen
   as a ghost.
+- Task rows are widgets: one fixed-width status `TextWidget` and one title
+  `TextWidget` per row, inside a `HorizontalGroup`, all in a `VerticalGroup`
+  inside a `ScrollableContainer`. The tree is rebuilt only when the row digest
+  changes, never on scroll.
+- A scroll that stays inside the current page paints `ui` over the list region;
+  a scroll that crosses a page boundary paints `full`. One scroll issues exactly
+  one dirty request.
 
 ## Request bounds
 
-Every request uses a five second connect timeout, a fifteen second total timeout
-and a four MiB response cap. A response that crosses the cap is refused before it
-can be held whole, and a transport timeout becomes the `error: timeout` line.
+Every request is bounded by an eight second wall-clock deadline that covers
+connect, headers, body and a stalled transfer. Before each socket call the wrapper
+shrinks that socket's timeout to the remaining budget and, if the budget is gone,
+closes the socket and raises instead of starting a call that would cross it. The
+transport module's own `TIMEOUT` is never written. A crossed deadline returns
+`{ ok = false, error = "timeout", deadline = true }`, so the tasks screen says
+`can't reach pi at <host> — no answer within 8s` and drops the previous rows.
+A refused connection is named immediately with `can't reach pi at <host>`.
+
+A response that crosses the four MiB cap is refused before it can be held whole.
 Closing the client closes its API instance, so a late request answers
 `client closed` instead of reaching the network.
 
@@ -70,7 +109,7 @@ Closing the client closes its API instance, so a late request answers
 
 Every screen carries its own one-line header, `back · pi · <screen>`, above the
 scrolling text. Tap the header band to go back; the hardware back key does the
-same. Back on the home screen closes the client and returns to the reader. The
+same. Back on the task list closes the client and returns to the reader. The
 action dialog always has a `Close` row, so an action can be dismissed without
 choosing anything.
 
@@ -219,7 +258,7 @@ Selene uses the same single global through `selene.toml` and
 its workspace because the harness stubs produce false `need-check-nil` hits.
 `kindle/test/harness.lua` stubs `UIManager`, the widgets, `BlitBuffer`,
 `socket.http`, `ssl.https`, `json` and `lfs`, and drives `render.lua`,
-`chart.lua`, `api.lua`, `screens.lua` and `document.lua` against a scripted fake
+`chart.lua`, `api.lua`, `screens.lua`, `listview.lua` and `document.lua` against a scripted fake
 pi-ui. The stub `json` decoder returns KOReader's null sentinel for a JSON null,
 and the plugin normalises every decoded response at ingestion before any screen
 reads it. The repaint assertions are explicit: zero `setDirty` for an unchanged
