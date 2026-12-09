@@ -1,6 +1,7 @@
 local api = require("api")
 local document = require("document")
 local framelog = require("framelog")
+local listview = require("listview")
 local render = require("render")
 local screens = require("screens")
 local Device = require("device")
@@ -88,9 +89,9 @@ function Plugin:addToMainMenu(menu_items)
         text = "pi",
         sub_item_table = {
             {
-                text = "Open pi",
+                text = "Tasks",
                 callback = function()
-                    self:openClient("home")
+                    self:openClient("tasks")
                 end,
             },
             {
@@ -134,7 +135,7 @@ function Plugin:addToMainMenu(menu_items)
 end
 
 function Plugin:openClient(name)
-    local target = name or "home"
+    local target = name or "tasks"
     if self.client ~= nil then
         UIManager:show(self.client)
         self.client:open(target)
@@ -261,6 +262,9 @@ function Client:init()
     self.timers = {}
     self.lines = {}
     self.plots = {}
+    self.rows = nil
+    self.row_digest = nil
+    self.list_container = nil
     self.aborted = false
     self.chart_buffers = self.plugin.chart_buffers
     self.chart_order = self.plugin.chart_order
@@ -345,9 +349,11 @@ function Client:update()
     local TextBoxWidget = require("ui/widget/textboxwidget")
     if self.text_widget ~= nil then
         self.text_widget:free()
+        self.text_widget = nil
     end
     if self.header_widget ~= nil then
         self.header_widget:free()
+        self.header_widget = nil
     end
     local header_height = math.floor(self.font_size * 1.4)
     self.header_height = header_height
@@ -363,16 +369,66 @@ function Client:update()
         self.dimen.h - 2 * Size.padding.large - chart_total - header_height,
         self.font_size * 3
     )
-    self.text_widget = TextBoxWidget:new {
-        text = table.concat(self.lines, "\n"),
-        face = Font:getFace("cfont", self.font_size),
-        width = self.dimen.w - 2 * Size.padding.large,
-        height = text_height,
-    }
+    local content
+    if self.rows ~= nil and #self.rows > 0 then
+        local digest = api.digest(self.rows)
+        if self.list_container == nil or self.row_digest ~= digest then
+            if self.list_container ~= nil and self.list_container.free ~= nil then
+                pcall(self.list_container.free, self.list_container)
+            end
+            self.row_digest = digest
+            local line_height = math.floor(self.font_size * 1.4)
+            local status_width = math.floor(self.font_size * 6.2)
+            local title_width = math.max(
+                self.dimen.w - 2 * Size.padding.large - status_width,
+                self.font_size
+            )
+            local faces = Font:getFace("cfont", self.font_size)
+            local tree = listview.build(self.rows, {
+                face = faces,
+                font_size = self.font_size,
+                width = self.dimen.w - 2 * Size.padding.large,
+                status_width = status_width,
+                status_columns = 8,
+                title_width = title_width,
+                line_height = line_height,
+            })
+            self.list_container = listview.new_container {
+                rows = self.rows,
+                tree = tree,
+                row_height = line_height,
+                line_height = line_height,
+                viewport_height = text_height,
+                page_height = text_height,
+                width = self.dimen.w,
+                list_top = header_height,
+                refresh_dirty = function(mode, region)
+                    self:refreshDirty(mode, region)
+                end,
+                on_row_tap = function(row)
+                    self:showRowNotice(row)
+                end,
+            }
+        end
+        content = self.list_container
+    else
+        if self.list_container ~= nil and self.list_container.free ~= nil then
+            pcall(self.list_container.free, self.list_container)
+        end
+        self.list_container = nil
+        self.row_digest = nil
+        self.text_widget = TextBoxWidget:new {
+            text = table.concat(self.lines, "\n"),
+            face = Font:getFace("cfont", self.font_size),
+            width = self.dimen.w - 2 * Size.padding.large,
+            height = text_height,
+        }
+        content = self.text_widget
+    end
     local VerticalGroup = require("ui/widget/verticalgroup")
     local group = VerticalGroup:new { align = "left" }
     group[#group + 1] = self.header_widget
-    group[#group + 1] = self.text_widget
+    group[#group + 1] = content
     for _, key in ipairs(self.chart_order) do
         if key:sub(1, #prefix) == prefix then
             local entry = self.chart_buffers[key]
@@ -418,6 +474,7 @@ end
 
 function Client:renderLines(lines, options)
     self.lines = lines or {}
+    self.rows = options and options.rows or nil
     self.paint_options = options
     self:update()
 end
@@ -442,7 +499,20 @@ function Client:refreshDirty(mode, region)
         UIManager:setDirty(self, "full")
         return
     end
-    UIManager:setDirty(self, "partial", region)
+    mode = mode or "partial"
+    if region ~= nil and self.list_container ~= nil then
+        local top = region.y or 0
+        if not region.list then
+            top = top + (self.header_height or 0) - (self.list_container.offset or 0)
+        end
+        region = {
+            x = region.x or 0,
+            y = math.max(0, top),
+            w = region.w or self.dimen.w,
+            h = region.h or self.list_container.row_height,
+        }
+    end
+    UIManager:setDirty(self, mode, region)
 end
 
 function Client:view_media(bytes, media_id, extension)
@@ -696,25 +766,44 @@ function Client.showActionsInner(self)
 end
 
 function Client:onPageDown()
+    if self.list_container ~= nil then
+        self.list_container:_scrollBy(0, self.list_container.page_height)
+        return
+    end
     if self.text_widget ~= nil and self.text_widget.scrollDown ~= nil then
         self.text_widget:scrollDown()
     end
 end
 
 function Client:onPageUp()
+    if self.list_container ~= nil then
+        self.list_container:_scrollBy(0, -self.list_container.page_height)
+        return
+    end
     if self.text_widget ~= nil and self.text_widget.scrollUp ~= nil then
         self.text_widget:scrollUp()
     end
 end
 
-function Client.onTapInner(self, _arg, ges)
+function Client.onTapInner(self, arg, ges)
     local position = type(ges) == "table" and ges.pos or nil
     if position ~= nil and tonumber(position.y) ~= nil
         and position.y <= (self.header_height or 0) then
         self:goBack()
         return true
     end
+    if self.list_container ~= nil and position ~= nil
+        and self.list_container:onTap(arg, ges) then
+        return true
+    end
     self:showActions()
+    return true
+end
+
+function Client:showRowNotice(row)
+    local title = tostring(row and row.title or "")
+    self.row_notice = "Not on the Scribe yet — " .. title
+    InfoMessage:new { text = self.row_notice }:show()
     return true
 end
 

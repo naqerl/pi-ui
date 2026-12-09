@@ -2,7 +2,19 @@ local api = {}
 
 api.CONNECT_TIMEOUT = 5
 api.REQUEST_TIMEOUT = 15
+api.DEADLINE_SECONDS = 8
 api.MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+
+local function current_ms()
+    local loaded, socket = pcall(require, "socket")
+    if loaded and type(socket) == "table" and type(socket.gettime) == "function" then
+        local called, value = pcall(socket.gettime)
+        if called and tonumber(value) ~= nil then
+            return value * 1000
+        end
+    end
+    return os.time() * 1000
+end
 
 local function sorted_keys(value)
     local keys = {}
@@ -103,6 +115,8 @@ function api.new(options)
         base_url = settings.base_url or "http://127.0.0.1:8787",
         closed = false,
         log = settings.log,
+        now = settings.now or current_ms,
+        deadline_seconds = tonumber(settings.deadline_seconds) or api.DEADLINE_SECONDS,
         request_seq = 0,
     }
     return setmetatable(self, { __index = api })
@@ -130,21 +144,55 @@ function api._transport(_, url)
     return transport
 end
 
-local function connect_create(probe)
+local function connect_create(deadline)
     local loaded, socket = pcall(require, "socket")
     if not loaded or type(socket) ~= "table" or type(socket.tcp) ~= "function" then
         return nil
     end
     return function()
         local connection = socket.tcp()
-        if connection ~= nil and type(connection.settimeout) == "function" then
-            connection:settimeout(api.CONNECT_TIMEOUT)
-        end
-        if connection == nil or probe == nil then
-            return connection
+        if connection == nil then
+            return nil
         end
         local methods = {}
-        return setmetatable({}, {
+        local function remaining()
+            if deadline == nil then
+                return nil
+            end
+            return (deadline.finish - deadline.now()) / 1000
+        end
+        local function expire()
+            if deadline ~= nil then
+                deadline.crossed = true
+            end
+            if type(connection.close) == "function" then
+                pcall(connection.close, connection)
+            end
+            error("deadline", 0)
+        end
+        local function before()
+            local left = remaining()
+            if left == nil then
+                return nil
+            end
+            if left <= 0 then
+                expire()
+            end
+            if type(connection.settimeout) == "function" then
+                connection:settimeout(left)
+            end
+            return left
+        end
+        local function finished(called, ...)
+            if deadline ~= nil and deadline.boundary ~= nil then
+                deadline.boundary()
+            end
+            if not called then
+                error((...), 0)
+            end
+            return ...
+        end
+        local proxy = setmetatable({}, {
             __index = function(_, key)
                 local value = connection[key]
                 if type(value) ~= "function" then
@@ -154,21 +202,35 @@ local function connect_create(probe)
                 if wrapped ~= nil then
                     return wrapped
                 end
-                local function after(ok, ...)
-                    probe.boundary()
-                    if not ok then
-                        error((...), 0)
-                    end
-                    return ...
-                end
                 wrapped = function(_, ...)
-                    probe.boundary()
-                    return after(pcall(value, connection, ...))
+                    local left = before()
+                    if deadline ~= nil and deadline.boundary ~= nil then
+                        deadline.boundary()
+                    end
+                    local arguments = { ... }
+                    if key == "settimeout" and left ~= nil and arguments[1] ~= nil then
+                        arguments[1] = math.min(tonumber(arguments[1]) or left, left)
+                    end
+                    return finished(pcall(value, connection, unpack(arguments)))
                 end
                 methods[key] = wrapped
                 return wrapped
             end,
         })
+        if deadline == nil then
+            if type(connection.settimeout) == "function" then
+                connection:settimeout(api.CONNECT_TIMEOUT)
+            end
+        else
+            local left = remaining()
+            if left ~= nil and left <= 0 then
+                expire()
+            end
+            if type(connection.settimeout) == "function" then
+                connection:settimeout(math.min(api.CONNECT_TIMEOUT, left))
+            end
+        end
+        return proxy
     end
 end
 
@@ -254,7 +316,13 @@ function api:request_raw(method, path, payload)
         end
         return table_sink(chunk, err)
     end
-    local probe = { boundary = function() end }
+    local started_at = self.now()
+    local deadline = {
+        started = started_at,
+        finish = started_at + (tonumber(self.deadline_seconds) or api.DEADLINE_SECONDS) * 1000,
+        now = self.now,
+        crossed = false,
+    }
     local finish = function(result)
         return result
     end
@@ -286,7 +354,7 @@ function api:request_raw(method, path, payload)
             method = method,
             path = path,
         })
-        probe.boundary = boundary
+        deadline.boundary = boundary
         finish = function(result)
             boundary()
             pcall(log.req_line, log, {
@@ -307,23 +375,36 @@ function api:request_raw(method, path, payload)
         headers = headers,
         sink = sink,
         timeout = api.REQUEST_TIMEOUT,
-        create = connect_create(probe),
+        create = connect_create(deadline),
     }
     if body ~= nil then
         options.source = ltn12.source.string(body)
     end
     local called, result, code, response_headers, status_text = pcall(transport.request, options)
+    local function deadline_result()
+        if deadline.crossed or self.now() >= deadline.finish then
+            deadline.crossed = true
+            return true
+        end
+        return false
+    end
     if not called then
-        if is_timeout(result) then
-            return finish({ ok = false, error = "timeout" })
+        if deadline_result() or is_timeout(result) then
+            return finish({ ok = false, error = "timeout", deadline = deadline.crossed or nil })
         end
         return finish({ ok = false, error = tostring(result) })
+    end
+    if deadline_result() then
+        return finish({ ok = false, error = "timeout", deadline = true })
     end
     if overflow then
         return finish({ ok = false, error = "response too large" })
     end
     local response_body = table.concat(chunks)
     if result == nil then
+        if deadline_result() then
+            return finish({ ok = false, error = "timeout", deadline = true })
+        end
         if is_timeout(code) then
             return finish({ ok = false, error = "timeout" })
         end

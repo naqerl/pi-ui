@@ -83,18 +83,28 @@ end
 local function ledger_fields(snapshot)
     local tasks = {}
     for _, task in ipairs(state_tasks(snapshot)) do
-        if task.status ~= "done" then
-            tasks[#tasks + 1] = {
-                id = task.id,
-                title = task.title,
-                status = task.status,
-                project = task.project,
-                planning = task.planning,
-                hasQuestion = task.questions ~= nil,
-            }
-        end
+        tasks[#tasks + 1] = {
+            id = task.id,
+            title = task.title,
+            status = task.status,
+            project = task.project,
+            planning = task.planning,
+            blockedBy = task.blockedBy,
+            lastWorkedAt = task.lastWorkedAt,
+            releasedAt = task.releasedAt,
+            hasQuestion = task.questions ~= nil,
+        }
     end
     return tasks
+end
+
+local function host_text(client)
+    local base = tostring((client and client.base_url) or "")
+    local host = base:gsub("^%a[%w+.-]*://", ""):gsub("/.*$", "")
+    if host == "" then
+        return base
+    end
+    return host
 end
 
 local function message_fields(snapshot)
@@ -246,81 +256,35 @@ local function earlier_action(client, data)
     return { ok = true, data = merged, replace = true }
 end
 
-local home_screen = {
-    title = "pi",
+local tasks_screen = {
+    title = "tasks",
     fetch = function(client)
         return client:state()
     end,
     fields = function(snapshot)
         return {
-            run = snapshot.run,
+            run = snapshot and snapshot.run,
             runError = type(snapshot) == "table" and type(snapshot.runError) == "table"
                 and snapshot.runError.message or nil,
             tasks = ledger_fields(snapshot),
         }
     end,
-    render = function(snapshot, _width)
-        return render.home(snapshot)
+    render = function(snapshot, width)
+        return render.task_rows(snapshot, width)
     end,
     live = function(snapshot)
         return snapshot ~= nil and snapshot.run == "running"
     end,
-    actions = function(_data)
-        return {
-            {
-                id = "open_task",
-                label = "Open task",
-                run = function(_api, snapshot, arg)
-                    local task = find_task(snapshot, arg)
-                    if task == nil then
-                        return { ok = false, error = "Task not found" }
-                    end
-                    return { ok = true, next_screen = "task", params = { id = task.id } }
-                end,
-            },
-            {
-                id = "create_task",
-                label = "New task",
-                run = function(client, _snapshot, arg)
-                    return client:create_task(arg or {})
-                end,
-            },
-            {
-                id = "open_chat",
-                label = "Chat",
-                run = function()
-                    return { ok = true, next_screen = "chat" }
-                end,
-            },
-            {
-                id = "open_stats",
-                label = "Stats",
-                run = function()
-                    return { ok = true, next_screen = "stats" }
-                end,
-            },
-            {
-                id = "open_dashboard",
-                label = "Dashboard",
-                run = function()
-                    return { ok = true, next_screen = "dashboard" }
-                end,
-            },
-            {
-                id = "open_events",
-                label = "Events",
-                run = function()
-                    return { ok = true, next_screen = "events" }
-                end,
-            },
-            {
-                id = "open_activity",
-                label = "Activity",
-                run = function()
-                    return { ok = true, next_screen = "activity" }
-                end,
-            },
-        }
+    notice = function(result, client)
+        local line = "can't reach pi at " .. host_text(client)
+        if type(result) == "table" and result.deadline then
+            local seconds = tonumber(client and client.DEADLINE_SECONDS) or 8
+            line = line .. " — no answer within " .. tostring(seconds) .. "s"
+        end
+        return line
+    end,
+    actions = function()
+        return {}
     end,
 }
 
@@ -673,7 +637,7 @@ local diagram_screen = {
 }
 
 screens.registry = {
-    home = home_screen,
+    tasks = tasks_screen,
     chat = chat_screen,
     task = task_screen,
     plan_chat = plan_chat_screen,
@@ -704,7 +668,7 @@ function screens.screen_digest(rendered, chart_height)
     for index = 1, #(rendered.lines or {}) do
         lines[index] = rendered.lines[index]
     end
-    return api_module.digest({ lines = lines, plots = plots })
+    return api_module.digest({ lines = lines, plots = plots, rows = rendered.rows })
 end
 
 function screens.plot_digest(view, chart_height)
@@ -751,9 +715,9 @@ end
 
 local function normalize(rendered)
     if type(rendered) == "table" and rendered.lines ~= nil then
-        return { lines = rendered.lines, plots = rendered.plots or {} }
+        return { lines = rendered.lines, plots = rendered.plots or {}, rows = rendered.rows }
     end
-    return { lines = rendered or {}, plots = {} }
+    return { lines = rendered or {}, plots = {}, rows = nil }
 end
 
 local function append_error(lines, message)
@@ -820,6 +784,7 @@ function screens.create(options)
         frame_count = 0,
         chart_payload = {},
         aborted = false,
+        rows = nil,
     }
     self.paint_count = 0
     self.chart_paint_count = 0
@@ -884,6 +849,7 @@ function controller:paint_result(rendered, mode, region)
         mode = mode,
         region = region,
         title = self.screen and self.screen.title or "",
+        rows = rendered.rows,
     })
     if not painted then
         return self:abort(paint_error)
@@ -1034,9 +1000,16 @@ function controller:open_screen(name, params, push, reason)
         return self:abort("Screen fetch returned no result")
     end
     if not result.ok then
-        self.error = result.error or "Request failed"
-        self.lines = { screen.title or name, "", "error: " .. tostring(self.error) }
-        if not self:paint_result({ lines = self.lines, plots = {} }, "full", nil) then
+        local message = result.error or "Request failed"
+        self.error = message
+        self.data = nil
+        self.rows = nil
+        if type(screen.notice) == "function" then
+            self.lines = { screen.notice(result, self.api) }
+        else
+            self.lines = { screen.title or name, "", "error: " .. tostring(message) }
+        end
+        if not self:paint_result({ lines = self.lines, plots = {}, rows = nil }, "full", nil) then
             return false, "client closed"
         end
         self:arm()
@@ -1050,6 +1023,7 @@ function controller:open_screen(name, params, push, reason)
     rendered = normalize(rendered)
     self.lines = rendered.lines
     self.plots = rendered.plots
+    self.rows = rendered.rows
     self.digest = screens.screen_digest(rendered, self.chart_height)
     if not self:paint_result(rendered, "full", nil) then
         return false, "client closed"
@@ -1071,12 +1045,21 @@ function controller:refresh()
     end
     if not result.ok then
         local message = result.error or "Request failed"
-        if self.error ~= message then
-            local previous = self.lines
+        if self.error ~= message or self.lines[1] ~= (self.screen.notice
+            and self.screen.notice(result, self.api) or self.lines[1]) then
             self.error = message
-            self.lines = append_error(previous, message)
-            if not self:paint_result({ lines = self.lines, plots = self.plots }, "partial",
-                screens.diff_region(previous, self.lines, self.line_height, self.width)) then
+            if type(self.screen.notice) == "function" then
+                self.data = nil
+                self.rows = nil
+                self.lines = { self.screen.notice(result, self.api) }
+                self.plots = {}
+            else
+                local previous = self.lines
+                self.lines = append_error(previous, message)
+            end
+            self.digest = nil
+            if not self:paint_result({ lines = self.lines, plots = self.plots, rows = nil },
+                "full", nil) then
                 return false, "client closed"
             end
         end
@@ -1096,6 +1079,7 @@ function controller:refresh()
     if digest ~= self.digest or previous_error ~= nil then
         self.lines = rendered.lines
         self.plots = rendered.plots
+        self.rows = rendered.rows
         self.digest = digest
         if not self:paint_result(rendered, "partial",
             screens.diff_region(previous_lines, self.lines, self.line_height, self.width)) then
@@ -1160,6 +1144,7 @@ local function run_action(self, action_id, arg)
         rendered = normalize(rendered)
         self.lines = rendered.lines
         self.plots = rendered.plots
+        self.rows = rendered.rows
         self.digest = screens.screen_digest(rendered, self.chart_height)
         if not self:paint_result(rendered, "partial",
             screens.diff_region(previous, self.lines, self.line_height, self.width)) then
@@ -1220,6 +1205,7 @@ function controller:close()
     self.data = nil
     self.lines = {}
     self.plots = {}
+    self.rows = nil
     self.digest = nil
     self.error = nil
 end

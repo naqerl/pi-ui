@@ -17,7 +17,7 @@ return {
                 local server = h.active_server
                 route_all(server, h.snapshot(), h.dashboard(), h.diagram())
                 local controller = h.controller(server)
-                h.truthy(controller:open("home"))
+                h.truthy(controller:open("tasks"))
                 h.eq(#server.requests, 1)
                 h.eq(server.requests[1].path, "/api/state")
                 h.eq(#controller.dirty, 1)
@@ -31,7 +31,7 @@ return {
                 route_all(server, h.snapshot(), h.dashboard(), h.diagram())
                 local controller = h.controller(server)
                 local screens = {
-                    { "home" },
+                    { "tasks" },
                     { "chat" },
                     { "task", { id = "abcd234567" } },
                     { "plan_chat", { id = "abcd234567" } },
@@ -55,7 +55,7 @@ return {
                 local snapshot = h.snapshot()
                 route_all(server, snapshot, h.dashboard(), h.diagram())
                 local controller = h.controller(server)
-                controller:open("home")
+                controller:open("tasks")
                 controller:refresh()
                 h.eq(#controller.dirty, 1)
                 snapshot.tasks.tasks[1].title = "A renamed task"
@@ -100,30 +100,16 @@ return {
             end,
         },
         {
-            name = "home exposes navigation to every top-level screen",
+            name = "the task list exposes no actions and the registry has no home",
             run = function()
                 local server = h.active_server
                 route_all(server, h.snapshot(), h.dashboard(), h.diagram())
+                local screens = require("screens")
+                h.eq(screens.registry.home, nil)
+                h.truthy(screens.registry.tasks)
                 local controller = h.controller(server)
-                controller:open("home")
-                local ids = {}
-                for _, action in ipairs(controller:actions()) do
-                    ids[action.id] = true
-                end
-                local targets = {
-                    open_chat = "chat",
-                    open_stats = "stats",
-                    open_dashboard = "dashboard",
-                    open_events = "events",
-                    open_activity = "activity",
-                }
-                for _, id in ipairs({ "open_chat", "open_stats", "open_dashboard", "open_events",
-                    "open_activity" }) do
-                    h.truthy(ids[id], "missing action " .. id)
-                    controller:open("home")
-                    h.truthy(controller:act(id))
-                    h.eq(controller.name, targets[id])
-                end
+                controller:open("tasks")
+                h.eq(#controller:actions(), 0)
             end,
         },
         {
@@ -133,8 +119,8 @@ return {
                 local snapshot = h.snapshot()
                 route_all(server, snapshot, h.dashboard(), h.diagram())
                 local controller = h.controller(server)
-                controller:open("home")
-                snapshot.tasks.tasks[2].title = "A done task renamed"
+                controller:open("tasks")
+                snapshot.tasks.tasks[2].createdAt = "A different created time"
                 controller:refresh()
                 h.eq(#controller.dirty, 1)
                 controller:open("events")
@@ -159,7 +145,7 @@ return {
                 snapshot.tasks.tasks[1].planning = true
                 route_all(server, snapshot, h.dashboard(), h.diagram())
                 local controller = h.controller(server)
-                controller:open("home")
+                controller:open("tasks")
                 h.eq(#controller.timers, 0)
             end,
         },
@@ -178,25 +164,24 @@ return {
             end,
         },
         {
-            name = "a changed run error is in the digest and repaints once",
+            name = "a changed row is in the digest and repaints once",
             run = function()
                 local server = h.active_server
                 local snapshot = h.snapshot()
-                snapshot.runError = nil
                 route_all(server, snapshot, h.dashboard(), h.diagram())
                 local controller = h.controller(server)
-                controller:open("home")
+                controller:open("tasks")
                 h.eq(#controller.dirty, 1)
                 h.not_contains(controller.lines, "server exploded")
-                snapshot.runError = { message = "server exploded" }
+                snapshot.tasks.tasks[1].title = "server exploded"
                 controller:refresh()
                 h.eq(#controller.dirty, 2)
                 h.eq(controller.dirty[2].mode, "partial")
-                h.contains(controller.lines, "error: server exploded")
-                snapshot.runError = nil
+                h.contains(controller.lines, "server exploded")
+                snapshot.tasks.tasks[1].title = "Fix the **thing**"
                 controller:refresh()
                 h.eq(#controller.dirty, 3)
-                h.not_contains(controller.lines, "server exploded")
+                h.not_contains(controller.lines, "error: server exploded")
             end,
         },
         {
@@ -223,7 +208,7 @@ return {
                 local server = h.active_server
                 route_all(server, h.snapshot(), h.dashboard(), h.diagram())
                 local controller = h.controller(server)
-                controller:open("home")
+                controller:open("tasks")
                 h.eq(#controller.timers, 1)
                 h.eq(#controller.scheduled, 1)
                 h.eq(controller.scheduled[1].seconds, 15)
@@ -234,7 +219,7 @@ return {
                 idle.run = "idle"
                 idle.tasks.tasks[1].questions = nil
                 server:route("GET", "/api/state", { data = idle })
-                controller:open("home")
+                controller:open("tasks")
                 h.eq(#controller.timers, 0)
             end,
         },
@@ -398,21 +383,59 @@ return {
             end,
         },
         {
-            name = "a failed refresh keeps the previous content and does not loop",
+            name = "a good list then a failed refresh drops its rows and names the host",
             run = function()
                 local server = h.active_server
                 route_all(server, h.snapshot(), h.dashboard(), h.diagram())
                 local controller = h.controller(server)
-                controller:open("home")
+                controller:open("tasks")
+                h.truthy(#controller.rows > 0)
+                h.contains(controller.lines, "pi-ui")
                 server:route("GET", "/api/state", { status = 500, body = "down" })
                 controller:refresh()
                 h.eq(#controller.dirty, 2)
-                h.contains(controller.lines, "error: down")
-                h.contains(controller.lines, "pi-ui")
+                h.eq(controller.dirty[2].mode, "full")
+                h.eq(controller.rows, nil)
+                h.eq(controller.data, nil)
+                h.eq(#controller.lines, 1)
+                h.contains(controller.lines, "can't reach pi at pi.test:8787")
+                h.not_contains(controller.lines, "pi-ui")
                 local requests = #server.requests
                 controller:refresh()
                 h.eq(#controller.dirty, 2)
                 h.eq(#server.requests, requests + 1)
+            end,
+        },
+        {
+            name = "a refused connection is named on entry without waiting",
+            run = function()
+                h.transport = function()
+                    return nil, "connection refused"
+                end
+                local server = h.active_server
+                local controller = h.controller(server)
+                h.eq(controller:open("tasks"), false)
+                h.eq(#controller.lines, 1)
+                h.contains(controller.lines, "can't reach pi at pi.test:8787")
+                h.not_contains(controller.lines, "no answer within")
+                h.eq(controller.dirty[1].mode, "full")
+            end,
+        },
+        {
+            name = "a crossed deadline names the eight second wait",
+            run = function()
+                h.clock_ms = 1000
+                local base = h.default_transport
+                h.transport = function(options)
+                    h.clock_ms = h.clock_ms + 9000
+                    return base(options)
+                end
+                local server = h.active_server
+                server:route("GET", "/api/state", { data = h.snapshot() })
+                local controller = h.controller(server)
+                h.eq(controller:open("tasks"), false)
+                h.contains(controller.lines, "can't reach pi at pi.test:8787")
+                h.contains(controller.lines, "no answer within 8s")
             end,
         },
         {
@@ -575,6 +598,50 @@ return {
                 file:close()
                 h.eq(contents, table.concat(lines, "\n") .. "\n")
                 os.remove(path)
+            end,
+        },
+        {
+            name = "a title changed past the truncation point refreshes the row model",
+            run = function()
+                local server = h.active_server
+                local snapshot = h.snapshot()
+                local prefix = string.rep("a", 100)
+                snapshot.tasks.tasks[1].title = prefix .. "one"
+                route_all(server, snapshot, h.dashboard(), h.diagram())
+                local controller = h.controller(server)
+                controller:open("tasks")
+                local before = #controller.dirty
+                snapshot.tasks.tasks[1].title = prefix .. "two"
+                controller:refresh()
+                h.eq(#controller.dirty, before + 1)
+                h.eq(controller.rows[1].title, prefix .. "two")
+            end,
+        },
+        {
+            name = "a failed poll keeps task data so the task actions stay reachable",
+            run = function()
+                local server = h.active_server
+                local snapshot = h.snapshot()
+                snapshot.tasks.tasks[1].status = "proposed"
+                snapshot.tasks.tasks[1].questions = nil
+                route_all(server, snapshot, h.dashboard(), h.diagram())
+                local controller = h.controller(server)
+                controller:open("task", { id = "abcd234567" })
+                local ids = {}
+                for _, action in ipairs(controller:actions()) do
+                    ids[action.id] = true
+                end
+                h.truthy(ids.approve)
+                server:route("GET", "/api/state", { status = 500, body = "down" })
+                controller:refresh()
+                h.truthy(controller.data)
+                ids = {}
+                for _, action in ipairs(controller:actions()) do
+                    ids[action.id] = true
+                end
+                h.truthy(ids.approve)
+                h.truthy(ids.toggle_status)
+                h.contains(controller.lines, "error: down")
             end,
         },
     },

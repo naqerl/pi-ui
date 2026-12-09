@@ -239,5 +239,167 @@ return {
                 h.eq(#server.requests, 1)
             end,
         },
+        {
+            name = "a three second answer stays inside the eight second deadline",
+            run = function()
+                local server = h.active_server
+                server:route("GET", "/api/state", { data = { run = "idle" } })
+                h.clock_ms = 1000
+                local base = h.default_transport
+                h.transport = function(options)
+                    h.clock_ms = h.clock_ms + 3000
+                    return base(options)
+                end
+                h.eq(api.DEADLINE_SECONDS, 8)
+                local result = client():state()
+                h.truthy(result.ok, tostring(result.error))
+                h.eq(result.data.run, "idle")
+                h.eq(result.deadline, nil)
+            end,
+        },
+        {
+            name = "a nine second answer returns the deadline result",
+            run = function()
+                local server = h.active_server
+                server:route("GET", "/api/state", { data = { run = "idle" } })
+                h.clock_ms = 1000
+                local base = h.default_transport
+                h.transport = function(options)
+                    h.clock_ms = h.clock_ms + 9000
+                    return base(options)
+                end
+                local result = client():state()
+                h.eq(result.ok, false)
+                h.eq(result.error, "timeout")
+                h.eq(result.deadline, true)
+            end,
+        },
+        {
+            name = "a socket call after the deadline raises and closes the socket",
+            run = function()
+                local server = h.active_server
+                server:route("GET", "/api/state", { data = { run = "idle" } })
+                h.clock_ms = 1000
+                local raised = false
+                local closed = false
+                h.transport = function(options)
+                    local connection = options.create()
+                    h.clock_ms = h.clock_ms + 9000
+                    local called, problem = pcall(connection.receive, connection)
+                    raised = not called
+                    if not called then
+                        closed = tostring(problem):find("deadline", 1, true) ~= nil
+                    end
+                    return nil, "timeout"
+                end
+                local result = client():state()
+                h.truthy(raised, "the socket call crossed the deadline")
+                h.truthy(closed, "the deadline error was not reported")
+                h.eq(result.error, "timeout")
+                h.eq(result.deadline, true)
+                h.truthy(h.last_connection.closed, "the socket was not closed")
+            end,
+        },
+        {
+            name = "the socket timeout shrinks with the remaining deadline",
+            run = function()
+                local server = h.active_server
+                server:route("GET", "/api/state", { data = { run = "idle" } })
+                h.clock_ms = 1000
+                h.transport = function(options)
+                    local connection = options.create()
+                    h.clock_ms = h.clock_ms + 3000
+                    pcall(connection.receive, connection)
+                    h.clock_ms = h.clock_ms + 4000
+                    pcall(connection.receive, connection)
+                    return nil, "timeout"
+                end
+                local result = client():state()
+                h.eq(result.error, "timeout")
+                local timeouts = h.last_connection.timeouts
+                h.eq(timeouts[1], api.CONNECT_TIMEOUT)
+                h.eq(timeouts[2], 5)
+                h.eq(timeouts[3], 1)
+            end,
+        },
+        {
+            name = "the request log keeps its shape and writes no query or host",
+            run = function()
+                local framelog = require("framelog")
+                local lines = {}
+                local log = framelog.new {
+                    logger = {
+                        info = function(line)
+                            lines[#lines + 1] = line
+                        end,
+                    },
+                }
+                log.now = function()
+                    return 1700000000000
+                end
+                local server = h.active_server
+                server:route("GET", "/api/state", { data = { run = "idle" } })
+                server:route("GET", "/api/history?before=4", {
+                    data = { messages = {}, activity = {} },
+                })
+                server:route("GET", "/api/tasks", { status = 500, body = "boom" })
+                local subject = api.new {
+                    base_url = "http://secret.test:8787",
+                    log = log,
+                    now = function()
+                        return 1700000000000
+                    end,
+                }
+                h.truthy(subject:state().ok)
+                h.truthy(subject:history(4).ok)
+                h.eq(subject:tasks().ok, false)
+                h.eq(#lines, 6)
+                h.truthy(lines[1]:match(
+                    "^pi req id=r1 phase=start method=GET path=/api/state at=1700000000$"
+                ))
+                h.truthy(lines[2]:match(
+                    "^pi req id=r1 phase=done method=GET path=/api/state status=200 "
+                        .. "elapsed_ms=%d+ at=1700000000$"
+                ))
+                h.truthy(lines[3]:match(
+                    "^pi req id=r2 phase=start method=GET path=/api/history at=1700000000$"
+                ))
+                h.truthy(lines[4]:match(
+                    "^pi req id=r2 phase=done method=GET path=/api/history status=200 "
+                        .. "elapsed_ms=%d+ at=1700000000$"
+                ))
+                h.truthy(lines[5]:match(
+                    "^pi req id=r3 phase=start method=GET path=/api/tasks at=1700000000$"
+                ))
+                h.truthy(lines[6]:match(
+                    "^pi req id=r3 phase=fail method=GET path=/api/tasks error=http_500 "
+                        .. "status=500 elapsed_ms=%d+ at=1700000000$"
+                ))
+                h.not_contains(lines, "secret.test")
+                h.not_contains(lines, "http://")
+                h.not_contains(lines, "before=")
+                h.not_contains(lines, "?")
+            end,
+        },
+        {
+            name = "the deadline wrapper preserves every socket return value",
+            run = function()
+                local server = h.active_server
+                server:route("GET", "/api/state", { data = { run = "idle" } })
+                h.socket_receive = function()
+                    return nil, "closed", "partial"
+                end
+                h.transport = function(options)
+                    local connection = options.create()
+                    local first, second, third = connection.receive(connection)
+                    h.eq(first, nil)
+                    h.eq(second, "closed")
+                    h.eq(third, "partial")
+                    return nil, "timeout"
+                end
+                local result = client():state()
+                h.eq(result.error, "timeout")
+            end,
+        },
     },
 }

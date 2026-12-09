@@ -46,7 +46,7 @@ return {
                     headers = { ["content-type"] = "image/png" },
                 })
                 local plugin = new_plugin()
-                plugin:openClient("home")
+                plugin:openClient("tasks")
                 local client = plugin.client
                 h.truthy(client, "the client was not created")
                 h.eq(type(client.controller.open_document), "function")
@@ -137,7 +137,7 @@ return {
                 plugin:openClient("stats")
                 local client = plugin.client
                 local paints = client.controller.chart_paint_count
-                client:open("home")
+                client:open("tasks")
                 client:open("stats")
                 h.eq(client.controller.chart_paint_count, paints)
                 h.truthy(#client.chart_order >= 1)
@@ -282,7 +282,7 @@ return {
                 for _, item in ipairs(entries.pi.sub_item_table) do
                     labels[item.text] = item.callback
                 end
-                for _, label in ipairs({ "Chat", "Stats", "Dashboard", "Events", "Activity" }) do
+                for _, label in ipairs({ "Tasks", "Chat", "Stats", "Dashboard", "Events", "Activity" }) do
                     h.truthy(labels[label], "missing menu item " .. label)
                     labels[label]()
                     h.truthy(plugin.client, "menu did not open a client")
@@ -291,23 +291,23 @@ return {
             end,
         },
         {
-            name = "a stalled transport paints a timeout and the client stays usable",
+            name = "a stalled transport names the host and the client stays usable",
             run = function()
                 h.transport = function(options)
                     h.transport_options = options
                     return nil, "timeout"
                 end
                 local plugin = new_plugin()
-                plugin:openClient("home")
+                plugin:openClient("tasks")
                 local client = plugin.client
                 h.truthy(client, "the client was not created")
                 h.eq(client.controller.error, "timeout")
-                h.contains(client.controller.lines, "error: timeout")
+                h.contains(client.controller.lines, "can't reach pi at 127.0.0.1:8787")
                 h.eq(h.transport_options.timeout, require("api").REQUEST_TIMEOUT)
                 h.transport = h.default_transport
                 h.active_server:route("GET", "/api/state", { data = h.snapshot() })
-                h.truthy(client:open("home"))
-                h.not_contains(client.controller.lines, "error: timeout")
+                h.truthy(client:open("tasks"))
+                h.not_contains(client.controller.lines, "can't reach pi at")
             end,
         },
         {
@@ -316,7 +316,7 @@ return {
                 local server = h.active_server
                 server:route("GET", "/api/state", { data = h.snapshot() })
                 local plugin = new_plugin()
-                plugin:openClient("home")
+                plugin:openClient("tasks")
                 local client = plugin.client
                 client.controller.registry.broken = {
                     title = "broken",
@@ -351,15 +351,15 @@ return {
                 local server = h.active_server
                 server:route("GET", "/api/state", { data = h.snapshot() })
                 local plugin = new_plugin()
-                plugin:openClient("home")
+                plugin:openClient("tasks")
                 local client = plugin.client
-                h.eq(client.header_text, "back · pi · home")
+                h.eq(client.header_text, "back · pi · tasks")
                 h.eq(client[1][1], client.header_widget)
                 h.truthy(client:open("chat"))
                 h.eq(client.header_text, "back · pi · chat")
                 h.truthy(client:onTap(nil, { pos = { x = 4, y = 1 } }))
-                h.eq(client.controller.name, "home")
-                h.eq(client.header_text, "back · pi · home")
+                h.eq(client.controller.name, "tasks")
+                h.eq(client.header_text, "back · pi · tasks")
                 h.truthy(client:onBack())
                 h.eq(#h.ui_closed, 1)
                 h.eq(h.ui_closed[1], client)
@@ -417,7 +417,7 @@ return {
                 local server = h.active_server
                 server:route("GET", "/api/state", { data = h.snapshot() })
                 local plugin = new_plugin()
-                plugin:openClient("home")
+                plugin:openClient("tasks")
                 local client = plugin.client
                 h.truthy(client:open("chat"))
                 h.truthy(#client.controller.stack >= 1, "the back stack was not populated")
@@ -431,6 +431,154 @@ return {
                 h.eq(#client.controller.stack, 0)
                 h.eq(#client.controller.timers, 0)
                 h.contains(h.log_lines, "pi abort screen=chat")
+            end,
+        },
+        {
+            name = "the plugin opens on the task list",
+            run = function()
+                local server = h.active_server
+                server:route("GET", "/api/state", { data = h.snapshot() })
+                local plugin = new_plugin()
+                plugin:openClient()
+                h.truthy(plugin.client)
+                h.eq(plugin.client.controller.name, "tasks")
+            end,
+        },
+        {
+            name = "sixty tasks build once and each scroll dirties once",
+            run = function()
+                local server = h.active_server
+                local snapshot = h.snapshot()
+                snapshot.tasks.tasks = { snapshot.tasks.tasks[1] }
+                for index = 1, 59 do
+                    snapshot.tasks.tasks[#snapshot.tasks.tasks + 1] = {
+                        id = string.format("task%04d", index),
+                        title = "Task " .. tostring(index),
+                        status = "open",
+                        project = "bulk",
+                    }
+                end
+                server:route("GET", "/api/state", { data = snapshot })
+                local listview = require("listview")
+                local original = listview.build
+                local builds = 0
+                listview.build = function(...)
+                    builds = builds + 1
+                    return original(...)
+                end
+                local plugin = new_plugin()
+                plugin:openClient("tasks")
+                local client = plugin.client
+                h.eq(builds, 1)
+                h.eq(#client.controller.rows, 60)
+                local before = #h.ui_dirty
+                client.list_container:_scrollBy(0, 10)
+                h.eq(#h.ui_dirty, before + 1)
+                h.eq(h.ui_dirty[#h.ui_dirty].mode, "ui")
+                h.truthy(h.ui_dirty[#h.ui_dirty].region.y >= client.header_height)
+                h.eq(builds, 1)
+                before = #h.ui_dirty
+                client:onPageDown()
+                h.eq(#h.ui_dirty, before + 1)
+                h.eq(h.ui_dirty[#h.ui_dirty].mode, "full")
+                h.eq(builds, 1)
+                listview.build = original
+            end,
+        },
+        {
+            name = "a row tap shows the one line notice with its full title",
+            run = function()
+                local server = h.active_server
+                server:route("GET", "/api/state", { data = h.snapshot() })
+                local plugin = new_plugin()
+                plugin:openClient("tasks")
+                local client = plugin.client
+                local shown = #h.ui_shown
+                h.truthy(client:onTap(nil, {
+                    pos = {
+                        x = 10,
+                        y = client.header_height + client.list_container.row_height + 2,
+                    },
+                }))
+                h.eq(#h.ui_shown, shown + 1)
+                h.contains({ h.ui_shown[#h.ui_shown].text }, "Not on the Scribe yet —")
+                h.contains({ h.ui_shown[#h.ui_shown].text }, "Fix the thing")
+            end,
+        },
+        {
+            name = "group headers count toward content height and tap lines",
+            run = function()
+                local render = require("render")
+                local listview = require("listview")
+                local snapshot = {
+                    tasks = {
+                        tasks = {
+                            { id = "a1", title = "Alpha one", status = "open", project = "Alpha" },
+                            { id = "b1", title = "Beta one", status = "open", project = "Beta" },
+                            { id = "d1", title = "Done one", status = "done", project = "Alpha" },
+                        },
+                    },
+                }
+                local model = render.task_rows(snapshot, 60)
+                local tapped = {}
+                local dirty = {}
+                local container = listview.new_container {
+                    rows = model.rows,
+                    row_height = 30,
+                    line_height = 30,
+                    viewport_height = 60,
+                    page_height = 60,
+                    width = 300,
+                    refresh_dirty = function(mode, region)
+                        dirty[#dirty + 1] = { mode = mode, region = region }
+                    end,
+                    on_row_tap = function(row)
+                        tapped[#tapped + 1] = row.title
+                    end,
+                }
+                h.eq(#container.display, 6)
+                h.eq(container.max_offset, 120)
+                h.eq(container.dimen.w, 300)
+                h.eq(container.dimen.h, 60)
+                container:paintTo({}, 0, 0)
+                h.eq(container.dimen.x, 0)
+                local open_line = container.tree[2]
+                local beta_line = container.tree[4]
+                local done_line = container.tree[6]
+                h.eq(open_line[1].text, "Open    ")
+                h.eq(open_line[2].text, "  ")
+                h.eq(open_line[3].x, open_line[1]:getSize().w + open_line[2]:getSize().w)
+                h.eq(beta_line[3].x, open_line[3].x)
+                h.eq(done_line[3].x, open_line[3].x)
+                container:onScrollableTouch(nil, { pos = { x = 1, y = 92 } })
+                h.eq(#tapped, 0)
+                h.truthy(container:onTap(nil, { pos = { x = 1, y = 92 } }))
+                h.eq(tapped[1], "Beta one")
+                container:onScrollableTouch(nil, { pos = { x = 1, y = 62 } })
+                h.truthy(container:onTap(nil, { pos = { x = 1, y = 62 } }))
+                h.eq(#tapped, 1)
+                h.truthy(container:_scrollBy(0, 200))
+                h.eq(container.offset, 120)
+                h.eq(#dirty, 1)
+                container:onScrollableTouch(nil, { pos = { x = 1, y = 32 } })
+                h.truthy(container:onTap(nil, { pos = { x = 1, y = 32 } }))
+                h.eq(tapped[2], "Done one")
+            end,
+        },
+        {
+            name = "an empty ledger paints its no tasks line",
+            run = function()
+                local server = h.active_server
+                local snapshot = h.snapshot()
+                snapshot.tasks.tasks = {}
+                server:route("GET", "/api/state", { data = snapshot })
+                local plugin = new_plugin()
+                plugin:openClient("tasks")
+                local client = plugin.client
+                h.contains(client.lines, "no tasks")
+                h.eq(client.list_container, nil)
+                h.truthy(client.text_widget)
+                h.eq(client.text_widget.text, "no tasks")
             end,
         },
     },
