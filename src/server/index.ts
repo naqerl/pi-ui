@@ -85,6 +85,7 @@ import {
   TaskAgentError,
   TaskAgentManager,
 } from "./task-agent.js";
+import { taskSummary } from "./task-summary.js";
 import { createPlanDraft, type TaskBridge } from "./task-tools.js";
 import { TaskError, TaskStore, taskDurationStats, taskReopenStats } from "./tasks.js";
 import { liveDataDirInTestError } from "./test-mode.js";
@@ -990,6 +991,10 @@ app.get("/api/history", async (c) => {
 });
 
 app.get("/api/tasks", (c) => c.json(taskView()));
+
+app.get("/api/tasks/summary", (c) =>
+  c.json(taskSummary(taskStore.ledger()), 200, { "Cache-Control": "no-store" }),
+);
 
 app.get("/api/tasks/archive", (c) =>
   c.json({ tasks: taskStore.archived(c.req.query("q")), total: taskStore.archivedCount() }),

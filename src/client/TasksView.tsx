@@ -14,6 +14,7 @@ import { projectsOf, sameProject } from "../shared/project";
 import { indexTasks, type TaskIndex } from "../shared/task-index";
 import { isStaleWorking, subtaskCount, taskState } from "../shared/task-status";
 import {
+  byProposedAsc,
   compareTasks,
   formatActiveTime,
   formatTokenCount,
@@ -436,13 +437,7 @@ function TasksViewImpl({
     [tasks, createFailures],
   );
   const rowIndex = useMemo(() => indexTasks(activeTasks), [activeTasks]);
-  const proposedTasks = tasks
-    .filter((task) => task.status === "proposed")
-    .sort((a, b) => {
-      const left = a.proposedAt ?? a.createdAt;
-      const right = b.proposedAt ?? b.createdAt;
-      return left === right ? (a.id < b.id ? -1 : 1) : left < right ? -1 : 1;
-    });
+  const proposedTasks = tasks.filter((task) => task.status === "proposed").sort(byProposedAsc);
   // A failed create is still the operator's problem, including a plan draft that never
   // reached the server. It must stay in the retryable row instead of a phantom draft.
   const failedTasks = tasks.filter(
